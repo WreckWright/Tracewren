@@ -18,6 +18,8 @@ import {
 } from "@mantine/core";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
+import { setCachedAuthUser } from "@/lib/auth-session-cache";
+import { isMfaRequiredResponse } from "@/lib/auth-login";
 
 export default function LoginPage() {
   const [accountType, setAccountType] = useState<"defender" | "hunter">("defender");
@@ -35,8 +37,13 @@ export default function LoginPage() {
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (!email || !password) {
-      setErrorMessage("Please enter both your work email and master passphrase.");
+    if (!email) {
+      setErrorMessage("Please enter your work email.");
+      return;
+    }
+
+    if (!password) {
+      setErrorMessage("Please enter your password.");
       return;
     }
 
@@ -56,21 +63,28 @@ export default function LoginPage() {
         body: JSON.stringify({
           email,
           password,
-          totpCode: showMfa ? totpCode : undefined,
+          totpCode: showMfa ? totpCode.trim() : undefined,
           accountType,
           rememberMe,
         }),
       });
 
+      const loginData = await response.json().catch(() => null);
+      if (isMfaRequiredResponse(loginData)) {
+        setShowMfa(true);
+        setErrorMessage(loginData.message || "Step-up TOTP MFA required for this account. Please enter your 6-digit code.");
+        return;
+      }
+
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        if (response.status === 403 && errorData.mfaRequired) {
-          setShowMfa(true);
-          setErrorMessage("Step-up TOTP MFA required for this account. Please enter your 6-digit code.");
-          setLoading(false);
-          return;
-        }
-        throw new Error(errorData.message || "Invalid email or password.");
+        throw new Error(loginData?.message || "Invalid email or password.");
+      }
+      if (!loginData?.success || !loginData.user) {
+        throw new Error("Authentication response did not include a valid session.");
+      }
+
+      if (loginData?.user) {
+        setCachedAuthUser(loginData.user);
       }
 
       setSuccessMessage("Authentication successful. Redirecting to your workspace...");
@@ -219,56 +233,57 @@ export default function LoginPage() {
             }}
           />
 
-          {/* Password Input */}
+          {/* Password is always required; TOTP is an additional factor. */}
           <Box>
-            <Group justify="space-between" mb={4}>
-              <Text
-                component="label"
-                size="sm"
-                fw={600}
-                style={{
-                  fontFamily: "var(--font-sans)",
-                  fontSize: "0.84rem",
-                  color: "var(--text-primary)",
+              <Group justify="space-between" mb={4}>
+                <Text
+                  component="label"
+                  size="sm"
+                  fw={600}
+                  style={{
+                    fontFamily: "var(--font-sans)",
+                    fontSize: "0.84rem",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  Password
+                </Text>
+                <Anchor
+                  component={Link}
+                  href="/auth/reset-password"
+                  size="xs"
+                  style={{
+                    color: "var(--heading-accent, #16654C)",
+                    fontWeight: 500,
+                  }}
+                >
+                  Forgot password?
+                </Anchor>
+              </Group>
+              <PasswordInput
+                required
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.currentTarget.value)}
+                disabled={loading}
+                styles={{
+                  input: {
+                    fontFamily: "var(--font-sans)",
+                    fontSize: "0.9rem",
+                    backgroundColor: "var(--canvas-bg)",
+                    borderColor: "var(--border-contrast)",
+                    borderRadius: "8px",
+                    color: "var(--text-primary)",
+                    height: 42,
+                  },
                 }}
-              >
-                Password
-              </Text>
-              <Anchor
-                component={Link}
-                href="/auth/reset-password"
-                size="xs"
-                style={{
-                  color: "var(--heading-accent, #16654C)",
-                  fontWeight: 500,
-                }}
-              >
-                Forgot password?
-              </Anchor>
-            </Group>
-            <PasswordInput
-              required
-              placeholder="••••••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.currentTarget.value)}
-              disabled={loading}
-              styles={{
-                input: {
-                  fontFamily: "var(--font-sans)",
-                  fontSize: "0.9rem",
-                  backgroundColor: "var(--canvas-bg)",
-                  borderColor: "var(--border-contrast)",
-                  borderRadius: "8px",
-                  color: "var(--text-primary)",
-                  height: 42,
-                },
-              }}
-            />
+              />
           </Box>
 
-          {/* Step-Up MFA TOTP Input (Conditional or Toggle) */}
+          {/* Authenticator TOTP is shown for step-up MFA. */}
           {showMfa ? (
             <TextInput
+              required
               label="6-Digit Authenticator TOTP Code"
               description="Required for Workspace Administrator and privileged roles."
               placeholder="123456"

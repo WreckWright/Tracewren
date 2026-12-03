@@ -26,6 +26,8 @@ import {
 } from "@mantine/core";
 import QRCode from "qrcode";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { verifyTotpClient } from "@/lib/totp-verify";
+import { generateTotpSecret } from "@/lib/totp-secret";
 
 // ============================================================================
 // SVG ICONS (NO ASCII / UNICODE EMOJIS)
@@ -159,7 +161,7 @@ function OnboardingContent() {
   const [step1Error, setStep1Error] = useState<string | null>(null);
 
   // Step 2: Authenticator MFA
-  const [mfaSecret] = useState("JBSWY3DPEHPK3PXP");
+  const [mfaSecret, setMfaSecret] = useState("");
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>("");
   const [mfaCode, setMfaCode] = useState("");
   const [showManualSecret, setShowManualSecret] = useState(false);
@@ -283,6 +285,13 @@ function OnboardingContent() {
     loadData();
   }, [slugParam]);
 
+  // Ensure a unique TOTP secret exists whenever entering Step 2 without overwriting an active setup
+  useEffect(() => {
+    if (activeStep === 2 && !mfaSecret && !mfaVerified) {
+      setMfaSecret(generateTotpSecret());
+    }
+  }, [activeStep, mfaSecret, mfaVerified]);
+
   // Generate scannable RFC 6238 TOTP QR code data URL
   useEffect(() => {
     if (mfaSecret) {
@@ -335,13 +344,16 @@ function OnboardingContent() {
       setStep1Error("Organization name and slug are required.");
       return;
     }
+    if (!mfaSecret && !mfaVerified) {
+      setMfaSecret(generateTotpSecret());
+    }
     setStep1Completed(true);
     setMaxUnlockedStep((prev) => Math.max(prev, 2));
     setActiveStep(2);
   };
 
-  // Step 2: Verify MFA
-  const handleVerifyMfa = () => {
+  // Step 2: Verify MFA (real RFC 6238 TOTP check against generated secret)
+  const handleVerifyMfa = async () => {
     setMfaError(null);
     const cleanCode = mfaCode.replace(/\s+/g, "");
     if (mfaVerified && !cleanCode) {
@@ -352,6 +364,11 @@ function OnboardingContent() {
     }
     if (!/^\d{6}$/.test(cleanCode)) {
       setMfaError("Please enter a valid 6-digit numerical authenticator code.");
+      return;
+    }
+    const isValid = await verifyTotpClient(mfaSecret, cleanCode);
+    if (!isValid) {
+      setMfaError("Invalid authenticator code. Please enter the current 6-digit code from your authenticator app.");
       return;
     }
     setMfaVerified(true);
@@ -445,6 +462,12 @@ function OnboardingContent() {
       setRecoveryError("Passphrases do not match.");
       return;
     }
+    if (personalPassphrase && recoveryPassphrase === personalPassphrase) {
+      setRecoveryError(
+        "Security risk: Master recovery passphrase must be different from your personal encryption passphrase.",
+      );
+      return;
+    }
 
     const mockKeyBlock = `-----BEGIN BBT MASTER RECOVERY KEY BLOCK-----
 Version: Caulvyn Vault v1.0.0
@@ -511,6 +534,12 @@ q8P1Z9+xLjE4m7wP2KjVn0T4xR3sC5oE1mQ==
           organizationId: activeOrg.organizationId,
           domain: domainInput.trim() || undefined,
           domainVerified: true,
+          ...(mfaSecret && mfaCode.replace(/\s+/g, "").length === 6
+            ? {
+                totpSecret: mfaSecret,
+                totpCode: mfaCode.replace(/\s+/g, ""),
+              }
+            : {}),
         }),
       });
 

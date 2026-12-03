@@ -23,23 +23,8 @@ import {
 import QRCode from "qrcode";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
-
-function generateBase32Secret(): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let secret = "";
-  if (typeof window !== "undefined" && window.crypto) {
-    const array = new Uint8Array(16);
-    window.crypto.getRandomValues(array);
-    for (let i = 0; i < 16; i++) {
-      secret += chars[array[i] % chars.length];
-    }
-  } else {
-    for (let i = 0; i < 16; i++) {
-      secret += chars[Math.floor(Math.random() * chars.length)];
-    }
-  }
-  return secret;
-}
+import { verifyTotpClient } from "@/lib/totp-verify";
+import { generateTotpSecret } from "@/lib/totp-secret";
 
 export default function CreateWorkspacePage() {
   const [step, setStep] = useState<1 | 2>(1);
@@ -54,7 +39,7 @@ export default function CreateWorkspacePage() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   // Mandatory TOTP MFA state (SRS §2.4.1)
-  const [totpSecret, setTotpSecret] = useState<string>("JBSWY3DPEHPK3PXP");
+  const [totpSecret, setTotpSecret] = useState<string>("");
   const [totpCode, setTotpCode] = useState<string>("");
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>("");
   const [copiedKey, setCopiedKey] = useState(false);
@@ -101,7 +86,7 @@ export default function CreateWorkspacePage() {
       return;
     }
 
-    const secret = generateBase32Secret();
+    const secret = generateTotpSecret();
     setTotpSecret(secret);
 
     const otpauthUrl = `otpauth://totp/BugBountyTrack:${encodeURIComponent(email.trim())}?secret=${secret}&issuer=BugBountyTrack`;
@@ -126,6 +111,12 @@ export default function CreateWorkspacePage() {
 
     if (totpCode.trim().length !== 6) {
       setErrorMessage("Please enter the 6-digit TOTP verification code from your authenticator app to complete mandatory MFA setup.");
+      return;
+    }
+
+    const isTotpValid = await verifyTotpClient(totpSecret, totpCode.trim());
+    if (!isTotpValid) {
+      setErrorMessage("Invalid authenticator code. Please enter the current 6-digit code from your authenticator app.");
       return;
     }
 

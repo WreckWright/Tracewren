@@ -46,6 +46,12 @@ yarn-error.log*
 SESSION_LOG.md
 **/SESSION_LOG.md
 
+# Local signing and recovery material
+bbt-user-keys.json
+org-recovery-key.asc
+**/bbt-user-keys.json
+**/org-recovery-key.asc
+
 # Python Scripts & Cache
 *.py
 *.pyc

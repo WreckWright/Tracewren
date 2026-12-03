@@ -7,7 +7,7 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
-    include: ['**/*.spec.ts'],
+    include: ['**/*.spec.ts', '../web/src/lib/**/*.spec.ts'],
     coverage: {
       provider: 'v8',
       include: ['src/auth/**/*.ts'],

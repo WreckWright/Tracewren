@@ -30,13 +30,14 @@ export class ReportsController {
     return this.reportsService.submitReport(dto);
   }
 
-  /**
-   * Public Endpoint: Retrieves report status by UUID.
-   */
-  @Public()
+  /** Returns Class A metadata for a report scoped to the caller's active organization. */
+  @UseGuards(SessionAuthGuard)
   @Get(':id')
-  async getReport(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.reportsService.getReportById(id);
+  async getReport(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentOrganization('id') organizationId: string,
+  ) {
+    return this.reportsService.getReportById(id, organizationId);
   }
 
   /**

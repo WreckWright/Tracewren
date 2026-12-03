@@ -17,6 +17,7 @@ describe('ReportsService (End-to-End Vertical Slice)', () => {
       report: {
         create: vi.fn(),
         findUnique: vi.fn(),
+        findFirst: vi.fn(),
         findMany: vi.fn(),
       },
     };
@@ -36,10 +37,12 @@ describe('ReportsService (End-to-End Vertical Slice)', () => {
     mockPrisma.program.findFirst.mockResolvedValue({
       id: validProgId,
       organizationId: validOrgId,
-      title: 'Public Bug Bounty Program',
+      visibility: 'PUBLIC',
+      name: 'Public Bug Bounty Program',
       organization: {
         id: validOrgId,
-        displayName: 'Acme Corp',
+        onboardingCompletedAt: new Date('2026-12-01T00:00:00.000Z'),
+        name: 'Acme Corp',
         slug: 'acme',
       },
     });
@@ -105,7 +108,13 @@ describe('ReportsService (End-to-End Vertical Slice)', () => {
     mockPrisma.program.findFirst.mockResolvedValue({
       id: validProgId,
       organizationId: validOrgId,
-      organization: { id: validOrgId, slug: 'acme' },
+      visibility: 'PUBLIC',
+      organization: {
+        id: validOrgId,
+        onboardingCompletedAt: new Date('2026-12-01T00:00:00.000Z'),
+        name: 'Acme Corp',
+        slug: 'acme',
+      },
     });
 
     mockCvssService.calculate.mockImplementation(() => {
@@ -129,13 +138,71 @@ describe('ReportsService (End-to-End Vertical Slice)', () => {
   });
 
   it('retrieves an existing report by id', async () => {
-    mockPrisma.report.findUnique.mockResolvedValue({
+    mockPrisma.report.findFirst.mockResolvedValue({
       id: 'c0000000-0000-0000-0000-000000000003',
       state: 'NEW',
       cvssScore: new Prisma.Decimal(9.8),
     });
 
-    const report = await service.getReportById('c0000000-0000-0000-0000-000000000003');
+    const report = await service.getReportById(
+      'c0000000-0000-0000-0000-000000000003',
+      validOrgId,
+    );
     expect(report.id).toBe('c0000000-0000-0000-0000-000000000003');
+    expect(mockPrisma.report.findFirst).toHaveBeenCalledWith({
+      where: { id: 'c0000000-0000-0000-0000-000000000003', organizationId: validOrgId },
+      select: expect.objectContaining({ id: true, state: true, operationalLabel: true }),
+    });
+    expect(mockPrisma.report.findFirst.mock.calls[0][0].select).not.toHaveProperty('encryptedPayload');
+  });
+
+  it('rejects intake for invite-only programs', async () => {
+    mockPrisma.program.findFirst.mockResolvedValue({
+      id: validProgId,
+      organizationId: validOrgId,
+      visibility: 'INVITE_ONLY',
+      organization: {
+        id: validOrgId,
+        onboardingCompletedAt: new Date('2026-12-01T00:00:00.000Z'),
+        name: 'Acme',
+        slug: 'acme',
+      },
+    });
+
+    await expect(service.submitReport({
+      organizationId: validOrgId,
+      programId: validProgId,
+      assetScope: 'https://api.acme.com',
+      operationalLabel: OperationalLabel.REMOTE_CODE_EXECUTION,
+      titleCiphertext: 'cipher',
+      encryptedPayload: 'payload',
+      payloadBodySha256: 'd'.repeat(64),
+    })).rejects.toThrowError(NotFoundException);
+    expect(mockPrisma.report.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects intake when the organization has not completed activation onboarding', async () => {
+    mockPrisma.program.findFirst.mockResolvedValue({
+      id: validProgId,
+      organizationId: validOrgId,
+      visibility: 'PUBLIC',
+      organization: {
+        id: validOrgId,
+        onboardingCompletedAt: null,
+        name: 'Acme',
+        slug: 'acme',
+      },
+    });
+
+    await expect(service.submitReport({
+      organizationId: validOrgId,
+      programId: validProgId,
+      assetScope: 'https://api.acme.com',
+      operationalLabel: OperationalLabel.REMOTE_CODE_EXECUTION,
+      titleCiphertext: 'cipher',
+      encryptedPayload: 'payload',
+      payloadBodySha256: 'e'.repeat(64),
+    })).rejects.toThrowError(NotFoundException);
+    expect(mockPrisma.report.create).not.toHaveBeenCalled();
   });
 });

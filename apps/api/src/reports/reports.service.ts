@@ -31,15 +31,16 @@ export class ReportsService {
       where: {
         id: dto.programId,
         organizationId: dto.organizationId,
+        visibility: 'PUBLIC',
       },
       include: {
-        organization: { select: { id: true, displayName: true, slug: true } },
+        organization: { select: { id: true, name: true, slug: true, onboardingCompletedAt: true } },
       },
     });
 
-    if (!program) {
+    if (!program || program.visibility !== 'PUBLIC' || !program.organization?.onboardingCompletedAt) {
       throw new NotFoundException(
-        `Bounty program '${dto.programId}' not found for organization '${dto.organizationId}'.`,
+        `Public bounty program '${dto.programId}' is unavailable.`,
       );
     }
 
@@ -102,7 +103,11 @@ export class ReportsService {
     return {
       success: true,
       report: createdReport,
-      organization: program.organization,
+      organization: {
+        id: program.organization.id,
+        name: program.organization.name,
+        slug: program.organization.slug,
+      },
       cvssTelemetry: calculatedTelemetry,
     };
   }
@@ -110,12 +115,27 @@ export class ReportsService {
   /**
    * Retrieves a single vulnerability report by UUID.
    */
-  async getReportById(id: string) {
-    const report = await this.prisma.report.findUnique({
-      where: { id },
-      include: {
-        organization: { select: { id: true, displayName: true, slug: true } },
-        program: { select: { id: true, name: true, slug: true, visibility: true } },
+  async getReportById(id: string, organizationId: string | undefined) {
+    if (!organizationId) {
+      throw new NotFoundException(`Report '${id}' not found.`);
+    }
+
+    const report = await this.prisma.report.findFirst({
+      where: { id, organizationId },
+      select: {
+        id: true,
+        organizationId: true,
+        programId: true,
+        displayId: true,
+        state: true,
+        stateVersion: true,
+        operationalLabel: true,
+        assetScope: true,
+        cvssVector: true,
+        cvssScore: true,
+        cvssSuggested: true,
+        createdAt: true,
+        updatedAt: true,
       },
     });
 
