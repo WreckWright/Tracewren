@@ -170,3 +170,28 @@ All deferred security controls and known gaps are now explicitly tracked in `BYP
 7. **Commit Scope Note:** This commit intentionally stages the verified report boundary fixes, web auth/onboarding fixes, relocated web unit tests (`TS6059` fix), `.gitignore`, `BYPASS_LEDGER.md`, and `PROJECT_ANALYSIS_CHECKLIST.md`. Both the active in-flight `FR-1.3d` auth/TOTP/migration changes (`apps/api/src/auth/*`, `apps/api/prisma/*`, `apps/api/scripts/*`, `requirements/SRS.md`) and pre-existing workspace UI edits were left unstaged to avoid partial-commit collisions.
 
 | Next item: MFA rate limits/replay | Implemented; DB pending | API suite: 16 files / 141 tests pass; API build and Prisma schema validation pass; migration added but not applied |
+
+## BYP-001 authorization pass — 2026-12-04
+
+- Added session and tenant-scope guards to `AppController` and `EmailController`; explicitly retained public access only for `/`, `/v1/public/programs*`, `.well-known/security.txt`, and program `security.txt`.
+- The tenant guard resolves report/defender organization ownership, requires an `ACTIVE` membership for the selected organization, and checks owner/admin role for program creation, defender revocation, GitHub configuration writes, invitations, and outbox reads.
+- `AppService` now scopes report resolution, tenant lists, defender revocation, and GitHub access to the authorized organization. Invitation and outbox service methods independently check active admin membership and filter records by organization.
+- Updated workspace API fetches to send cookies and `x-organization-id` when caller context provides it.
+- Regression evidence: existing SessionAuthGuard tests cover missing/invalid session (401); TenantScopeGuard tests cover cross-tenant and insufficient role (403); EmailService tests cover admin requirement and outbox tenant filter.
+- Verification after these changes: API tests 17 files / 146 tests passed; API and web TypeScript checks passed; API and web production builds passed; `git diff --check` passed.
+- FR-1.3d in-flight auth/migration files were not edited in this pass.
+
+### Pair-Programmer Audit Notes on BYP-001 (Fixed Before Commit)
+
+1. **`TenantScopeGuard` global `/api` prefix mismatch (`apps/api/src/tenant-scope.guard.ts`):** `main.ts` configures `app.setGlobalPrefix('api')`, so `req.route.path` resolves to `/api/v1/programs`, `/api/v1/invitations/send`, and `/api/v1/invitations/outbox` at runtime. Exact equality checks against `/v1/...` evaluated to `false` in the guard. Fixed by normalizing a leading `/api` prefix before matching `adminOnly` routes and added a regression test in `apps/api/src/tenant-scope.guard.spec.ts`.
+2. **Dropped `Content-Type: application/json` in `postServerDiscussion` (`apps/web/src/components/workspace/storage.ts`):** Adding `credentials: "include"` inadvertently removed the JSON `Content-Type` header on `POST /api/v1/reports/:id/discussions`. Restored `headers: { "Content-Type": "application/json" }`.
+3. **Fail-closed `userId` & cross-tenant assignee guards (`email.service.ts` & `app.service.ts`):**
+   - `EmailService.getOutboxMessages` now rejects missing `userId` before querying Prisma (preventing Prisma from omitting an `undefined` filter).
+   - `AppService.assignDefender` now verifies the target defender holds an `ACTIVE` membership in the report's organization and rethrows `ForbiddenException` / `NotFoundException` instead of swallowing them.
+
+### Next Handoff Priority for Peer Agent (`BYP-002` / `FR-1.3d`)
+
+Before closing `BYP-002` and committing the in-flight `FR-1.3d` auth/migration files, resolve these 3 verified findings:
+1. Add unit/regression tests in `apps/api/src/auth/auth.service.spec.ts` for HTTP `429` + `Retry-After` (account >5 / IP >20 attempts) and TOTP replay rejection (`UPDATE ... WHERE last_totp_counter < $1` returning `0`).
+2. Make `consumeLoginAttempt()` in `apps/api/src/auth/auth.service.ts` atomic via a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING attempt_count, window_started_at` (instead of separate UPSERT + SELECT) and compute accurate remaining `retryAfterSeconds`.
+3. Avoid double-counting normal 2-step MFA logins against the 5-attempt account limit (currently the password-only `mfaRequired: true` step consumes an attempt and the follow-up TOTP step consumes a second attempt).

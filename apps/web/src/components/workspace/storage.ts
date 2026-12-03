@@ -166,7 +166,7 @@ export async function fetchServerPrograms(
     if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
     if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
     const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/programs${query}`);
+    const res = await fetch(`/api/v1/programs${query}`, { credentials: "include", headers: orgId ? { "x-organization-id": orgId } : undefined });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -203,7 +203,7 @@ export async function fetchServerDefenders(
     if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
     if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
     const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/defenders${query}`);
+    const res = await fetch(`/api/v1/defenders${query}`, { credentials: "include", headers: orgId ? { "x-organization-id": orgId } : undefined });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -225,7 +225,7 @@ export async function fetchServerReports(
     if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
     if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
     const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/reports${query}`);
+    const res = await fetch(`/api/v1/reports${query}`, { credentials: "include", headers: orgId ? { "x-organization-id": orgId } : undefined });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -252,7 +252,8 @@ export async function createReportOnServer(reportData: {
   try {
     const res = await fetch("/api/v1/reports", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(reportData.organizationId ? { "x-organization-id": reportData.organizationId } : {}) },
+      credentials: "include",
       body: JSON.stringify(reportData),
     });
     if (res.ok) {
@@ -325,7 +326,7 @@ export async function fetchServerDiscussions(
   reportId: string
 ): Promise<DiscussionMessageItem[]> {
   try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`);
+    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, { credentials: "include" });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -346,6 +347,7 @@ export async function postServerDiscussion(
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify(msg),
     });
     if (res.ok) {
@@ -362,7 +364,7 @@ export async function postServerDiscussion(
 
 export async function fetchServerRemediation(reportId: string): Promise<any> {
   try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`);
+    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, { credentials: "include" });
     if (res.ok) {
       return await res.json();
     }
@@ -380,6 +382,7 @@ export async function postServerRemediation(
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify(data),
     });
     if (res.ok) {
@@ -400,6 +403,7 @@ export async function recordServerRetest(
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/retest`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify(data),
     });
     if (res.ok) {
@@ -416,6 +420,7 @@ export async function revokeServerDefender(defenderId: string): Promise<boolean>
   try {
     const res = await fetch(`/api/v1/defenders/${encodeURIComponent(defenderId)}`, {
       method: "DELETE",
+      credentials: "include",
     });
     return res.ok;
   } catch {
@@ -432,6 +437,7 @@ export async function patchServerCvss(
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/cvss`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify({ cvssScore: score, cvssVector: vector }),
     });
     return res.ok;
@@ -445,7 +451,7 @@ export async function fetchServerGithubConfig(
 ): Promise<GithubConnectionState | null> {
   if (!orgId || orgId === "org-acme-cyber") return null;
   try {
-    const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`);
+    const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`, { credentials: "include", headers: { "x-organization-id": orgId } });
     if (res.ok) {
       const data = await res.json();
       if (data && typeof data === "object") {
@@ -466,7 +472,8 @@ export async function saveServerGithubConfig(
   try {
     const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "x-organization-id": orgId },
       body: JSON.stringify(config),
     });
     return res.ok;

@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { CvssModule } from './cvss/cvss.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { EmailModule } from './email/email.module.js';
+import { TenantScopeGuard } from './tenant-scope.guard.js';
 
 @Module({
   imports: [
@@ -18,6 +19,6 @@ import { EmailModule } from './email/email.module.js';
     EmailModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, TenantScopeGuard],
 })
 export class AppModule {}

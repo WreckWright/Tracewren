@@ -49,7 +49,8 @@ export async function createProgramApi(params: {
 
   fetch("/api/v1/programs", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-organization-id": params.organizationId },
+    credentials: "include",
     body: JSON.stringify(params),
   }).catch(() => {});
 
@@ -69,7 +70,8 @@ export async function sendMemberInviteApi(params: {
   try {
     const res = await fetch("/api/v1/invitations/send", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-organization-id": params.organizationId },
+      credentials: "include",
       body: JSON.stringify(params),
     });
     inviteData = await res.json().catch(() => ({}));
@@ -152,6 +154,7 @@ export async function assignReportDefenderApi(
   const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/assign`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify(params),
   });
   return res.json();

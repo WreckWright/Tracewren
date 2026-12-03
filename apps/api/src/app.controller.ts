@@ -1,110 +1,111 @@
-import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AppService } from './app.service.js';
+import { SessionAuthGuard } from './auth/guards/session-auth.guard.js';
+import { TenantScopeGuard } from './tenant-scope.guard.js';
+import { Public } from './auth/decorators/public.decorator.js';
+import { CurrentOrganization } from './auth/decorators/current-org.decorator.js';
+import { CurrentUser } from './auth/decorators/current-user.decorator.js';
 
 @Controller()
+@UseGuards(SessionAuthGuard, TenantScopeGuard)
 export class AppController {
   constructor(private readonly appService: AppService) {}
 
   @Get()
+  @Public()
   getHello(): string {
     return this.appService.getHello();
   }
 
   @Get('v1/public/programs')
+  @Public()
   async getPublicPrograms() {
     return this.appService.getPublicPrograms();
   }
 
   @Get('v1/public/programs/:slug')
+  @Public()
   async getPublicProgramBySlug(@Param('slug') slug: string) {
     return this.appService.getPublicProgramBySlug(slug);
   }
 
   @Get('v1/programs')
-  async getPrograms(
-    @Query('orgId') orgId?: string,
-    @Query('orgSlug') orgSlug?: string,
-  ) {
-    return this.appService.getPrograms(orgId, orgSlug);
+  async getPrograms(@CurrentOrganization('id') orgId: string) {
+    return this.appService.getPrograms(orgId);
   }
 
   @Post('v1/programs')
-  async createProgram(@Body() body: any) {
-    return this.appService.createProgram(body);
+  async createProgram(@CurrentUser('id') userId: string, @CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.createProgram({ ...body, organizationId: orgId, orgSlug: undefined }, userId);
   }
 
   @Get('v1/defenders')
-  async getDefenders(
-    @Query('orgId') orgId?: string,
-    @Query('orgSlug') orgSlug?: string,
-  ) {
-    return this.appService.getDefenders(orgId, orgSlug);
+  async getDefenders(@CurrentOrganization('id') orgId: string) {
+    return this.appService.getDefenders(orgId);
   }
 
   @Delete('v1/defenders/:id')
-  async revokeDefender(@Param('id') id: string) {
-    return this.appService.revokeDefender(id);
+  async revokeDefender(@Param('id') id: string, @CurrentUser('id') userId: string, @CurrentOrganization('id') orgId: string) {
+    return this.appService.revokeDefender(id, orgId, userId);
   }
 
   @Get('v1/reports')
-  async getReports(
-    @Query('orgId') orgId?: string,
-    @Query('orgSlug') orgSlug?: string,
-  ) {
-    return this.appService.getReports(orgId, orgSlug);
+  async getReports(@CurrentOrganization('id') orgId: string) {
+    return this.appService.getReports(orgId);
   }
 
   @Post('v1/reports')
-  async createReport(@Body() body: any) {
-    return this.appService.createReport(body);
+  async createReport(@CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.createReport({ ...body, organizationId: orgId, orgSlug: undefined });
   }
 
   @Patch('v1/reports/:id/cvss')
-  async patchCvss(@Param('id') id: string, @Body() body: any) {
-    return this.appService.patchCvss(id, body);
+  async patchCvss(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.patchCvss(id, body, orgId);
   }
 
   @Patch('v1/reports/:id/assign')
-  async assignDefender(@Param('id') id: string, @Body() body: any) {
-    return this.appService.assignDefender(id, body);
+  async assignDefender(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.assignDefender(id, body, orgId);
   }
 
   @Get('v1/reports/:id/discussions')
-  async getDiscussions(@Param('id') id: string) {
-    return this.appService.getDiscussions(id);
+  async getDiscussions(@Param('id') id: string, @CurrentOrganization('id') orgId: string) {
+    return this.appService.getDiscussions(id, orgId);
   }
 
   @Post('v1/reports/:id/discussions')
-  async postDiscussion(@Param('id') id: string, @Body() body: any) {
-    return this.appService.postDiscussion(id, body);
+  async postDiscussion(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.postDiscussion(id, { ...body, organizationId: orgId }, orgId);
   }
 
   @Get('v1/reports/:id/remediation')
-  async getRemediation(@Param('id') id: string) {
-    return this.appService.getRemediation(id);
+  async getRemediation(@Param('id') id: string, @CurrentOrganization('id') orgId: string) {
+    return this.appService.getRemediation(id, orgId);
   }
 
   @Post('v1/reports/:id/remediation')
-  async postRemediation(@Param('id') id: string, @Body() body: any) {
-    return this.appService.postRemediation(id, body);
+  async postRemediation(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.postRemediation(id, body, orgId);
   }
 
   @Post('v1/reports/:id/retest')
-  async recordRetest(@Param('id') id: string, @Body() body: any) {
-    return this.appService.recordRetest(id, body);
+  async recordRetest(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: any) {
+    return this.appService.recordRetest(id, body, orgId);
   }
 
   @Get('v1/organizations/:id/github')
-  async getOrgGithub(@Param('id') orgId: string) {
-    return this.appService.getOrgGithub(orgId);
+  async getOrgGithub(@Param('id') orgId: string, @CurrentUser('id') userId: string) {
+    return this.appService.getOrgGithub(orgId, userId);
   }
 
   @Post('v1/organizations/:id/github')
-  async saveOrgGithub(@Param('id') orgId: string, @Body() body: any) {
-    return this.appService.saveOrgGithub(orgId, body);
+  async saveOrgGithub(@Param('id') orgId: string, @CurrentUser('id') userId: string, @Body() body: any) {
+    return this.appService.saveOrgGithub(orgId, body, userId);
   }
 
   @Get('.well-known/security.txt')
+  @Public()
   @Header('Content-Type', 'text/plain; charset=utf-8')
   getWellKnownSecurityTxt(@Query('contact') contact?: string): string {
     const contactEmail = contact && contact.trim().length > 0 ? contact.trim() : 'tahaasad709@gmail.com';
@@ -122,6 +123,7 @@ Hiring: https://caulvyn.com/careers
   }
 
   @Get('v1/programs/:slug/security.txt')
+  @Public()
   @Header('Content-Type', 'text/plain; charset=utf-8')
   getProgramSecurityTxt(
     @Param('slug') slug: string,

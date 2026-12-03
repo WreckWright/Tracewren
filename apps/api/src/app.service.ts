@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from './database/prisma.service.js';
 import { OperationalLabel, ReportState } from '@prisma/client';
 import * as crypto from 'crypto';
@@ -33,34 +33,35 @@ export class AppService {
     return 'Hello World!';
   }
 
-  async findReport(reportId: string): Promise<any> {
+  async findReport(reportId: string, organizationId: string): Promise<any> {
     if (!reportId) return null;
     const clean = reportId.trim();
 
-    // 1. Direct displayId match (e.g. TH-01, PD-01, CVD-01)
+    // 1. Direct UUID match first (globally unique across organizations & programs)
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean);
+    if (isUuid) {
+      try {
+        const found = await this.prisma.report.findUnique({
+          where: { id: clean, organizationId },
+          include: { organization: true, program: true, assignedDefender: true },
+        });
+        if (found) return found;
+      } catch {
+        // Fallback to displayId/prefix
+      }
+    }
+
+    // 2. Direct displayId match (e.g. TH-01, PD-01, CVD-01)
     try {
       const byDisplayId = await this.prisma.report.findFirst({
         where: {
+          organizationId,
           displayId: { equals: clean, mode: 'insensitive' },
         },
         include: { organization: true, program: true, assignedDefender: true },
       });
       if (byDisplayId) return byDisplayId;
     } catch {}
-
-    // 2. Direct UUID match
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean);
-    if (isUuid) {
-      try {
-        const found = await this.prisma.report.findUnique({
-          where: { id: clean },
-          include: { organization: true, program: true, assignedDefender: true },
-        });
-        if (found) return found;
-      } catch {
-        // Fallback to prefix
-      }
-    }
 
     const prefix = clean.toUpperCase().startsWith('REP-')
       ? clean.substring(4).toLowerCase()
@@ -69,12 +70,12 @@ export class AppService {
     if (prefix && prefix.length >= 6) {
       try {
         const matchingReports = await this.prisma.$queryRawUnsafe<any[]>(
-          `SELECT id FROM bbt_core.reports WHERE id::text LIKE $1 LIMIT 1`,
-          `${prefix}%`
+          `SELECT id FROM bbt_core.reports WHERE id::text LIKE $1 AND organization_id = $2::uuid LIMIT 1`,
+          `${prefix}%`, organizationId
         );
         if (matchingReports.length > 0) {
           return this.prisma.report.findUnique({
-            where: { id: matchingReports[0].id },
+            where: { id: matchingReports[0].id, organizationId },
             include: { organization: true, program: true, assignedDefender: true },
           });
         }
@@ -86,6 +87,7 @@ export class AppService {
     try {
       return await this.prisma.report.findFirst({
         where: {
+          organizationId,
           titleCiphertext: { contains: clean, mode: 'insensitive' },
         },
         include: { organization: true, program: true, assignedDefender: true },
@@ -103,14 +105,9 @@ export class AppService {
     return fetchPublicProgramBySlug(this.prisma, slug);
   }
 
-  async getPrograms(orgId?: string, orgSlug?: string): Promise<any[]> {
+  async getPrograms(orgId: string): Promise<any[]> {
     try {
-      const where: any = {};
-      if (orgId && orgId.trim().length > 0 && orgId !== 'org-acme-cyber') {
-        where.organizationId = orgId.trim();
-      } else if (orgSlug && orgSlug.trim().length > 0 && orgSlug !== 'acme-cyber') {
-        where.organization = { slug: orgSlug.trim() };
-      }
+      const where: any = { organizationId: orgId };
 
       // If a specific tenant organization was requested, return strictly its programs
       if (where.organizationId || where.organization) {
@@ -151,50 +148,22 @@ export class AppService {
       }
 
       // If demo tenant requested (or fallback to demo), return Acme Cyber programs
-      if (orgId === 'org-acme-cyber' || orgSlug === 'acme-cyber') {
-        const acmeOrg = await this.prisma.organization.findFirst({
-          where: {
-            OR: [
-              { slug: 'acme-cyber' },
-              { slug: { startsWith: 'acme' } },
-            ],
-          },
-          include: { programs: true },
-        });
-        if (acmeOrg && acmeOrg.programs && acmeOrg.programs.length > 0) {
-          return acmeOrg.programs;
-        }
-        return this.inMemoryPrograms.filter(
-          (p) => !p.organizationId || p.organizationId === 'org-acme-cyber',
-        );
-      }
-
-      // Strict multi-tenancy: un-scoped queries must not leak all tenant programs
       return [];
     } catch {
       // Fallback
     }
-    return this.inMemoryPrograms;
+    return this.inMemoryPrograms.filter((program) => program.organizationId === orgId);
   }
 
-  async createProgram(body: any): Promise<{ success: boolean; program: any }> {
+  async createProgram(body: any, userId: string): Promise<{ success: boolean; program: any }> {
     const slug = (body.slug || '').toLowerCase().trim();
     const name = body.name || slug;
     const visibility = body.visibility === 'INVITE_ONLY' ? 'INVITE_ONLY' : 'PUBLIC';
     const policyMarkdown = body.safeHarborPolicy || 'Standard safe harbor terms applied.';
 
+    const targetOrgId = body.organizationId;
+    await this.assertOrganizationRole(userId, targetOrgId, ['ORG_OWNER', 'ORG_ADMIN']);
     try {
-      let targetOrgId = body.organizationId;
-      if (!targetOrgId && body.orgSlug) {
-        const found = await this.prisma.organization.findUnique({ where: { slug: body.orgSlug } });
-        if (found) targetOrgId = found.id;
-      }
-      if (!targetOrgId || targetOrgId === 'org-acme-cyber') {
-        const firstOrg = await this.prisma.organization.findFirst({
-          where: body.orgSlug ? { slug: body.orgSlug } : undefined,
-        });
-        if (firstOrg) targetOrgId = firstOrg.id;
-      }
 
       if (targetOrgId) {
         const prog = await this.prisma.program.create({
@@ -232,13 +201,9 @@ export class AppService {
     return { success: true, program: memoryProg };
   }
 
-  async getDefenders(orgId?: string, orgSlug?: string): Promise<any[]> {
+  async getDefenders(orgId: string): Promise<any[]> {
     try {
-      let targetOrgId = orgId;
-      if (!targetOrgId && orgSlug) {
-        const found = await this.prisma.organization.findUnique({ where: { slug: orgSlug } });
-        if (found) targetOrgId = found.id;
-      }
+      const targetOrgId = orgId;
       if (targetOrgId && targetOrgId !== 'org-acme-cyber') {
         const [defenders, reportCounts] = await Promise.all([
           this.prisma.programDefender.findMany({
@@ -317,13 +282,9 @@ export class AppService {
     return [];
   }
 
-  async getReports(orgId?: string, orgSlug?: string): Promise<any[]> {
+  async getReports(orgId: string): Promise<any[]> {
     try {
-      let targetOrgId = orgId;
-      if (!targetOrgId && orgSlug) {
-        const found = await this.prisma.organization.findUnique({ where: { slug: orgSlug } });
-        if (found) targetOrgId = found.id;
-      }
+      const targetOrgId = orgId;
       if (targetOrgId && targetOrgId !== 'org-acme-cyber') {
         const reports = await this.prisma.report.findMany({
           where: { organizationId: targetOrgId },
@@ -430,9 +391,7 @@ export class AppService {
       );
     }
 
-    return this.inMemoryReports.filter(
-      (r) => !orgId || r.organizationId === orgId || r.organizationId === 'org-acme-cyber',
-    );
+    return this.inMemoryReports.filter((r) => r.organizationId === orgId);
   }
 
   async createReport(body: any): Promise<{ success: boolean; report: any }> {
@@ -577,9 +536,9 @@ export class AppService {
     return { success: true, report: memoryReport };
   }
 
-  async getDiscussions(reportId: string): Promise<any[]> {
+  async getDiscussions(reportId: string, organizationId: string): Promise<any[]> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (report) {
         const msgs = await this.prisma.discussionMessage.findMany({
           where: { reportId: report.id },
@@ -649,9 +608,9 @@ export class AppService {
     return this.inMemoryDiscussions.filter((d) => !reportId || d.reportId === reportId);
   }
 
-  async postDiscussion(reportId: string, body: any): Promise<{ success: boolean; message: any }> {
+  async postDiscussion(reportId: string, body: any, organizationId: string): Promise<{ success: boolean; message: any }> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (report) {
         const content = (body.content || '').trim();
         const digest = crypto.createHash('sha256').update(content).digest('hex');
@@ -713,9 +672,9 @@ export class AppService {
     return { success: true, message: memoryMsg };
   }
 
-  async assignDefender(reportId: string, body: any): Promise<{ success: boolean; report: any }> {
+  async assignDefender(reportId: string, body: any, organizationId: string): Promise<{ success: boolean; report: any }> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (!report) {
         throw new NotFoundException(`Report ${reportId} not found.`);
       }
@@ -728,6 +687,13 @@ export class AppService {
 
       let updated = report;
       if (targetUserId) {
+        const assigneeMembership = await this.prisma.userMembership.findFirst({
+          where: { userId: targetUserId, organizationId, status: 'ACTIVE' },
+          select: { userId: true },
+        });
+        if (!assigneeMembership) {
+          throw new ForbiddenException('Assigned defender must be an active member of this organization.');
+        }
         updated = await this.prisma.report.update({
           where: { id: report.id },
           data: { assignedDefenderId: targetUserId },
@@ -750,14 +716,16 @@ export class AppService {
         },
       };
     } catch (err: unknown) {
+      if (err instanceof ForbiddenException || err instanceof NotFoundException) throw err;
       this.logger.warn(`Could not assign defender: ${err instanceof Error ? err.message : String(err)}`);
       return { success: false, report: body };
     }
   }
 
-  async revokeDefender(defenderId: string): Promise<{ success: boolean; message: string }> {
+  async revokeDefender(defenderId: string, organizationId: string, userId: string): Promise<{ success: boolean; message: string }> {
+    await this.assertOrganizationRole(userId, organizationId, ['ORG_OWNER', 'ORG_ADMIN']);
     try {
-      const def = await this.prisma.programDefender.findUnique({ where: { id: defenderId } });
+      const def = await this.prisma.programDefender.findFirst({ where: { id: defenderId, organizationId } });
       if (def) {
         await this.prisma.programDefender.update({
           where: { id: defenderId },
@@ -772,9 +740,9 @@ export class AppService {
     return { success: true, message: 'Defender removed.' };
   }
 
-  async patchCvss(reportId: string, body: any): Promise<{ success: boolean; report: any }> {
+  async patchCvss(reportId: string, body: any, organizationId: string): Promise<{ success: boolean; report: any }> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (report) {
         const updated = await this.prisma.report.update({
           where: { id: report.id },
@@ -803,9 +771,9 @@ export class AppService {
     return { success: true, report: { cvssScore: body.cvssScore, cvssVector: body.cvssVector } };
   }
 
-  async getRemediation(reportId: string): Promise<any> {
+  async getRemediation(reportId: string, organizationId: string): Promise<any> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (report) {
         const record = await this.prisma.remediationRecord.findFirst({
           where: { reportId: report.id },
@@ -831,9 +799,9 @@ export class AppService {
     return null;
   }
 
-  async postRemediation(reportId: string, body: any): Promise<{ success: boolean; remediation: any }> {
+  async postRemediation(reportId: string, body: any, organizationId: string): Promise<{ success: boolean; remediation: any }> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (report) {
         const attemptNo = body.attemptNo || (report.remediationAttemptNo + 1);
         const record = await this.prisma.remediationRecord.upsert({
@@ -874,9 +842,9 @@ export class AppService {
     return { success: true, remediation: body };
   }
 
-  async recordRetest(reportId: string, body: any): Promise<{ success: boolean; retest: any }> {
+  async recordRetest(reportId: string, body: any, organizationId: string): Promise<{ success: boolean; retest: any }> {
     try {
-      const report = await this.findReport(reportId);
+      const report = await this.findReport(reportId, organizationId);
       if (report) {
         let remediation = await this.prisma.remediationRecord.findFirst({
           where: { reportId: report.id },
@@ -924,7 +892,8 @@ export class AppService {
     return { success: true, retest: body };
   }
 
-  async getOrgGithub(orgId: string): Promise<any> {
+  async getOrgGithub(orgId: string, userId: string): Promise<any> {
+    await this.assertOrganizationRole(userId, orgId, ['ORG_OWNER', 'ORG_ADMIN', 'ORG_DEFENDER', 'ORG_READONLY']);
     try {
       if (orgId && orgId !== 'org-acme-cyber') {
         const rows: any[] = await this.prisma.$queryRaw`
@@ -950,7 +919,8 @@ export class AppService {
     return null;
   }
 
-  async saveOrgGithub(orgId: string, body: any): Promise<{ success: boolean; config: any }> {
+  async saveOrgGithub(orgId: string, body: any, userId: string): Promise<{ success: boolean; config: any }> {
+    await this.assertOrganizationRole(userId, orgId, ['ORG_OWNER', 'ORG_ADMIN']);
     try {
       if (orgId && orgId !== 'org-acme-cyber') {
         if (!body) {
@@ -991,5 +961,13 @@ export class AppService {
       this.logger.warn(`Could not save org github config: ${err instanceof Error ? err.message : String(err)}`);
     }
     return { success: true, config: body };
+  }
+
+  private async assertOrganizationRole(userId: string, organizationId: string, roles: string[]): Promise<void> {
+    const membership = await this.prisma.userMembership.findFirst({
+      where: { userId, organizationId, status: 'ACTIVE', role: { in: roles as any } },
+      select: { userId: true },
+    });
+    if (!membership) throw new ForbiddenException('Active organization membership with the required role is required.');
   }
 }

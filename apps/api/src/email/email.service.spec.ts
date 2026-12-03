@@ -11,6 +11,8 @@ describe('EmailService & EmailController', () => {
   const originalEnv = { ...process.env };
 
   const mockPrismaService = {
+    userMembership: { findFirst: vi.fn().mockResolvedValue({ role: 'ORG_OWNER', status: 'ACTIVE' }) },
+    program: { findFirst: vi.fn().mockResolvedValue({ id: 'program-id', organizationId: 'org-test-uuid', name: 'Acme Core Security', slug: 'acme-core' }) },
     organization: {
       findFirst: vi.fn().mockResolvedValue({ id: 'org-test-uuid' }),
     },
@@ -49,7 +51,7 @@ describe('EmailService & EmailController', () => {
   });
 
   it('should dispatch program invitation email and record in outbox', async () => {
-    const result = await controller.sendInvitation({
+    const result = await controller.sendInvitation('owner-id', 'org-test-uuid', {
       email: 'alex@northstar.example',
       role: 'TRIAGER',
       programName: 'Acme Core Security',
@@ -64,15 +66,29 @@ describe('EmailService & EmailController', () => {
   });
 
   it('should retrieve outbox messages', async () => {
-    await controller.sendInvitation({
+    await controller.sendInvitation('owner-id', 'org-test-uuid', {
       email: 'elena@audit.example',
       role: 'REVIEWER',
       programName: 'Acme Core Security',
     });
 
-    const outbox = await controller.getOutbox('10');
+    const outbox = await controller.getOutbox('owner-id', 'org-test-uuid', '10');
     expect(outbox.length).toBeGreaterThan(0);
     expect(outbox[0].recipientEmail).toBe('elena@audit.example');
+  });
+
+  it('rejects sending invitations when the caller lacks an active admin membership', async () => {
+    mockPrismaService.userMembership.findFirst.mockResolvedValueOnce(null);
+    await expect(service.sendProgramInvitation({
+      email: 'person@example.test', role: 'TRIAGER', programName: 'Acme Core Security', programSlug: 'acme-core', organizationId: 'org-test-uuid',
+    } as any, 'defender-id', 'org-test-uuid')).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('scopes outbox reads to the active organization', async () => {
+    await service.getOutboxMessages(5, 'owner-id', 'org-test-uuid');
+    expect(mockPrismaService.notificationOutbox.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { organizationId: 'org-test-uuid' }, take: 5,
+    }));
   });
 
   it('should render the EJS program-invitation template with escaped context', async () => {
@@ -107,7 +123,7 @@ describe('EmailService & EmailController', () => {
       .spyOn(nodemailer, 'createTransport')
       .mockReturnValue({ sendMail: sendMailMock } as any);
 
-    const result = await controller.sendInvitation({
+    const result = await controller.sendInvitation('owner-id', 'org-test-uuid', {
       email: 'triager@example.com',
       role: 'TRIAGER',
       programName: 'Taha Security Program',

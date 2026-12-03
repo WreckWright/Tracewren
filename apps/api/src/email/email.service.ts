@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { randomBytes, createHash, randomUUID } from 'crypto';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
@@ -9,6 +9,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { SendInvitationDto } from './dto/send-invitation.dto.js';
 
 export interface EmailDispatchRecord {
+  organizationId?: string;
   id: string;
   recipientEmail: string;
   eventType: string;
@@ -35,7 +36,7 @@ export class EmailService {
    * If live SMTP relay credentials exist in the environment (SMTP_HOST or GMAIL_USER),
    * transmits the actual email via RFC 5322 transport.
    */
-  async sendProgramInvitation(dto: SendInvitationDto): Promise<{
+  async sendProgramInvitation(dto: SendInvitationDto, userId: string, authorizedOrgId: string): Promise<{
     success: boolean;
     outboxId: string;
     recipient: string;
@@ -48,6 +49,12 @@ export class EmailService {
     smtpSent: boolean;
     message: string;
   }> {
+    const orgId = authorizedOrgId;
+    if (!orgId || (dto.organizationId && dto.organizationId !== orgId)) throw new ForbiddenException('Active organization scope is required.');
+    const membership = await this.prisma.userMembership.findFirst({
+      where: { userId, organizationId: orgId, status: 'ACTIVE', role: { in: ['ORG_OWNER', 'ORG_ADMIN'] } },
+    });
+    if (!membership) throw new ForbiddenException('Active organization administrator membership is required.');
     const rawToken = randomBytes(24).toString('hex');
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
     const sentAt = new Date().toISOString();
@@ -59,37 +66,27 @@ export class EmailService {
     const appBaseUrl = process.env.APP_URL || 'http://localhost:3000';
 
     // 1. Resolve Organization & Program IDs
-    let orgId = dto.organizationId;
     let programId: string | undefined;
 
     try {
       if (this.prisma.program) {
         const foundProg = await this.prisma.program.findFirst({
           where: {
-            OR: [
-              { slug: dto.programSlug || undefined },
-              { name: dto.programName || undefined },
-            ],
+            organizationId: orgId,
+            OR: [{ slug: dto.programSlug || undefined }, { name: dto.programName || undefined }],
           },
           select: { id: true, organizationId: true, name: true, slug: true },
         });
         if (foundProg) {
           programId = foundProg.id;
-          if (!orgId) orgId = foundProg.organizationId;
+          if (foundProg.organizationId !== orgId) throw new ForbiddenException('Program is outside the active organization.');
         }
       }
     } catch {
       // Suppress lookup errors
     }
+    if (!programId) throw new ForbiddenException('Program is outside the active organization or does not exist.');
 
-    if (!orgId && this.prisma.organization) {
-      try {
-        const firstOrg = await this.prisma.organization.findFirst({ select: { id: true } });
-        orgId = firstOrg?.id;
-      } catch {
-        // Suppress lookup errors
-      }
-    }
 
     // 2. Check if the recipient is an already-registered defender on this platform
     let directAccepted = false;
@@ -251,6 +248,7 @@ export class EmailService {
     // 6. In-memory record
     const record: EmailDispatchRecord = {
       id: outboxId,
+      organizationId: orgId,
       recipientEmail: dto.email,
       eventType: 'PROGRAM_INVITATION',
       subject: emailSubject,
@@ -284,10 +282,16 @@ export class EmailService {
   /**
    * Retrieves recent dispatched email notifications from the outbox.
    */
-  async getOutboxMessages(limit = 20): Promise<EmailDispatchRecord[]> {
+  async getOutboxMessages(limit = 20, userId?: string, organizationId?: string): Promise<EmailDispatchRecord[]> {
+    if (!userId || !organizationId) throw new ForbiddenException('Active organization scope is required.');
+    const membership = await this.prisma.userMembership.findFirst({
+      where: { userId, organizationId, status: 'ACTIVE', role: { in: ['ORG_OWNER', 'ORG_ADMIN'] } },
+    });
+    if (!membership) throw new ForbiddenException('Active organization administrator membership is required.');
     try {
       if (this.prisma.notificationOutbox) {
         const dbRecords = await this.prisma.notificationOutbox.findMany({
+          where: { organizationId },
           take: limit,
           orderBy: { createdAt: 'desc' },
         });
@@ -308,7 +312,7 @@ export class EmailService {
       // Fallback to in-memory
     }
 
-    return this.inMemoryOutbox.slice(0, limit);
+    return this.inMemoryOutbox.filter((record) => record.organizationId === organizationId).slice(0, limit);
   }
 
   /**
