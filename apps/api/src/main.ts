@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
@@ -6,7 +7,10 @@ import { PrismaExceptionFilter } from './database/prisma-exception.filter.js';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Respect single reverse-proxy hop for accurate client IP rate limiting
+  app.set?.('trust proxy', 1);
 
   // Cookie parser for secure session cookies
   app.use(cookieParser());
@@ -19,22 +23,26 @@ async function bootstrap() {
     exclude: ['.well-known/(.*)'],
   });
 
-  // Strict runtime validation & sanitization
+  // Strict runtime validation & sanitization (disable implicit coercion so "false" cannot coerce to true)
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
       transformOptions: {
-        enableImplicitConversion: true,
+        enableImplicitConversion: false,
       },
     }),
   );
 
   // Cross-Origin Resource Sharing (CORS) with frontend
   const frontendOrigin = process.env.FRONTEND_URL || 'http://localhost:3000';
+  const allowedOrigins =
+    process.env.NODE_ENV === 'production'
+      ? [frontendOrigin]
+      : Array.from(new Set([frontendOrigin, 'http://localhost:3000']));
   app.enableCors({
-    origin: [frontendOrigin, 'http://localhost:3000'],
+    origin: allowedOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [

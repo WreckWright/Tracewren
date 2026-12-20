@@ -34,21 +34,28 @@ describe('AppController', () => {
       expect(appController.getHello()).toBe('Hello World!');
     });
 
-    it('should return well-known security.txt with specified or default contact email', () => {
+    it('should return well-known security.txt with specified or default contact email and reject CRLF injection', () => {
       const defaultTxt = appController.getWellKnownSecurityTxt();
-      expect(defaultTxt).toContain('Contact: mailto:tahaasad709@gmail.com');
+      expect(defaultTxt).toContain('Contact: mailto:security@caulvyn.com');
 
       const customTxt = appController.getWellKnownSecurityTxt('user@org.example');
       expect(customTxt).toContain('Contact: mailto:user@org.example');
+
+      const injected = appController.getWellKnownSecurityTxt('a@b.com\nPolicy: https://evil.example');
+      expect(injected).toContain('Contact: mailto:security@caulvyn.com');
+      expect(injected).not.toContain('evil.example');
     });
 
-    it('should return program-scoped security.txt with specified or default contact email', () => {
+    it('should return program-scoped security.txt with specified or default contact email and sanitize slug', () => {
       const defaultProg = appController.getProgramSecurityTxt('acme-cyber');
-      expect(defaultProg).toContain('Contact: mailto:tahaasad709@gmail.com');
+      expect(defaultProg).toContain('Contact: mailto:security@caulvyn.com');
       expect(defaultProg).toContain('# RFC 9116 Security Policy for acme-cyber');
 
       const customProg = appController.getProgramSecurityTxt('my-org', 'lead@my-org.com');
       expect(customProg).toContain('Contact: mailto:lead@my-org.com');
+
+      const badSlug = appController.getProgramSecurityTxt('../evil\nPolicy: bad');
+      expect(badSlug).toContain('# RFC 9116 Security Policy for program');
     });
   });
 });

@@ -97,8 +97,8 @@ describe('EmailService & EmailController', () => {
       directAccepted: false,
       programName: 'Taha Security <Scope>',
       role: 'LEAD_TRIAGER',
-      inviter: 'Taha Asadullah',
-      inviterEmail: 'tahaasad709@gmail.com',
+      inviter: 'Program Owner',
+      inviterEmail: 'owner@example.com',
       effectiveActionUrl: 'http://localhost:3000/onboarding?token=abc',
       buttonLabel: 'Accept Invitation',
       outboxId: 'outbox-123',
@@ -141,5 +141,43 @@ describe('EmailService & EmailController', () => {
     expect(mailArgs.to).toBe('triager@example.com');
     expect(mailArgs.html).toContain('Taha Security Program');
     expect(mailArgs.html).toContain('Accept Invitation &amp; Initialize Keys');
+  });
+  it('takes the invitation sender from the authenticated inviter and ignores a client-supplied reply-to', async () => {
+    process.env.EMAIL_HOST = 'smtp.example.com';
+    process.env.EMAIL_USER = 'sender@example.com';
+    process.env.EMAIL_PASS = 'app-secret';
+    mockPrismaService.userMembership.findFirst.mockResolvedValueOnce({
+      role: 'ORG_OWNER',
+      status: 'ACTIVE',
+      user: { email: 'real-owner@example.com', fullName: 'Real Owner' },
+    });
+    const sendMailMock = vi.fn().mockResolvedValue({ messageId: 'msg-2' });
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail: sendMailMock } as any);
+
+    await controller.sendInvitation('owner-id', 'org-test-uuid', {
+      email: 'triager@example.com',
+      role: 'TRIAGER',
+      programName: 'Taha Security Program',
+      inviterName: 'Spoofed Sender',
+      inviterEmail: 'attacker@evil.example',
+    } as any);
+
+    const mailArgs = sendMailMock.mock.calls[0][0];
+    expect(mailArgs.replyTo).toBe('real-owner@example.com');
+    expect(JSON.stringify(mailArgs)).not.toContain('attacker@evil.example');
+    expect(JSON.stringify(mailArgs)).not.toContain('Spoofed Sender');
+  });
+  it('never persists the raw invitation token in the notification outbox (only its SHA-256)', async () => {
+    const result: any = await controller.sendInvitation('owner-id', 'org-test-uuid', {
+      email: 'triager@example.com',
+      role: 'TRIAGER',
+      programName: 'Taha Security Program',
+    });
+    const outboxCalls = mockPrismaService.notificationOutbox.create.mock.calls;
+    expect(outboxCalls.length).toBeGreaterThan(0);
+    const stored = String(outboxCalls[outboxCalls.length - 1][0].data.payloadJson);
+    expect(result.inviteToken).toMatch(/^[0-9a-f]{48}$/);
+    expect(stored).not.toContain(result.inviteToken);
+    expect(stored).toContain('[REDACTED]');
   });
 });

@@ -19,7 +19,8 @@ export class EmailController {
 
   @Get('outbox')
   async getOutbox(@CurrentUser('id') userId: string, @CurrentOrganization('id') orgId: string, @Query('limit') limit?: string) {
-    const numLimit = limit ? parseInt(limit, 10) : 20;
-    return this.emailService.getOutboxMessages(isNaN(numLimit) ? 20 : numLimit, userId, orgId);
+    const parsed = limit ? parseInt(limit, 10) : 20;
+    const clampedLimit = Number.isNaN(parsed) ? 20 : Math.min(Math.max(parsed, 1), 100);
+    return this.emailService.getOutboxMessages(clampedLimit, userId, orgId);
   }
 }

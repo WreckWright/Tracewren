@@ -31,24 +31,14 @@ export class CvssService {
    */
   async estimateProgramBounty(
     vector: string,
-    programId?: string,
+    _programId?: string,
   ): Promise<CvssCalculationResult> {
     const policy = { min: 100, max: 10000, currency: 'USD' };
 
-    if (programId) {
-      try {
-        const program = await this.prisma.program.findUnique({
-          where: { id: programId },
-        });
-
-        if (program) {
-          // Default bounty policy bound to program
-        }
-      } catch {
-        // Fall back to default policy if database is unseeded
-      }
+    try {
+      return calculateCvss31(vector, policy);
+    } catch (err: any) {
+      throw new BadRequestException(err.message || 'Invalid CVSS 3.1 vector specification');
     }
-
-    return calculateCvss31(vector, policy);
   }
 }

@@ -1,24 +1,52 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaModule } from './database/prisma.module.js';
+import { PrismaService } from './database/prisma.service.js';
+import { PgThrottlerStorage } from './database/pg-throttler.storage.js';
+import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CvssModule } from './cvss/cvss.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { EmailModule } from './email/email.module.js';
+import { KeysModule } from './keys/keys.module.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ThrottlerModule.forRootAsync({
+      imports: [PrismaModule],
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => ({
+        throttlers: [
+          {
+            ttl: 60_000,
+            limit: 120,
+          },
+        ],
+        storage: new PgThrottlerStorage(prisma),
+      }),
+    }),
     PrismaModule,
+    AuditModule,
     AuthModule,
     CvssModule,
     ReportsModule,
     EmailModule,
+    KeysModule,
   ],
   controllers: [AppController],
-  providers: [AppService, TenantScopeGuard],
+  providers: [
+    AppService,
+    TenantScopeGuard,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}
