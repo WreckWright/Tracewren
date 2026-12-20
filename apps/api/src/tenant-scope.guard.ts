@@ -32,7 +32,9 @@ export class TenantScopeGuard implements CanActivate {
     const queryOrgId = stringOrUndefined(req.query?.orgId);
     const bodyOrgId = stringOrUndefined(dto.organizationId);
     const headerOrgId = stringOrUndefined(req.headers?.['x-organization-id']);
-    const paramGithubOrgId = githubRoute ? stringOrUndefined(req.params?.id) : undefined;
+    // Any /organizations/:id/... route is scoped to that organization (GitHub config, FR-8.4 quota).
+    const orgParamRoute = normalizedPath.includes('/organizations/:id/');
+    const paramGithubOrgId = orgParamRoute ? stringOrUndefined(req.params?.id) : undefined;
 
     // Reject conflicting organization identifiers across request sources
     const suppliedOrgIds = [paramGithubOrgId, queryOrgId, bodyOrgId, headerOrgId].filter(

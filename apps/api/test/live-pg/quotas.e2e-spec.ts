@@ -242,4 +242,43 @@ describe('Live FR-8.4 tenant and cluster quotas (runtime role, FORCE RLS)', () =
     expect(resumed.capacityPausedAt).toBeNull();
     expect(resumed.infoTimeoutDue!.getTime()).toBeGreaterThanOrEqual(Date.now() + 7 * 86_400_000 - 60_000);
   });
+
+  it('reports usage warnings, serves health, and lets only an MFA-verified owner grant +1 MiB emergency reserve up to +2 MiB', async () => {
+    const http = () => request(app.getHttpServer());
+    const { dbReserveQuotaBytes, dbIntakeQuotaBytes } = await usage();
+    await setUsage({ dbIntakeBytesUsed: (dbIntakeQuotaBytes * 91n) / 100n, dbReserveBytesUsed: dbReserveQuotaBytes });
+
+    const u = await http().get(`/api/v1/organizations/${ORG}/quota`).set('Authorization', `Bearer ${token}`);
+    expect(u.status).toBe(200);
+    expect(u.body.warnings).toEqual(['INTAKE_QUOTA_90_PERCENT', 'READ_ONLY_CAPACITY_LOCK']);
+    // The URL organization must agree with any other scope the caller sends.
+    const other = '00000000-0000-4000-8000-0000000000c1';
+    expect((await http().get(`/api/v1/organizations/${other}/quota`).set('Authorization', `Bearer ${token}`)).status).toBe(403);
+    expect((await http().get(`/api/v1/organizations/${ORG}/quota`).set('Authorization', `Bearer ${token}`).set('x-organization-id', other)).status).toBe(403);
+
+    const health = await http().get('/api/v1/health');
+    expect(health.status).toBe(200);
+    expect(Number(health.body.database.physicalBytes)).toBeGreaterThan(0);
+
+    const grant = () => http().patch(`/api/v1/admin/organizations/${ORG}/quota`).set('Authorization', `Bearer ${token}`).send({});
+    expect((await grant()).status).toBe(403); // ORG_ADMIN
+    await superDb.userMembership.update({ where: { organizationId_userId: { organizationId: ORG, userId: ADMIN } }, data: { role: 'ORG_OWNER' } });
+    const noMfa = await grant();
+    expect(noMfa.status).toBe(403);
+    expect(JSON.stringify(noMfa.body)).toContain('MFA_STEP_UP_REQUIRED');
+
+    await superDb.session.updateMany({ where: { userId: ADMIN }, data: { mfaVerifiedAt: new Date() } });
+    const bufferBefore = (await superDb.clusterStorageState.findUniqueOrThrow({ where: { singletonId: 1 } })).emergencyDbBufferUsedBytes;
+    const first = await grant(); // works even in the read-only lock: the quota rises before its audit row
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ granted: true, emergencyReserveGrantedBytes: String(MiB), dbReserveQuotaBytes: String(dbReserveQuotaBytes + MiB) });
+    expect((await grant()).status).toBe(200);
+    const third = await grant();
+    expect(third.status).toBe(507);
+    expect(third.body.error_code).toBe('TENANT_SECURITY_RESERVE_EXHAUSTED');
+    expect((await usage()).dbReserveQuotaBytes).toBe(dbReserveQuotaBytes + 2n * MiB);
+    expect((await superDb.clusterStorageState.findUniqueOrThrow({ where: { singletonId: 1 } })).emergencyDbBufferUsedBytes).toBe(bufferBefore + 2n * MiB);
+    expect(await superDb.auditEvent.count({ where: { organizationId: ORG, action: 'EMERGENCY_RESERVE_GRANTED' } })).toBe(2);
+    await setUsage({ dbIntakeBytesUsed: 0n, dbReserveBytesUsed: 0n });
+  });
 });
