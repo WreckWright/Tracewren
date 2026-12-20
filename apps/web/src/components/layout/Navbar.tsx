@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -14,7 +14,15 @@ import {
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { project } from "@/lib/project";
+import {
+  clearCachedAuthUser,
+  getCachedAuthUser,
+  setCachedAuthUser,
+} from "@/lib/auth-session-cache";
 import { ThemeToggle } from "./ThemeToggle";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const NAV_LINKS = [
   { label: "Platform", href: "/#platform" },
@@ -35,13 +43,25 @@ export function Navbar() {
   const [authUser, setAuthUser] = useState<NavbarUser | null>(null);
   const pathname = usePathname();
 
+  useIsomorphicLayoutEffect(() => {
+    const cached = getCachedAuthUser();
+    if (cached) {
+      setAuthUser(cached);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    fetch("/api/auth/me", { credentials: "include" })
+    fetch("/api/auth/me", { credentials: "include", cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (active && data?.user) {
+        if (!active) return;
+        if (data?.user) {
           setAuthUser(data.user);
+          setCachedAuthUser(data.user);
+        } else {
+          setAuthUser(null);
+          clearCachedAuthUser();
         }
       })
       .catch(() => {});
@@ -51,6 +71,7 @@ export function Navbar() {
   }, [pathname]);
 
   const handleLogout = async () => {
+    clearCachedAuthUser();
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } catch {}
@@ -177,7 +198,7 @@ export function Navbar() {
             {/* 3. Right: Action Buttons (Visible on md and up) */}
             <Group gap="sm" visibleFrom="md" align="center">
               {/* Theme Toggle Button with Ripple Effect */}
-              <ThemeToggle size={36} />
+              <ThemeToggle size={36} surface="dark" />
 
               {authUser ? (
                 <>
@@ -295,7 +316,7 @@ export function Navbar() {
 
             {/* 4. Mobile & Tablet Controls (Theme Toggle + Clean Ghost Menu Trigger) */}
             <Group gap="xs" hiddenFrom="md" align="center">
-              <ThemeToggle size={38} />
+              <ThemeToggle size={38} surface="dark" />
 
               <button
                 type="button"
@@ -434,7 +455,7 @@ export function Navbar() {
 
               {/* Drawer Controls: Theme Toggle + Close Button */}
               <Group gap="xs" align="center">
-                <ThemeToggle size={34} />
+                <ThemeToggle size={34} surface="dark" />
 
                 <button
                   type="button"

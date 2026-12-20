@@ -14,11 +14,7 @@ import { project } from "@/lib/project";
 import { BrandLogo } from "./BrandLogo";
 
 export function Footer() {
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-
-  useEffect(() => {
-    setCurrentYear(new Date().getFullYear());
-  }, []);
+  const [currentYear] = useState<number>(() => new Date().getFullYear());
 
   return (
     <Box

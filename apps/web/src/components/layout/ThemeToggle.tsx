@@ -6,10 +6,22 @@ import { flushSync } from "react-dom";
 interface ThemeToggleProps {
   size?: number;
   color?: string;
+  surface?: "auto" | "dark";
 }
 
-export function ThemeToggle({ size = 36, color }: ThemeToggleProps) {
+export function ThemeToggle({ size = 36, color, surface = "auto" }: ThemeToggleProps) {
   const { setColorScheme } = useMantineColorScheme();
+  const isDarkSurface = surface === "dark";
+  const baseBg = isDarkSurface
+    ? "rgba(255, 255, 255, 0.08)"
+    : "var(--surface-subtle, rgba(0, 0, 0, 0.04))";
+  const hoverBg = isDarkSurface
+    ? "rgba(255, 255, 255, 0.16)"
+    : "var(--surface-card, rgba(0, 0, 0, 0.08))";
+  const baseBorder = isDarkSurface
+    ? "1px solid rgba(255, 255, 255, 0.16)"
+    : "1px solid var(--border-contrast, rgba(0, 0, 0, 0.1))";
+  const baseColor = color || (isDarkSurface ? "#FFFFFF" : "var(--text-primary, #1A2225)");
 
   const handleToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
     // Read current theme directly from the DOM attribute for instant, reliable state
@@ -42,7 +54,9 @@ export function ThemeToggle({ size = 36, color }: ThemeToggleProps) {
       Math.max(y, window.innerHeight - y)
     );
 
-    const doc = document as any;
+    const doc = document as Document & {
+      startViewTransition: (cb: () => void) => { ready: Promise<void> };
+    };
 
     // Use flushSync so React immediately re-renders the DOM before the transition snapshot is captured
     const transition = doc.startViewTransition(() => {
@@ -82,24 +96,26 @@ export function ThemeToggle({ size = 36, color }: ThemeToggleProps) {
       style={{
         width: size,
         height: size,
+        minHeight: size,
+        boxSizing: "border-box",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: "var(--surface-subtle, rgba(0, 0, 0, 0.04))",
-        border: "1px solid var(--border-contrast, rgba(0, 0, 0, 0.1))",
+        backgroundColor: baseBg,
+        border: baseBorder,
         borderRadius: "8px",
         cursor: "pointer",
-        color: color || "var(--text-primary, #1A2225)",
+        color: baseColor,
         padding: 0,
         flexShrink: 0,
         transition:
           "background-color 150ms ease, color 150ms ease, transform 150ms ease, border-color 150ms ease",
       }}
       onMouseEnter={(e) => {
-        e.currentTarget.style.backgroundColor = "var(--surface-card, rgba(0, 0, 0, 0.08))";
+        e.currentTarget.style.backgroundColor = hoverBg;
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.backgroundColor = "var(--surface-subtle, rgba(0, 0, 0, 0.04))";
+        e.currentTarget.style.backgroundColor = baseBg;
       }}
       onMouseDown={(e) => {
         e.currentTarget.style.transform = "scale(0.92)";

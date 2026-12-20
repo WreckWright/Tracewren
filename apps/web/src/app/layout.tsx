@@ -1,5 +1,6 @@
 import "@mantine/core/styles.css";
 import "./globals.css";
+import "./globals-workspace.css";
 
 import type { ReactNode } from "react";
 import {
@@ -11,16 +12,16 @@ import {
 import project from "../../../../project.json";
 
 const forestPalette = [
-  "#EAF0E8",
-  "#DCE2DC",
-  "#C2D4C8",
-  "#9EBAA8",
-  "#6B997C",
-  "#436A4E",
-  "#16654C",
-  "#0B2E22",
-  "#072118",
-  "#051610",
+  "#EDF5F3",
+  "#D4E8E3",
+  "#A1CEC5",
+  "#90AB86",
+  "#6CB5AC",
+  "#4A9D93",
+  "#2D7A76",
+  "#18605D",
+  "#124947",
+  "#0B3230",
 ] as const;
 
 const theme = createTheme({
@@ -28,6 +29,20 @@ const theme = createTheme({
   colors: {
     forest: forestPalette,
     teal: forestPalette,
+  },
+  fontSizes: {
+    xs: "0.84375rem", // 13.5px
+    sm: "0.9375rem",  // 15px
+    md: "1rem",       // 16px
+    lg: "1.125rem",   // 18px
+    xl: "1.3125rem",  // 21px
+  },
+  lineHeights: {
+    xs: "1.45",
+    sm: "1.5",
+    md: "1.55",
+    lg: "1.45",
+    xl: "1.35",
   },
 });
 
