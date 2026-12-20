@@ -322,8 +322,18 @@ model Program {
   recipientSetVersion Int               @default(1) @map("recipient_set_version")
   recoveryPublicKey   String            @map("recovery_public_key") // Armored Curve25519 offline org recovery key
   policyMarkdown      String            @map("policy_markdown") // Hosted Safe Harbor policy (FR-2.4)
-  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  // Signed RFC 9116 security.txt manifest (FR-2.1/2.2/2.3): cleartext-signed in the owner's browser
+  securityTxtCleartext         String?   @map("security_txt_cleartext")
+  securityTxtSha256            String?   @map("security_txt_sha256")
+  securityTxtSignerUserId      String?   @map("security_txt_signer_user_id") @db.Uuid
+  securityTxtSignerFingerprint String?   @map("security_txt_signer_fingerprint")
+  securityTxtSignerPublicKey   String?   @map("security_txt_signer_public_key")
+  securityTxtSignedAt          DateTime? @map("security_txt_signed_at") @db.Timestamptz(3)
+  securityTxtExpiresAt         DateTime? @map("security_txt_expires_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   defenders          ProgramDefender[]

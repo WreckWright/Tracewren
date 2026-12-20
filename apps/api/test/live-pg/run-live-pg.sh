@@ -64,6 +64,9 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "guest actions suite (GuestReportsService + AuditService as bbt_live_app)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/guest-actions.e2e-spec.ts
+  step "signed security.txt suite (SecurityTxtService + definer lookup as bbt_live_app)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/security-txt.e2e-spec.ts
 fi
 
 step "ALL LIVE CHECKS PASSED"

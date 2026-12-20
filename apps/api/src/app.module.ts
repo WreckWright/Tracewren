@@ -15,6 +15,7 @@ import { EmailModule } from './email/email.module.js';
 import { KeysModule } from './keys/keys.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { SecurityTxtModule } from './security-txt/security-txt.module.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
 
 @Module({
@@ -42,6 +43,7 @@ import { TenantScopeGuard } from './tenant-scope.guard.js';
     KeysModule,
     AttachmentsModule,
     NotificationsModule,
+    SecurityTxtModule,
   ],
   controllers: [AppController],
   providers: [
