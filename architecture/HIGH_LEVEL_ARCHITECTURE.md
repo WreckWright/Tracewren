@@ -45,7 +45,7 @@ Revision 1.2 described the target design. This section records what the codebase
 | API | Next.js API routes on Vercel serverless | `apps/api`: **NestJS 12** service on Node.js 22; the web app forwards `/api/*` to it via a Next.js rewrite (`API_URL`) |
 | ORM / DB | Prisma 5, Neon PostgreSQL 16 | Prisma 6.19, PostgreSQL 16 (`bbt_core` schema); verified on a disposable local PostgreSQL 16, Neon not yet provisioned |
 | Session cookie | `__Host-bbt-session` | `caulvyn_session` (HttpOnly, SameSite=Lax, Secure in production); rename deferred |
-| Rate limiting | Shared PostgreSQL store | `@nestjs/throttler`, limits match FR-8.3, but counters are **in-memory per process** (BYP-003 closure item) |
+| Rate limiting | Shared PostgreSQL store | `@nestjs/throttler` with a PostgreSQL-backed storage (`PgThrottlerStorage`, migration `20261220060000`); limits match FR-8.3 |
 | Attachments | Cloudflare R2 presigned PUT/GET | Not built (FR-3.5b) |
 | Mail | Resend API | nodemailer; only invitation mail goes through the outbox |
 | Scheduled jobs | Hourly HMAC cron worker | Not built (FR-5.4) |
@@ -75,14 +75,14 @@ PostgreSQL 16, schema bbt_core
 
 | Area | Status | Evidence |
 | :--- | :--- | :--- |
-| Tenant isolation, RBAC, FORCE RLS (FR-1.1, 1.2, 8.2) | Implemented; live-verified | `test/live-pg/run-live-pg.sh`: 7 SQL checks + runtime-role suites as a non-superuser. **Open:** BYP-018, about 53 `AppService`/`EmailService` queries still outside tenant context |
+| Tenant isolation, RBAC, FORCE RLS (FR-1.1, 1.2, 8.2) | Implemented; live-verified | `test/live-pg/run-live-pg.sh`: 7 SQL checks + runtime-role suites as a non-superuser. Workspace service queries moved into tenant context (BYP-018), awaiting independent audit |
 | Auth, TOTP, attempt limits, onboarding, recovery key (FR-1.3, 1.4, 3.6) | Implemented | BYP-002 live suite 5/5; live DNS check unverified (BYP-004) |
 | Guest encrypted intake (FR-1.6, 3.3a, 3.4, 3.5a) | Implemented (API + public form) | Turnstile-backed single-use session, browser v6 encryption, idempotent retry, recovery package |
-| Guest post-submission actions (FR-1.6e/f) | API implemented and live-tested; **no guest UI yet** | Canonical lock order, token rechecked under lock, nonce idempotency, audit in same transaction |
+| Guest post-submission actions (FR-1.6e/f) | API live-tested; restore and tracking pages added (awaiting audit) | Canonical lock order, token rechecked under lock, nonce idempotency, audit in same transaction |
 | CVSS 3.1 engine (FR-4) | Implemented | 45 reference fixtures pass |
 | Lifecycle FSM and audit ledger (FR-7.1, 8.5) | Implemented | Signed hash chain verified live; from/to states only inside `event_digest` |
-| Defender triage desk, threads, fix/retest UI (FR-5.1, 5.2, 6.1, 6.2) | **UI runs on mock data**; API routes exist | `components/workspace/mock-data.ts`; no in-browser decryption of real reports yet |
-| Markdown sanitization (FR-8.1), CSP (NFR-05) | Not built | |
+| Defender triage desk, threads, fix/retest UI (FR-5.1, 5.2, 6.1, 6.2) | Workspace reads the API and decrypts reports in the browser (awaiting audit) | `ReportDecryptPanel`; end-to-end smoke test of fix/retest still pending |
+| Markdown sanitization (FR-8.1), CSP (NFR-05) | Sanitizer implemented (`SafeMarkdown`, awaiting audit); CSP not built | |
 | security.txt signing/verification (FR-2.2, 2.3) | Not built (security.txt served unsigned, FR-2.1) | Assigned as a next slice |
 | Attachments (FR-3.5b/c), offboarding and key re-wrap (FR-3.8), SLA jobs (FR-5.4) | Not built | Assigned as next slices |
 | Quotas (FR-8.4), closure export (FR-7.7, P2) | Not built | |
@@ -151,7 +151,7 @@ The system is structured as an authoritative **3-Tier Distributed Architecture**
 ```
 
 #### Tier 1: Client Presentation & Cryptographic Boundary (Web Browser)
-> **As built (Rev 1.3):** Next.js 16 / React 19 with **Mantine 9.8** (not Tailwind). OpenPGP.js 6 v6 key generation, multi-recipient encryption and the `.bbt-recovery.json` package are implemented. The IndexedDB keystore and `rehype-sanitize` pipeline are **not built yet** (FR-3.2, FR-8.1). See §0.
+> **As built (Rev 1.3):** Next.js 16 / React 19 with **Mantine 9.8** (not Tailwind). OpenPGP.js 6 v6 key generation, multi-recipient encryption and the `.bbt-recovery.json` package are implemented. The IndexedDB keystore is **not built yet** (FR-3.2); decrypted Markdown goes through an allowlist sanitizer (`SafeMarkdown`, FR-8.1). See §0.
 
 The client tier executes inside the user's web browser (Firefox, Chromium, Safari). It is the **sole trust boundary where unencrypted vulnerability data exists**:
 * **UI & Rendering Engine**: Next.js 14+ Client Components styled with Tailwind CSS, conforming to WCAG 2.2 AA accessibility standards (`24 x 24 px` minimum touch targets).
