@@ -34,6 +34,8 @@ vi.mock("@/lib/openpgp-v6", () => ({
     access_token: "rotated-bearer-token-999",
   })),
   computeUtf8Sha256Hex: vi.fn(async () => "a".repeat(64)),
+  encryptForRecipients: vi.fn(async () => ({ armored: "-----BEGIN PGP MESSAGE-----\nCIPHERTEXT\n-----END PGP MESSAGE-----", seipdv2BodySha256: "d".repeat(64) })),
+  parseProgramKeyringArmor: vi.fn(() => ({ publicKeys: ["-----BEGIN PGP PUBLIC KEY BLOCK-----\nPROGRAM\n-----END PGP PUBLIC KEY BLOCK-----"], recipientSetVersion: 4 })),
   generateGuestNonceHex: vi.fn(() => "b".repeat(32)),
   signGuestPopPayload: vi.fn(async () => ({
     canonicalPayload: "{}",
@@ -101,6 +103,8 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
             displayId: "BBT-01",
             state: "RETEST_PENDING",
             stateVersion: 2,
+            program: { slug: "test-program" },
+            guestPublicKey: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nGUEST\n-----END PGP PUBLIC KEY BLOCK-----",
             titleCiphertext: "-----BEGIN PGP MESSAGE-----\nENC_TITLE\n-----END PGP MESSAGE-----",
             encryptedPayload: "-----BEGIN PGP MESSAGE-----\nENC_BODY\n-----END PGP MESSAGE-----",
             discussions: [],
@@ -110,6 +114,9 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
       }
       if (url.endsWith("/guest/mutate")) {
         return { ok: true, status: 200, json: async () => ({ success: true }) };
+      }
+      if (String(url).includes("/api/v1/programs/test-program/pgp-key.asc")) {
+        return { ok: true, status: 200, text: async () => "program-keyring" };
       }
       if (url.endsWith("/guest-token/rotate")) {
         return {
@@ -163,6 +170,10 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
       const headers = mutateCall?.[1]?.headers as Record<string, string>;
       expect(headers["X-Guest-Token"]).toBe("secret-fragment-token");
       expect(headers["X-Guest-Signature"]).toContain("-----BEGIN PGP SIGNATURE-----");
+      const body = JSON.parse(String(mutateCall?.[1]?.body));
+      expect(body.encryptedBody).toContain("-----BEGIN PGP MESSAGE-----");
+      expect(body.encryptedBody).not.toContain("Additional stack trace attached.");
+      expect(body.payloadSha256).toBe("d".repeat(64));
     });
 
     // Rotate token via signature-only endpoint (no X-Guest-Token header sent!)

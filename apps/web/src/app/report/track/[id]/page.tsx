@@ -20,11 +20,12 @@ import {
   Title,
 } from "@mantine/core";
 import {
-  computeUtf8Sha256Hex,
   decryptArmoredOpenPgpText,
   decryptGuestCredentialsArmored,
+  encryptForRecipients,
   generateGuestNonceHex,
   isArmoredPgpMessage,
+  parseProgramKeyringArmor,
   signGuestPopPayload,
 } from "@/lib/openpgp-v6";
 import { SafeMarkdown } from "@/components/SafeMarkdown";
@@ -51,6 +52,8 @@ interface GuestReportPayload {
   displayId?: string | null;
   state: string;
   stateVersion: number;
+  program: { slug: string };
+  guestPublicKey: string;
   cvssScore?: number | null;
   cvssVector?: string | null;
   titleCiphertext: string;
@@ -78,6 +81,7 @@ export default function GuestReportTrackPage() {
   const [decryptedComments, setDecryptedComments] = useState<Record<string, string>>({});
 
   const [commentText, setCommentText] = useState("");
+  const [retestNotes, setRetestNotes] = useState("");
   const [mutating, setMutating] = useState(false);
 
   const loadReport = useCallback(
@@ -185,7 +189,7 @@ export default function GuestReportTrackPage() {
 
   const executeSignedMutation = async (
     action: "POST_COMMENT" | "WITHDRAW_REPORT" | "VERIFIED_RESEARCHER" | "RETEST_FAILED",
-    options?: { encryptedBody?: string; remediationRecordId?: string },
+    options?: { plaintextBody?: string; remediationRecordId?: string },
   ) => {
     if (!report) return;
     if (!privateKeyArmored.trim() || !passphrase) {
@@ -200,9 +204,22 @@ export default function GuestReportTrackPage() {
       const now = new Date();
       const issuedAt = now.toISOString();
       const expiresAt = new Date(now.getTime() + 4 * 60 * 1000).toISOString();
-      const payloadSha256 = options?.encryptedBody
-        ? await computeUtf8Sha256Hex(options.encryptedBody)
-        : EMPTY_SHA256;
+      let encryptedBody: string | undefined;
+      let payloadSha256 = EMPTY_SHA256;
+      if (options?.plaintextBody) {
+        const keyringResponse = await fetch(`/api/v1/programs/${encodeURIComponent(report.program.slug)}/pgp-key.asc`);
+        if (!keyringResponse.ok) throw new Error(`Could not load the current program recipient keyring (HTTP ${keyringResponse.status}).`);
+        const keyring = parseProgramKeyringArmor(await keyringResponse.text());
+        if (keyring.recipientSetVersion == null || keyring.publicKeys.length === 0 || !report.guestPublicKey) {
+          throw new Error("The current program recipient keyring or guest key is unavailable.");
+        }
+        const encrypted = await encryptForRecipients({
+          plaintext: options.plaintextBody,
+          recipientPublicKeysArmored: [...keyring.publicKeys, report.guestPublicKey],
+        });
+        encryptedBody = encrypted.armored;
+        payloadSha256 = encrypted.seipdv2BodySha256;
+      }
 
       const { detachedSignatureArmor } = await signGuestPopPayload({
         privateKeyArmored,
@@ -230,7 +247,7 @@ export default function GuestReportTrackPage() {
           action,
           stateVersion: report.stateVersion,
           remediationRecordId: options?.remediationRecordId,
-          encryptedBody: options?.encryptedBody,
+          encryptedBody,
           payloadSha256,
           nonce,
           issuedAt,
@@ -459,14 +476,22 @@ export default function GuestReportTrackPage() {
                       <Text size="sm" fw={700}>
                         Remediation Attempt #{latestRemediation.attemptNo} Ready for Retest
                       </Text>
+                      <Textarea
+                        label="Retest verification notes"
+                        value={retestNotes}
+                        onChange={(event) => setRetestNotes(event.currentTarget.value)}
+                        minRows={3}
+                      />
                       <Group>
                         <Button
                           color="teal"
                           size="xs"
                           loading={mutating}
+                          disabled={!retestNotes.trim()}
                           onClick={() =>
                             void executeSignedMutation("VERIFIED_RESEARCHER", {
                               remediationRecordId: latestRemediation.id,
+                              plaintextBody: retestNotes.trim(),
                             })
                           }
                         >
@@ -477,9 +502,11 @@ export default function GuestReportTrackPage() {
                           variant="outline"
                           size="xs"
                           loading={mutating}
+                          disabled={!retestNotes.trim()}
                           onClick={() =>
                             void executeSignedMutation("RETEST_FAILED", {
                               remediationRecordId: latestRemediation.id,
+                              plaintextBody: retestNotes.trim(),
                             })
                           }
                         >
@@ -524,7 +551,7 @@ export default function GuestReportTrackPage() {
                       disabled={!commentText.trim()}
                       onClick={() =>
                         void executeSignedMutation("POST_COMMENT", {
-                          encryptedBody: commentText.trim(),
+                          plaintextBody: commentText.trim(),
                         })
                       }
                     >
