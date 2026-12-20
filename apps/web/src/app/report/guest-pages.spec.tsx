@@ -1,0 +1,178 @@
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
+import GuestReportRestorePage from "./restore/page";
+import GuestReportTrackPage from "./track/[id]/page";
+
+const pushMock = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: pushMock }),
+  useParams: () => ({ id: "11111111-1111-4111-8111-111111111111" }),
+}));
+
+vi.mock("@/lib/openpgp-v6", () => ({
+  isArmoredPgpMessage: (val: string | null | undefined) =>
+    Boolean(val && val.trim().startsWith("-----BEGIN PGP MESSAGE-----")),
+  decryptGuestRecoveryPackage: vi.fn(async (pkg: any, passphrase: string) => {
+    if (passphrase !== "RecoveryPassphrase123!") throw new Error("Bad passphrase");
+    return {
+      report_id: pkg.report_id,
+      guest_actor_id: pkg.guest_actor_id,
+      access_token: "guest-bearer-token-xyz",
+      armored_private_key: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nMOCK\n-----END PGP PRIVATE KEY BLOCK-----",
+    };
+  }),
+  decryptArmoredOpenPgpText: vi.fn(async ({ armoredMessage }: { armoredMessage: string }) => {
+    if (armoredMessage.includes("ENC_TITLE")) return "Reflected XSS in Search";
+    if (armoredMessage.includes("ENC_BODY")) return "PoC: <script>alert(1)</script> **verified**";
+    return "Decrypted comment";
+  }),
+  decryptGuestCredentialsArmored: vi.fn(async () => ({
+    report_id: "11111111-1111-4111-8111-111111111111",
+    guest_actor_id: "22222222-2222-4222-8222-222222222222",
+    access_token: "rotated-bearer-token-999",
+  })),
+  computeUtf8Sha256Hex: vi.fn(async () => "a".repeat(64)),
+  generateGuestNonceHex: vi.fn(() => "b".repeat(32)),
+  signGuestPopPayload: vi.fn(async () => ({
+    canonicalPayload: "{}",
+    detachedSignatureArmor: "-----BEGIN PGP SIGNATURE-----\nMOCKSIG\n-----END PGP SIGNATURE-----",
+  })),
+}));
+
+function renderWithMantine(ui: React.ReactElement) {
+  return render(<MantineProvider>{ui}</MantineProvider>);
+}
+
+describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/report/track/11111111-1111-4111-8111-111111111111");
+  });
+
+  it("restores a .bbt-recovery.json package strictly in browser memory with zero network calls", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const pkg = {
+      version: 1,
+      format: "openpgp-symenc-seipdv2",
+      report_id: "11111111-1111-4111-8111-111111111111",
+      guest_actor_id: "22222222-2222-4222-8222-222222222222",
+      key_fingerprint: "c".repeat(64),
+      encrypted_recovery_bundle: "-----BEGIN PGP MESSAGE-----\nBUNDLE\n-----END PGP MESSAGE-----",
+    };
+
+    renderWithMantine(<GuestReportRestorePage />);
+
+    fireEvent.change(screen.getByLabelText(/paste \.bbt-recovery\.json/i), {
+      target: { value: JSON.stringify(pkg) },
+    });
+    fireEvent.change(screen.getByLabelText(/Recovery Passphrase/i), {
+      target: { value: "RecoveryPassphrase123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Decrypt Recovery Package Locally/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("restored-session-card")).toBeTruthy();
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const stored = JSON.parse(
+      window.sessionStorage.getItem("bbt_guest_session_11111111-1111-4111-8111-111111111111") || "{}",
+    );
+    expect(stored.accessToken).toBe("guest-bearer-token-xyz");
+  });
+
+  it("scrubs #token= fragment via replaceState, decrypts OpenPGP v6 payload with SafeMarkdown, signs POST_COMMENT, and rotates token signature-only", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/report/track/11111111-1111-4111-8111-111111111111#token=secret-fragment-token",
+    );
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/guest") && (!init?.method || init.method === "GET")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: "11111111-1111-4111-8111-111111111111",
+            displayId: "BBT-01",
+            state: "RETEST_PENDING",
+            stateVersion: 2,
+            titleCiphertext: "-----BEGIN PGP MESSAGE-----\nENC_TITLE\n-----END PGP MESSAGE-----",
+            encryptedPayload: "-----BEGIN PGP MESSAGE-----\nENC_BODY\n-----END PGP MESSAGE-----",
+            discussions: [],
+            remediations: [{ id: "33333333-3333-4333-8333-333333333333", attemptNo: 1, status: "DEPLOYED" }],
+          }),
+        };
+      }
+      if (url.endsWith("/guest/mutate")) {
+        return { ok: true, status: 200, json: async () => ({ success: true }) };
+      }
+      if (url.endsWith("/guest-token/rotate")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            encrypted_guest_credentials_armored: "-----BEGIN PGP MESSAGE-----\nROTATED\n-----END PGP MESSAGE-----",
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock as any);
+
+    const { container } = renderWithMantine(<GuestReportTrackPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("guest-report-view")).toBeTruthy();
+    });
+
+    // Fragment was scrubbed immediately
+    expect(replaceSpy).toHaveBeenCalledWith(null, "", "/report/track/11111111-1111-4111-8111-111111111111");
+    expect(window.location.hash).toBe("");
+
+    // Unlock and decrypt OpenPGP v6 report in browser
+    fireEvent.change(screen.getByLabelText(/Guest OpenPGP v6 Private Key/i), {
+      target: { value: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nMOCK\n-----END PGP PRIVATE KEY BLOCK-----" },
+    });
+    fireEvent.change(screen.getByLabelText(/Key Passphrase/i), {
+      target: { value: "GuestKeyPassword123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Decrypt Report & Comments/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Reflected XSS in Search")).toBeTruthy();
+    });
+
+    // SafeMarkdown neutralized <script> while keeping **verified**
+    expect(container.querySelectorAll("script")).toHaveLength(0);
+    expect(container.querySelector("strong")?.textContent).toBe("verified");
+
+    // Sign and post comment
+    fireEvent.change(screen.getByLabelText(/Post Signed Follow-Up Comment/i), {
+      target: { value: "Additional stack trace attached." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Sign & Post Comment/i }));
+
+    await waitFor(() => {
+      const mutateCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/guest/mutate"));
+      expect(mutateCall).toBeTruthy();
+      const headers = mutateCall?.[1]?.headers as Record<string, string>;
+      expect(headers["X-Guest-Token"]).toBe("secret-fragment-token");
+      expect(headers["X-Guest-Signature"]).toContain("-----BEGIN PGP SIGNATURE-----");
+    });
+
+    // Rotate token via signature-only endpoint (no X-Guest-Token header sent!)
+    fireEvent.click(screen.getByRole("button", { name: /Rotate Token/i }));
+    await waitFor(() => {
+      const rotateCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/guest-token/rotate"));
+      expect(rotateCall).toBeTruthy();
+      const headers = rotateCall?.[1]?.headers as Record<string, string>;
+      expect(headers["X-Guest-Token"]).toBeUndefined();
+      expect(headers["X-Guest-Signature"]).toContain("-----BEGIN PGP SIGNATURE-----");
+    });
+  });
+});
