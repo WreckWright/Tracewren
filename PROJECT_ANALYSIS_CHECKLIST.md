@@ -162,7 +162,7 @@ An independent pair-programmer audit of the completed checklist work verified th
 All deferred security controls and known gaps are now explicitly tracked in `BYPASS_LEDGER.md` (zero silent bypasses):
 
 1. **`BYP-001` (`AUTH` — Critical, Missed by Initial Checklist):** `apps/api/src/app.controller.ts` lines 23–105 expose workspace endpoints (`GET/POST /api/v1/programs`, `GET/DELETE /api/v1/defenders`, `GET/POST /api/v1/reports`, `PATCH /api/v1/reports/:id/cvss`, `PATCH /api/v1/reports/:id/assign`, `GET/POST /api/v1/reports/:id/discussions`, `GET/POST /api/v1/reports/:id/remediation`, `POST /api/v1/reports/:id/retest`, `GET/POST /api/v1/organizations/:id/github`) with **no `SessionAuthGuard`** (and no global `APP_GUARD`), trusting caller-supplied `orgId`/`orgSlug` query/body params. **Next action:** Lock all non-public `/api/v1/*` routes behind `SessionAuthGuard` + membership validation and derive tenant scope from the verified session.
-2. **`BYP-002` (`SECURITY` — High):** TOTP attempt rate limiting (distributed PostgreSQL store) and atomic `last_totp_counter` replay protection remain paused pending a frozen contract decision (see "Next checklist item" above).
+2. **`BYP-002` (`SECURITY` — High):** The approved TOTP attempt rate limit and atomic `last_totp_counter` replay protection are implemented in code; disposable-PostgreSQL migration and concurrency verification remain pending (see the BYP-002 implementation entry below).
 3. **`BYP-003` (`SECURITY` — High):** `POST /api/reports/submit` still lacks full SRS guest intake protocol (Cloudflare Turnstile, `SubmissionSession`, conflict-of-interest check, and OpenPGP v6 recipient verification).
 4. **`BYP-004` (`FEATURE_STUB` — Medium):** `AuthService.verifyDomain()` (`apps/api/src/auth/auth.service.ts` lines 704–743) marks `domainVerified: true` without executing a real DNS TXT record lookup.
 5. **`BYP-005` (`FEATURE_STUB` — Medium):** Onboarding Step 2 -> Step 7 TOTP code expiry: if an owner takes > 90 seconds across Steps 3–6, the Step-2 `mfaCode` posted to `/api/auth/complete-onboarding` at Step 7 will expire outside the ±30s TOTP window. **Recommended fix:** Add a dedicated Step-2 server enrollment endpoint (`POST /api/auth/enroll-totp`) or require a fresh 6-digit code confirmation at Step 7 once approved in the API contract.
@@ -191,7 +191,15 @@ All deferred security controls and known gaps are now explicitly tracked in `BYP
 
 ### Next Handoff Priority for Peer Agent (`BYP-002` / `FR-1.3d`)
 
-Before closing `BYP-002` and committing the in-flight `FR-1.3d` auth/migration files, resolve these 3 verified findings:
-1. Add unit/regression tests in `apps/api/src/auth/auth.service.spec.ts` for HTTP `429` + `Retry-After` (account >5 / IP >20 attempts) and TOTP replay rejection (`UPDATE ... WHERE last_totp_counter < $1` returning `0`).
-2. Make `consumeLoginAttempt()` in `apps/api/src/auth/auth.service.ts` atomic via a single `INSERT ... ON CONFLICT DO UPDATE ... RETURNING attempt_count, window_started_at` (instead of separate UPSERT + SELECT) and compute accurate remaining `retryAfterSeconds`.
-3. Avoid double-counting normal 2-step MFA logins against the 5-attempt account limit (currently the password-only `mfaRequired: true` step consumes an attempt and the follow-up TOTP step consumes a second attempt).
+The three code-level findings below are fixed. `BYP-002` remains open in the ledger until the additive migration and database-backed behavior are verified against a disposable PostgreSQL database.
+1. Added regression coverage for account/IP HTTP 429 thresholds, database-derived remaining `retryAfterSeconds`, the controller's `Retry-After` header, and rejection when the atomic TOTP counter compare-and-set affects zero rows.
+2. Replaced the limiter's separate UPSERT and SELECT with one `INSERT ... ON CONFLICT DO UPDATE ... RETURNING` statement. The returned retry interval is calculated from the stored fixed-window start and PostgreSQL `now()`.
+3. Rate-limit buckets are incremented only after failed credentials. A valid password MFA challenge does not consume an attempt; invalid TOTP and replay do. Successful authentication clears only that account's bucket, preserving the shared IP bucket across accounts.
+
+## BYP-002 implementation hardening — 2026-12-05
+
+- Closed the three code-level review gaps recorded above. The limiter now atomically increments and returns its count/window retry time; the controller maps `retryAfterSeconds` to the HTTP `Retry-After` header.
+- Failed password, unknown-account, invalid TOTP, and replay attempts consume account and IP buckets. The password-only MFA challenge does not. A successful login clears the account bucket only, so another account's successful login cannot reset the shared IP ceiling.
+- Added tests for both threshold boundaries, HTTP 429 and retry seconds, controller header output, replay compare-and-set rejection, and MFA challenge accounting.
+- Verification: targeted auth service tests passed (39/39); final full API suite passed (17 files / 151 tests); API TypeScript check, Nest build, and `git diff --check` exited 0. Database-backed concurrency tests remain pending; migration was not applied.
+- `BYP-002` remains `OPEN` pending migration application and disposable-PostgreSQL integration checks. No production database was touched.
