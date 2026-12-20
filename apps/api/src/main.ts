@@ -7,7 +7,8 @@ import { PrismaExceptionFilter } from './database/prisma-exception.filter.js';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // rawBody: the cron HMAC (SRS Section 2.6) is computed over the exact request bytes.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
   // Respect single reverse-proxy hop for accurate client IP rate limiting
   app.set?.('trust proxy', 1);

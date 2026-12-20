@@ -15,6 +15,7 @@ import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module.js';
 import { PgThrottlerStorage } from '../../src/database/pg-throttler.storage.js';
 import { parseOpenPgpV6EncryptedMessage } from '../../src/crypto/openpgp-envelope.helper.js';
+import { signCronRequest } from '../../src/cron/cron-auth.js';
 
 const APP_URL = process.env.LIVE_PG_APP_URL || '';
 const SUPER_URL = process.env.LIVE_PG_SUPER_URL || '';
@@ -46,6 +47,7 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     process.env.R2_ACCESS_KEY_ID = 'live-test-ak';
     process.env.R2_SECRET_ACCESS_KEY = 'live-test-sk';
     process.env.R2_ACCOUNT_ID = 'acctlive01';
+    process.env.CRON_HMAC_SECRET = 'live-cron-secret-'.padEnd(48, 'x');
 
     superDb = new PrismaClient({ datasources: { db: { url: SUPER_URL } } });
     await superDb.organization.createMany({
@@ -66,7 +68,7 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     });
 
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleRef.createNestApplication<NestExpressApplication>();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ rawBody: true });
     app.set('trust proxy', 1);
     app.setGlobalPrefix('api');
     await app.init();
@@ -675,6 +677,7 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
         organizationId: ORG_A,
         programId,
         displayId: 'BBT-EXP-INFO',
+        hunterId: USER_A,
         state: 'NEED_MORE_INFO',
         operationalLabel: 'INJECTION_VULNERABILITY',
         assetScope: 'api.runtime-a.test',
@@ -689,6 +692,7 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
         organizationId: ORG_A,
         programId,
         displayId: 'BBT-EXP-RETEST',
+        hunterId: USER_A,
         state: 'RETEST_PENDING',
         operationalLabel: 'INJECTION_VULNERABILITY',
         assetScope: 'api.runtime-a.test',
@@ -699,14 +703,27 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       },
     });
 
-    const sweepRes = await request(app.getHttpServer())
-      .post('/api/v1/sla/run-sweeps')
-      .set('Authorization', `Bearer ${token}`)
-      .set('x-organization-id', ORG_A)
-      .send({})
+    // The manual sweep route is gone (Table 2.2: cron only); the signed hourly endpoint closes them.
+    await request(app.getHttpServer()).post('/api/cron/lifecycle-evaluate').send({}).expect(401);
+    const cronTs = String(Math.floor(Date.now() / 1000));
+    const cronBody = '{}';
+    const cronRes = await request(app.getHttpServer())
+      .post('/api/cron/lifecycle-evaluate')
+      .set('Content-Type', 'application/json')
+      .set('X-Cron-Timestamp', cronTs)
+      .set('X-Cron-Signature', signCronRequest(process.env.CRON_HMAC_SECRET!, cronTs, cronBody))
+      .send(cronBody)
       .expect(200);
-    expect(sweepRes.body.closedIncompleteIds).toContain(expiredInfo.id);
-    expect(sweepRes.body.closedUnverifiedTimeoutIds).toContain(expiredRetest.id);
+    expect(cronRes.body.status).toBe('ok');
+    expect(cronRes.body.deadlines_applied).toBeGreaterThanOrEqual(2);
+    const closed = await superDb.report.findMany({
+      where: { id: { in: [expiredInfo.id, expiredRetest.id] } },
+      select: { id: true, state: true },
+    });
+    expect(Object.fromEntries(closed.map((r) => [r.id, r.state]))).toEqual({
+      [expiredInfo.id]: 'CLOSED_INCOMPLETE',
+      [expiredRetest.id]: 'CLOSED_UNVERIFIED_TIMEOUT',
+    });
 
     // --- FR-5.4: Dispatch pending Class A NotificationOutbox rows ---
     const dispatchRes = await request(app.getHttpServer())

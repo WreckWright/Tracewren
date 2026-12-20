@@ -39,7 +39,7 @@ export function loadR2ConfigFromEnv(): R2PresignConfig {
 }
 
 function buildSigV4PresignedUrl(params: {
-  method: 'PUT' | 'GET' | 'HEAD';
+  method: 'PUT' | 'GET' | 'HEAD' | 'DELETE';
   config: R2PresignConfig;
   objectKey: string;
   expiresSeconds: number;
@@ -125,6 +125,25 @@ export function presignR2PutUrl(params: {
       'content-type': 'application/octet-stream',
       'if-none-match': '*',
     },
+    now: params.now,
+  });
+}
+
+/**
+ * Presigns a short-lived R2 DELETE URL for the lifecycle scheduler (FR-5.4 Phase 2).
+ */
+export function presignR2DeleteUrl(params: {
+  objectKey: string;
+  expiresSeconds?: number;
+  config?: R2PresignConfig;
+  now?: Date;
+}): string {
+  const config = params.config ?? loadR2ConfigFromEnv();
+  return buildSigV4PresignedUrl({
+    method: 'DELETE',
+    config,
+    objectKey: params.objectKey,
+    expiresSeconds: params.expiresSeconds ?? 60,
     now: params.now,
   });
 }

@@ -167,28 +167,6 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-5.5, FR-7.5)', () => {
     });
   });
 
-  describe('runSlaTimeoutSweeps (FR-7.5)', () => {
-    it('closes expired NEED_MORE_INFO and RETEST_PENDING reports and enqueues outbox events', async () => {
-      const { service, tx, auditService } = createMocks();
-      const now = new Date('2026-12-20T15:00:00.000Z');
-      tx.report.findMany
-        .mockResolvedValueOnce([
-          { id: 'rep-info', displayId: 'BBT-10', state: ReportState.NEED_MORE_INFO, stateVersion: 2, hunter: null },
-        ])
-        .mockResolvedValueOnce([
-          { id: 'rep-retest', displayId: 'BBT-11', state: ReportState.RETEST_PENDING, stateVersion: 5, hunter: null },
-        ]);
-
-      const res = await service.runSlaTimeoutSweeps('org-1', 'admin-1', MembershipRole.ORG_ADMIN, now);
-
-      expect(res.closedIncompleteIds).toEqual(['rep-info']);
-      expect(res.closedUnverifiedTimeoutIds).toEqual(['rep-retest']);
-      expect(tx.report.update).toHaveBeenCalledTimes(2);
-      expect(auditService.appendEvent).toHaveBeenCalledTimes(2);
-      expect(tx.notificationOutbox.create).toHaveBeenCalledTimes(2);
-    });
-  });
-
   describe('dispatchPendingOutbox (FR-5.4)', () => {
     it('dispatches pending rows in dry-run mode during tests and marks them SENT', async () => {
       const { service, tx } = createMocks();

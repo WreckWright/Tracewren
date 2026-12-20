@@ -53,17 +53,6 @@ export class SlaAndNotificationsController {
     return this.slaAndNotifications.toggleCapacityPause(orgId, reportId, userId, role, dto.paused);
   }
 
-  @Post('sla/run-sweeps')
-  @HttpCode(HttpStatus.OK)
-  runSlaSweeps(
-    @CurrentOrganization('id') orgId: string,
-    @CurrentUser('id') userId: string,
-    @Req() req: Request,
-  ) {
-    const role = (req as { activeMembership?: { role?: MembershipRole } }).activeMembership?.role;
-    return this.slaAndNotifications.runSlaTimeoutSweeps(orgId, userId, role);
-  }
-
   @Post('notifications/dispatch')
   @HttpCode(HttpStatus.OK)
   dispatchOutbox(

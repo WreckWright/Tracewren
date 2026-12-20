@@ -16,6 +16,7 @@ import { KeysModule } from './keys/keys.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { SecurityTxtModule } from './security-txt/security-txt.module.js';
+import { LifecycleCronModule } from './cron/lifecycle-cron.module.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
 
 @Module({
@@ -44,6 +45,7 @@ import { TenantScopeGuard } from './tenant-scope.guard.js';
     AttachmentsModule,
     NotificationsModule,
     SecurityTxtModule,
+    LifecycleCronModule,
   ],
   controllers: [AppController],
   providers: [
