@@ -180,10 +180,7 @@ export class KeysService {
     organizationId: string,
     fn: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
-    if (typeof this.prisma.withTenantContext === 'function') {
-      return this.prisma.withTenantContext(organizationId, fn);
-    }
-    return fn(this.prisma as unknown as Prisma.TransactionClient);
+    return this.prisma.withTenantContext(organizationId, fn);
   }
 
   /** Registers an RFC 9580 v6 Curve25519 public key after cryptographically verifying its fingerprint (FR-3.1). */
