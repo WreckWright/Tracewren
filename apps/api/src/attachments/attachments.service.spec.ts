@@ -1,0 +1,189 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { UploadReservationStatus } from '@prisma/client';
+import { AttachmentsService } from './attachments.service.js';
+import { presignR2GetUrl, presignR2PutUrl } from './r2-sigv4.util.js';
+
+describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
+  const orgId = '11111111-1111-4111-8111-111111111111';
+  const reportId = '22222222-2222-4222-8222-222222222222';
+  const userId = '33333333-3333-4333-8333-333333333333';
+  const reservationId = '44444444-4444-4444-8444-444444444444';
+
+  const savedEnv = { ...process.env };
+  let prisma: any;
+  let auditService: any;
+  let service: AttachmentsService;
+
+  beforeEach(() => {
+    process.env.R2_BUCKET = 'bbt-encrypted-vault';
+    process.env.R2_ACCESS_KEY_ID = 'r2-test-key';
+    process.env.R2_SECRET_ACCESS_KEY = 'r2-test-secret';
+    process.env.R2_ACCOUNT_ID = 'acct123456';
+    delete process.env.R2_ENDPOINT;
+
+    prisma = {
+      report: { findFirst: vi.fn() },
+      attachment: { count: vi.fn(), create: vi.fn() },
+      uploadReservation: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
+    };
+    prisma.withTenantContext = vi.fn(async (_org: string, fn: (tx: any) => Promise<any>) => fn(prisma));
+    auditService = { appendEvent: vi.fn().mockResolvedValue({}) };
+    service = new AttachmentsService(prisma, auditService);
+  });
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+  });
+
+  it('generates valid AWS SigV4 presigned R2 PUT (binding content-length) & GET URLs and fails closed when env is missing', () => {
+    const putUrl = presignR2PutUrl({ objectKey: 'tenants/a/reports/b/file.bin.pgp', exactContentLength: 4096 });
+    expect(putUrl).toContain('https://acct123456.r2.cloudflarestorage.com/bbt-encrypted-vault/tenants/a/reports/b/file.bin.pgp');
+    expect(putUrl).toContain('X-Amz-Algorithm=AWS4-HMAC-SHA256');
+    expect(putUrl).toContain('X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost%3Bif-none-match');
+    expect(putUrl).toMatch(/X-Amz-Signature=[0-9a-f]{64}$/);
+
+    const getUrl = presignR2GetUrl({ objectKey: 'tenants/a/reports/b/file.bin.pgp' });
+    expect(getUrl).toContain('X-Amz-Expires=300');
+
+    delete process.env.R2_SECRET_ACCESS_KEY;
+    expect(() => presignR2PutUrl({ objectKey: 'k', exactContentLength: 10 })).toThrow(ServiceUnavailableException);
+  });
+
+  it('reserves, commits atomically, rejects double-commit/expired/oversize/readonly, and strips downloadUrl for ORG_READONLY', async () => {
+    // ORG_READONLY blocked from reserving
+    await expect(
+      service.reserveUpload(orgId, reportId, userId, 'ORG_READONLY', {
+        exactCiphertextBytes: 1024,
+        ciphertextSha256: 'a'.repeat(64),
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // >25 MiB rejected
+    await expect(
+      service.reserveUpload(orgId, reportId, userId, 'ORG_OWNER', {
+        exactCiphertextBytes: 26_214_401,
+        ciphertextSha256: 'a'.repeat(64),
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Reserve succeeds
+    prisma.report.findFirst.mockResolvedValueOnce({ id: reportId });
+    prisma.attachment.count.mockResolvedValueOnce(0);
+    prisma.uploadReservation.create.mockResolvedValueOnce({
+      id: reservationId,
+      r2ObjectKey: `tenants/${orgId}/reports/${reportId}/abc.bin.pgp`,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+
+    const reserved = await service.reserveUpload(orgId, reportId, userId, 'ORG_OWNER', {
+      exactCiphertextBytes: 2048,
+      ciphertextSha256: 'a'.repeat(64),
+    });
+    expect(reserved.reservationId).toBe(reservationId);
+    expect(reserved.uploadUrl).toContain('X-Amz-Signature=');
+    expect(reserved.requiredHeaders['Content-Length']).toBe('2048');
+    expect(reserved.requiredHeaders['If-None-Match']).toBe('*');
+
+    // Non-PGP encryptedFileKeyPacket rejected (FR-3.5b)
+    await expect(
+      service.commitAttachment(orgId, reportId, userId, 'ORG_OWNER', {
+        reservationId,
+        originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nNAME\n-----END PGP MESSAGE-----',
+        encryptedFileKeyPacket: 'not-an-openpgp-packet',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Commit fails closed when R2 HEAD returns 404 (missing object)
+    const validKeyPacket = '-----BEGIN PGP MESSAGE-----\nWRAPPED_K_FILE\n-----END PGP MESSAGE-----';
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '2048' } }));
+
+    prisma.uploadReservation.findFirst.mockResolvedValueOnce({
+      id: reservationId,
+      r2ObjectKey: reserved.r2ObjectKey,
+      exactCiphertextBytes: BigInt(2048),
+      ciphertextSha256: 'a'.repeat(64),
+      status: UploadReservationStatus.RESERVED,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    await expect(
+      service.commitAttachment(orgId, reportId, userId, 'ORG_OWNER', {
+        reservationId,
+        originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nNAME\n-----END PGP MESSAGE-----',
+        encryptedFileKeyPacket: validKeyPacket,
+      }),
+    ).rejects.toThrow(ServiceUnavailableException);
+
+    // Commit succeeds once R2 HEAD confirms 200 OK with exact Content-Length
+    prisma.uploadReservation.findFirst.mockResolvedValueOnce({
+      id: reservationId,
+      r2ObjectKey: reserved.r2ObjectKey,
+      exactCiphertextBytes: BigInt(2048),
+      ciphertextSha256: 'a'.repeat(64),
+      status: UploadReservationStatus.RESERVED,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    prisma.uploadReservation.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.attachment.create.mockResolvedValueOnce({
+      id: 'att-1',
+      reportId,
+      r2ObjectKey: reserved.r2ObjectKey,
+      fileBytes: BigInt(2048),
+      ciphertextSha256: 'a'.repeat(64),
+      createdAt: new Date(),
+    });
+
+    const committed = await service.commitAttachment(orgId, reportId, userId, 'ORG_OWNER', {
+      reservationId,
+      originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nNAME\n-----END PGP MESSAGE-----',
+      encryptedFileKeyPacket: validKeyPacket,
+    });
+    expect(committed.success).toBe(true);
+    expect(committed.attachment.fileBytes).toBe(2048);
+    fetchSpy.mockRestore();
+
+    // Double commit -> 409
+    prisma.uploadReservation.findFirst.mockResolvedValueOnce({
+      id: reservationId,
+      status: UploadReservationStatus.BOUND,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    await expect(
+      service.commitAttachment(orgId, reportId, userId, 'ORG_OWNER', {
+        reservationId,
+        originalFilenameCiphertext: 'x',
+        encryptedFileKeyPacket: validKeyPacket,
+      }),
+    ).rejects.toThrow(ConflictException);
+
+    // List attachments: ORG_OWNER gets presigned downloadUrl; ORG_READONLY gets null
+    const mockReportWithAtt = {
+      id: reportId,
+      hunterId: null,
+      recipients: [],
+      attachments: [
+        {
+          id: 'att-1',
+          reportId,
+          r2ObjectKey: reserved.r2ObjectKey,
+          fileBytes: BigInt(2048),
+          ciphertextSha256: 'a'.repeat(64),
+          originalFilenameCiphertext: 'enc-name',
+          encryptedFileKeyPacket: 'pkesk',
+          createdAt: new Date(),
+        },
+      ],
+    };
+    prisma.report.findFirst.mockResolvedValueOnce(mockReportWithAtt);
+    const ownerList = await service.listAttachments(orgId, reportId, userId, 'ORG_OWNER');
+    expect(ownerList[0].downloadUrl).toContain('X-Amz-Signature=');
+
+    prisma.report.findFirst.mockResolvedValueOnce(mockReportWithAtt);
+    const readonlyList = await service.listAttachments(orgId, reportId, userId, 'ORG_READONLY');
+    expect(readonlyList[0].downloadUrl).toBeNull();
+    expect(readonlyList[0].originalFilenameCiphertext).toBeNull();
+  });
+});

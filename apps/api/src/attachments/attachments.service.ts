@@ -1,0 +1,274 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { ActorType, MembershipRole, Prisma, UploadReservationStatus } from '@prisma/client';
+import { PrismaService } from '../database/prisma.service.js';
+import { AuditService } from '../audit/audit.service.js';
+import { presignR2GetUrl, presignR2PutUrl, verifyR2ObjectUploaded } from './r2-sigv4.util.js';
+import {
+  CommitAttachmentDto,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_REPORT,
+  ReserveAttachmentUploadDto,
+} from './dto/attachment.dto.js';
+
+@Injectable()
+export class AttachmentsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditService: AuditService,
+  ) {}
+
+  private async runWithTenant<T>(
+    organizationId: string,
+    fn: (tx: PrismaService) => Promise<T>,
+  ): Promise<T> {
+    return this.prisma.withTenantContext(organizationId, (tx) =>
+      fn(tx as unknown as PrismaService),
+    );
+  }
+
+  /**
+   * FR-3.5b Phase 1: Reserves an encrypted R2 upload slot with exact byte-size binding and
+   * returns a short-lived SigV4 presigned PUT URL (15 minutes).
+   */
+  async reserveUpload(
+    organizationId: string,
+    reportId: string,
+    actorUserId: string,
+    actorRole: MembershipRole | string | undefined,
+    dto: ReserveAttachmentUploadDto,
+  ) {
+    if (actorRole === MembershipRole.ORG_READONLY) {
+      throw new ForbiddenException('ORG_READONLY members cannot upload report attachments.');
+    }
+    if (dto.exactCiphertextBytes < 1 || dto.exactCiphertextBytes > MAX_ATTACHMENT_BYTES) {
+      throw new BadRequestException(`Attachment size must be between 1 byte and ${MAX_ATTACHMENT_BYTES} bytes (25 MiB).`);
+    }
+
+    const r2ObjectKey = `tenants/${organizationId}/reports/${reportId}/${randomUUID()}.bin.pgp`;
+    const uploadUrl = presignR2PutUrl({
+      objectKey: r2ObjectKey,
+      exactContentLength: dto.exactCiphertextBytes,
+      expiresSeconds: 900,
+    });
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    return this.runWithTenant(organizationId, async (tx) => {
+      const report = await tx.report.findFirst({
+        where: { id: reportId, organizationId },
+        select: { id: true } satisfies Prisma.ReportSelect,
+      });
+      if (!report) {
+        throw new NotFoundException(`Report '${reportId}' not found.`);
+      }
+
+      const existingCount = await tx.attachment.count({ where: { reportId: report.id } });
+      if (existingCount >= MAX_ATTACHMENTS_PER_REPORT) {
+        throw new BadRequestException(`Report has reached the maximum of ${MAX_ATTACHMENTS_PER_REPORT} attachments.`);
+      }
+
+      const reservation = await tx.uploadReservation.create({
+        data: {
+          organizationId,
+          reportId: report.id,
+          submissionSessionId: dto.submissionSessionId ?? null,
+          r2ObjectKey,
+          exactCiphertextBytes: BigInt(dto.exactCiphertextBytes),
+          ciphertextSha256: dto.ciphertextSha256.toLowerCase(),
+          status: UploadReservationStatus.RESERVED,
+          expiresAt,
+        },
+        select: {
+          id: true,
+          r2ObjectKey: true,
+          expiresAt: true,
+        } satisfies Prisma.UploadReservationSelect,
+      });
+
+      return {
+        reservationId: reservation.id,
+        r2ObjectKey: reservation.r2ObjectKey,
+        uploadUrl,
+        expiresAt: reservation.expiresAt.toISOString(),
+        requiredHeaders: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(dto.exactCiphertextBytes),
+        'If-None-Match': '*',
+        },
+      };
+    });
+  }
+
+  /**
+   * FR-3.5b Phase 2: Atomically binds a completed R2 upload reservation (`RESERVED` -> `BOUND`),
+   * creates the `Attachment` metadata row, and logs an immutable `ATTACHMENT_COMMITTED` audit event.
+   */
+  async commitAttachment(
+    organizationId: string,
+    reportId: string,
+    actorUserId: string,
+    actorRole: MembershipRole | string | undefined,
+    dto: CommitAttachmentDto,
+  ) {
+    if (actorRole === MembershipRole.ORG_READONLY) {
+      throw new ForbiddenException('ORG_READONLY members cannot commit report attachments.');
+    }
+    const keyPacket = (dto.encryptedFileKeyPacket || '').trim();
+    if (
+      !keyPacket.startsWith('-----BEGIN PGP MESSAGE-----') ||
+      !keyPacket.endsWith('-----END PGP MESSAGE-----')
+    ) {
+      throw new BadRequestException(
+        'encryptedFileKeyPacket must be an ASCII-armored OpenPGP v6 message wrapping the per-file session key (FR-3.5b).',
+      );
+    }
+
+    return this.runWithTenant(organizationId, async (tx) => {
+      const now = new Date();
+      const reservation = await tx.uploadReservation.findFirst({
+        where: {
+          id: dto.reservationId,
+          organizationId,
+          reportId,
+        },
+        select: {
+          id: true,
+          r2ObjectKey: true,
+          exactCiphertextBytes: true,
+          ciphertextSha256: true,
+          status: true,
+          expiresAt: true,
+        } satisfies Prisma.UploadReservationSelect,
+      });
+      if (!reservation) {
+        throw new NotFoundException(`Upload reservation '${dto.reservationId}' not found for report.`);
+      }
+      if (reservation.status !== UploadReservationStatus.RESERVED) {
+        throw new ConflictException(`Upload reservation is already in state '${reservation.status}'.`);
+      }
+      if (reservation.expiresAt.getTime() <= now.getTime()) {
+        throw new ConflictException('Upload reservation has expired.');
+      }
+
+      // FR-3.5b: Confirm the encrypted blob actually exists in R2 with exact reserved byte size
+      await verifyR2ObjectUploaded({
+        objectKey: reservation.r2ObjectKey,
+        expectedBytes: Number(reservation.exactCiphertextBytes),
+      });
+
+      const bound = await tx.uploadReservation.updateMany({
+        where: {
+          id: reservation.id,
+          status: UploadReservationStatus.RESERVED,
+        },
+        data: { status: UploadReservationStatus.BOUND },
+      });
+      if (bound.count !== 1) {
+        throw new ConflictException('Upload reservation was concurrently consumed.');
+      }
+
+      const attachment = await tx.attachment.create({
+        data: {
+          reportId,
+          reservationId: reservation.id,
+          r2ObjectKey: reservation.r2ObjectKey,
+          originalFilenameCiphertext: dto.originalFilenameCiphertext.trim(),
+          mimeType: 'application/octet-stream',
+          fileBytes: reservation.exactCiphertextBytes,
+          ciphertextSha256: reservation.ciphertextSha256,
+          encryptedFileKeyPacket: dto.encryptedFileKeyPacket.trim(),
+        },
+        select: {
+          id: true,
+          reportId: true,
+          r2ObjectKey: true,
+          fileBytes: true,
+          ciphertextSha256: true,
+          createdAt: true,
+        } satisfies Prisma.AttachmentSelect,
+      });
+
+      await this.auditService.appendEvent(
+        {
+          organizationId,
+          organizationSlug: organizationId,
+          reportId,
+          actorType: ActorType.DEFENDER,
+          actorUserId,
+          action: 'ATTACHMENT_COMMITTED',
+          targetEntityType: 'ATTACHMENT',
+          targetEntityId: attachment.id,
+          evidencePayloadSha256: attachment.ciphertextSha256,
+        },
+        tx as unknown as Prisma.TransactionClient,
+      );
+
+      return {
+        success: true,
+        attachment: {
+          id: attachment.id,
+          reportId: attachment.reportId,
+          r2ObjectKey: attachment.r2ObjectKey,
+          fileBytes: Number(attachment.fileBytes),
+          ciphertextSha256: attachment.ciphertextSha256,
+          createdAt: attachment.createdAt.toISOString(),
+        },
+      };
+    });
+  }
+
+  /**
+   * FR-3.5c: Lists encrypted attachments for a report and issues short-lived (300s) presigned
+   * R2 GET URLs only to authorized Class B recipients (never to ORG_READONLY).
+   */
+  async listAttachments(
+    organizationId: string,
+    reportId: string,
+    actorUserId: string,
+    actorRole: MembershipRole | string | undefined,
+  ) {
+    return this.runWithTenant(organizationId, async (tx) => {
+      const report = await tx.report.findFirst({
+        where: { id: reportId, organizationId },
+        include: {
+          recipients: { where: { userId: actorUserId } },
+          attachments: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      if (!report) {
+        throw new NotFoundException(`Report '${reportId}' not found.`);
+      }
+
+      const isReadOnly = actorRole === MembershipRole.ORG_READONLY;
+      const isAuthorized =
+        !isReadOnly &&
+        (actorRole === MembershipRole.ORG_OWNER ||
+          actorRole === MembershipRole.ORG_ADMIN ||
+          report.hunterId === actorUserId ||
+          (report.recipients ?? []).length > 0);
+
+      if (!isAuthorized && !isReadOnly) {
+        throw new ForbiddenException('Caller is not an authorized recipient for this report.');
+      }
+
+      return (report.attachments ?? []).map((att) => ({
+        id: att.id,
+        reportId: att.reportId,
+        fileBytes: Number(att.fileBytes),
+        ciphertextSha256: att.ciphertextSha256,
+        originalFilenameCiphertext: isAuthorized ? att.originalFilenameCiphertext : null,
+        encryptedFileKeyPacket: isAuthorized ? att.encryptedFileKeyPacket : null,
+        downloadUrl: isAuthorized
+          ? presignR2GetUrl({ objectKey: att.r2ObjectKey, expiresSeconds: 300 })
+          : null,
+        createdAt: att.createdAt.toISOString(),
+      }));
+    });
+  }
+}
