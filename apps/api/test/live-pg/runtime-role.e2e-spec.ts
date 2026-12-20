@@ -159,12 +159,47 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(reports.status).toBe(200);
     expect(reports.body.some((r: any) => r.uuid === reportUuid)).toBe(true);
 
-    // Discussion post & read under RLS
+    // Discussion post & read under RLS. Messages must be OpenPGP v6 encrypted in the browser to exactly the
+    // current recipient set and carry its recipientSetVersion, so give the program a real recovery key first.
+    const recovery = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'Runtime Recovery' }],
+      format: 'object',
+      // Same preferences as the browser generator: v6 key advertising SEIPDv2 (AEAD), so messages use the v6 envelope.
+      config: { v6Keys: true, aeadProtect: true },
+    });
+    const prog = await superDb.program.update({
+      where: { slug: 'runtime-core' },
+      data: { recoveryPublicKey: recovery.publicKey.armor() },
+      select: { recipientSetVersion: true },
+    });
+    const internalCiphertext = String(
+      await openpgp.encrypt({
+        message: await openpgp.createMessage({ text: 'Triaging under FORCE RLS' }),
+        encryptionKeys: recovery.publicKey,
+        config: { v6Keys: true, aeadProtect: true },
+      }),
+    );
+
+    const staleMsg = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${reportUuid}/discussions`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ content: internalCiphertext, lane: 'REVIEWER_INTERNAL', recipientSetVersion: prog.recipientSetVersion + 1 });
+    expect(staleMsg.status).toBe(409);
+
+    const plaintextMsg = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${reportUuid}/discussions`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ content: 'Triaging under FORCE RLS', lane: 'REVIEWER_INTERNAL', recipientSetVersion: prog.recipientSetVersion });
+    expect(plaintextMsg.status).toBe(400);
+
     const postedMsg = await request(app.getHttpServer())
       .post(`/api/v1/reports/${reportUuid}/discussions`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
-      .send({ content: 'Triaging under FORCE RLS', lane: 'RESEARCHER_ORG' });
+      .send({ content: internalCiphertext, lane: 'REVIEWER_INTERNAL', recipientSetVersion: prog.recipientSetVersion });
     expect(postedMsg.status).toBe(201);
 
     const msgs = await request(app.getHttpServer())
