@@ -57,7 +57,13 @@ export default function CreateWorkspacePage() {
         .replace(/[^a-z0-9\s-]/g, "")
         .replace(/\s+/g, "-")
         .replace(/-+/g, "-");
-      setSlug(generated);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) setSlug(generated);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [orgName, slugManuallyEdited]);
 
