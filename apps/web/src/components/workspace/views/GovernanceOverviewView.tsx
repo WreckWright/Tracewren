@@ -14,6 +14,7 @@ import {
 import { Membership, ProgramItem, ReportItem, TriageMemberItem, formatRole } from "../types";
 import { ArrowRightIcon } from "../icons";
 import { OverviewStatCards } from "./OverviewStatCards";
+import { StorageQuotaPanel } from "../quota/StorageQuotaPanel";
 
 interface GovernanceOverviewViewProps {
   activeOrg?: Membership;
@@ -130,6 +131,9 @@ export const GovernanceOverviewView: React.FC<GovernanceOverviewViewProps> = ({
           totalDefenders={totalDefenders}
           onNavigate={(view) => setViewMode(view)}
         />
+
+        {/* FR-8.4 storage usage, quota warnings and the owner's emergency reserve grant */}
+        {activeOrg?.organizationId && <StorageQuotaPanel orgId={activeOrg.organizationId} role={activeOrg.role} />}
 
         {/* Two-Column Dashboard Body: Recent Reports (Left) + Programs & Perimeter (Right) */}
         <Grid gap="md" align="flex-start">

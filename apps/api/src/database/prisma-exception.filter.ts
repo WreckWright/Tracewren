@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Response } from 'express';
-import { QUOTA_ERROR_STATUS, quotaCodeFromError } from './quota-errors.js';
+import { QUOTA_ERROR_MESSAGE, QUOTA_ERROR_STATUS, quotaCodeFromError } from './quota-errors.js';
 
 @Catch(Prisma.PrismaClientKnownRequestError, Prisma.PrismaClientUnknownRequestError, Prisma.PrismaClientInitializationError)
 export class PrismaExceptionFilter implements ExceptionFilter {
@@ -31,7 +31,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         statusCode: status,
         error: quotaCode,
         error_code: quotaCode,
-        message: `Storage quota rule ${quotaCode} rejected this write.`,
+        message: QUOTA_ERROR_MESSAGE[quotaCode],
       });
     }
 

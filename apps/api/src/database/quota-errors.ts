@@ -16,6 +16,20 @@ export const QUOTA_ERROR_STATUS = {
 
 export type QuotaErrorCode = keyof typeof QUOTA_ERROR_STATUS;
 
+/** Plain-language explanation shown to the person whose write was refused. */
+export const QUOTA_ERROR_MESSAGE: Record<QuotaErrorCode, string> = {
+  NEW_REPORT_INTAKE_QUOTA_EXCEEDED:
+    'This organization is not accepting new reports or attachments right now because its storage is nearly full. Replies on existing reports still work.',
+  TENANT_INTAKE_QUOTA_EXCEEDED: "This organization's report storage is full, so this could not be saved.",
+  SECURITY_RESERVE_PRIORITY0_ONLY:
+    "This organization's security storage is nearly full. Only revocations, closures and researcher replies are accepted until space is freed.",
+  TENANT_SECURITY_RESERVE_EXHAUSTED:
+    "This organization's security storage is full, so the workspace is read-only. The owner can grant emergency space in Settings.",
+  TENANT_R2_QUOTA_EXCEEDED: 'This organization has used its 1 GiB of attachment storage.',
+  CLUSTER_R2_CAPACITY_EXCEEDED: 'Attachment storage for the service is full. Please try again later.',
+  TENANT_QUOTA_ACCOUNTING_UNAVAILABLE: 'Storage accounting is unavailable, so the change was not saved. Please retry.',
+};
+
 // The trigger prefixes its message so a code that merely appears in a Prisma error's source excerpt
 // (Prisma quotes the calling code) is never mistaken for the database's verdict.
 const QUOTA_CODE_PATTERN = new RegExp(`BBT_QUOTA:(${Object.keys(QUOTA_ERROR_STATUS).join('|')})\\b`);
@@ -34,7 +48,7 @@ export class QuotaExceededException extends HttpException {
         statusCode: QUOTA_ERROR_STATUS[errorCode],
         error: errorCode,
         error_code: errorCode,
-        message: message ?? `Storage quota rule ${errorCode} rejected this write.`,
+        message: message ?? QUOTA_ERROR_MESSAGE[errorCode],
       },
       QUOTA_ERROR_STATUS[errorCode],
     );
