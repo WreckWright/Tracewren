@@ -4,7 +4,6 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithMantine } from "@/test-utils";
 import { setMockParams } from "../../../vitest.setup";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { OAuthButtons } from "@/components/auth/OAuthButtons";
 import LoginPage from "@/app/auth/login/page";
 import NewWorkspacePage from "@/app/workspace/new/page";
 import ProgramsPage from "@/app/programs/page";
@@ -54,7 +53,7 @@ describe("Auth pages, OAuth/AuthShell & Public Programs pages DOM coverage", () 
     window.localStorage.clear();
   });
 
-  it("covers AuthShell and OAuthButtons (login & signup modes)", () => {
+  it("covers AuthShell", () => {
     const shell = renderWithMantine(
       <AuthShell title="Welcome" subtitle="Sign in">
         <div>Form Body</div>
@@ -63,13 +62,6 @@ describe("Auth pages, OAuth/AuthShell & Public Programs pages DOM coverage", () 
     expect(shell.container.textContent).toContain("Welcome");
     shell.unmount();
 
-    const oa1 = renderWithMantine(<OAuthButtons mode="login" />);
-    oa1.container.querySelectorAll("button").forEach((b) => fireEvent.click(b));
-    oa1.unmount();
-
-    const oa2 = renderWithMantine(<OAuthButtons mode="signup" disabled />);
-    expect(oa2.container.querySelectorAll("button").length).toBeGreaterThanOrEqual(2);
-    oa2.unmount();
   });
 
   it("covers LoginPage validation, MFA challenge, API error, network throw, and success", async () => {

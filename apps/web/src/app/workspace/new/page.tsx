@@ -22,7 +22,6 @@ import {
 } from "@mantine/core";
 import QRCode from "qrcode";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { OAuthButtons } from "@/components/auth/OAuthButtons";
 import { verifyTotpClient } from "@/lib/totp-verify";
 import { generateTotpSecret } from "@/lib/totp-secret";
 
@@ -176,9 +175,6 @@ export default function CreateWorkspacePage() {
     >
       <form onSubmit={step === 1 ? handleProceedToStep2 : handleSubmit}>
         <Stack gap="lg">
-          {/* Social OAuth Workspace Onboarding */}
-          <OAuthButtons mode="signup" disabled={loading} />
-
           {/* Step Stepper Indicator */}
           <SimpleGrid cols={2} spacing="xs">
             <Card

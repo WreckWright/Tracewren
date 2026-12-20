@@ -17,7 +17,6 @@ import {
   TextInput,
 } from "@mantine/core";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { OAuthButtons } from "@/components/auth/OAuthButtons";
 import { setCachedAuthUser } from "@/lib/auth-session-cache";
 import { isMfaRequiredResponse } from "@/lib/auth-login";
 
@@ -106,9 +105,6 @@ export default function LoginPage() {
     >
       <form onSubmit={handleSubmit}>
         <Stack gap="md">
-          {/* Social OAuth Authentication */}
-          <OAuthButtons mode="login" disabled={loading} />
-
           {/* Account Category Selector */}
           <Box>
             <Text

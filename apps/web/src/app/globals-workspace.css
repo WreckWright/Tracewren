@@ -367,21 +367,6 @@
   }
 }
 
-.auth-oauth-full {
-  display: none;
-}
-.auth-oauth-short {
-  display: inline;
-}
-@media (min-width: 540px) {
-  .auth-oauth-full {
-    display: inline;
-  }
-  .auth-oauth-short {
-    display: none;
-  }
-}
-
 /* --------------------------------------------------------------------------
    14. Auth 2-Column Split Layout Responsive Rules
    -------------------------------------------------------------------------- */
