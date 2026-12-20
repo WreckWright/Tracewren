@@ -229,10 +229,13 @@ export class KeyLifecycleService {
           id: true,
           programId: true,
           stateVersion: true,
+          rejectionReasonCiphertext: true,
+          riskRationaleCiphertext: true,
           messages: { select: { id: true } },
           attachments: { select: { id: true } },
-          cvssHistory: { select: { id: true } },
-          remediations: { select: { id: true } },
+          cvssHistory: { select: { id: true, internalNotesCiphertext: true } },
+          remediations: { select: { id: true, configArtifactCiphertext: true, remediationNotesCiphertext: true } },
+          retests: { select: { id: true, verificationNotesCiphertext: true } },
         } satisfies Prisma.ReportSelect,
       });
       if (!report) {
@@ -280,6 +283,53 @@ export class KeyLifecycleService {
       const rewrappedAttachments = requireExactInventory('attachments', report.attachments.map((row) => row.id), dto.rewrappedAttachments);
       const rewrappedCvssHistory = requireExactInventory('CVSS history', report.cvssHistory.map((row) => row.id), dto.rewrappedCvssHistory);
       const rewrappedRemediations = requireExactInventory('remediations', report.remediations.map((row) => row.id), dto.rewrappedRemediations);
+      const rewrappedRetests = requireExactInventory('retest evidence', report.retests.map((row) => row.id), dto.rewrappedRetestEvidence);
+
+      // FR-3.8: every ciphertext the report holds is replaced, or the old key set could still read it. A field that
+      // exists must come back as OpenPGP armor; a field that is empty must stay empty (nothing new is injected).
+      const armored = (value: unknown) => typeof value === 'string' && value.trim().startsWith('-----BEGIN PGP MESSAGE-----');
+      const replacement = (label: string, existing: string | null, submitted: string | null | undefined): string | null => {
+        if (existing === null) {
+          if (submitted !== undefined && submitted !== null) {
+            throw new BadRequestException(`${label} is empty on the report and cannot be added by a re-wrap.`);
+          }
+          return null;
+        }
+        if (!armored(submitted)) {
+          throw new ConflictException(`Incomplete re-wrap: ${label} must be re-encrypted to the current recipients.`);
+        }
+        return (submitted as string).trim();
+      };
+      if (!armored(dto.titleCiphertext)) throw new BadRequestException('Re-wrapped title must be an OpenPGP message.');
+      for (const msg of rewrappedMessages) {
+        if (!armored(msg.encryptedBody)) throw new BadRequestException(`Message ${msg.id} must be an OpenPGP message.`);
+      }
+      for (const att of rewrappedAttachments) {
+        if (!armored(att.originalFilenameCiphertext)) throw new BadRequestException(`Attachment ${att.id} filename must be an OpenPGP message.`);
+      }
+      for (const cvss of rewrappedCvssHistory) {
+        if (!armored(cvss.explanationCiphertext)) throw new BadRequestException(`CVSS history ${cvss.id} must be an OpenPGP message.`);
+      }
+      const cvssNotes = new Map(report.cvssHistory.map((row) => [row.id, row.internalNotesCiphertext]));
+      const remediationFields = new Map(report.remediations.map((row) => [row.id, row]));
+      const retestNotes = new Map(report.retests.map((row) => [row.id, row.verificationNotesCiphertext]));
+      const rejectionReasonCiphertext = replacement('rejection reason', report.rejectionReasonCiphertext, dto.rejectionReasonCiphertext);
+      const riskRationaleCiphertext = replacement('risk rationale', report.riskRationaleCiphertext, dto.riskRationaleCiphertext);
+      // Resolve every child replacement before the first write, so a refusal leaves nothing half-applied.
+      const cvssUpdates = rewrappedCvssHistory.map((cvss) => ({
+        id: cvss.id,
+        explanationCiphertext: cvss.explanationCiphertext.trim(),
+        internalNotesCiphertext: replacement(`CVSS history ${cvss.id} internal notes`, cvssNotes.get(cvss.id) ?? null, cvss.internalNotesCiphertext),
+      }));
+      const remediationUpdates = rewrappedRemediations.map((rem) => ({
+        id: rem.id,
+        configArtifactCiphertext: replacement(`Remediation ${rem.id} config artifact`, remediationFields.get(rem.id)?.configArtifactCiphertext ?? null, rem.configArtifactCiphertext),
+        remediationNotesCiphertext: replacement(`Remediation ${rem.id} notes`, remediationFields.get(rem.id)?.remediationNotesCiphertext ?? null, rem.remediationNotesCiphertext),
+      }));
+      const retestUpdates = rewrappedRetests.map((retest) => ({
+        id: retest.id,
+        verificationNotesCiphertext: replacement(`Retest evidence ${retest.id} notes`, retestNotes.get(retest.id) ?? null, retest.verificationNotesCiphertext),
+      }));
 
       // Ensure no offboarded defender userId is re-inserted into REPORT_RECIPIENT
       const activeDefenderUserIds = new Set((program.defenders ?? []).map((d) => d.userId));
@@ -297,6 +347,8 @@ export class KeyLifecycleService {
           titleCiphertext: dto.titleCiphertext.trim(),
           encryptedPayload: dto.encryptedPayload.trim(),
           payloadBodySha256: dto.payloadBodySha256.toLowerCase(),
+          rejectionReasonCiphertext,
+          riskRationaleCiphertext,
           stateVersion: { increment: 1 },
         },
         select: { id: true, stateVersion: true } satisfies Prisma.ReportSelect,
@@ -341,29 +393,27 @@ export class KeyLifecycleService {
       }
 
       let rewrappedCvssCount = 0;
-      for (const cvss of rewrappedCvssHistory) {
-        const res = await tx.cvssAssessmentHistory.updateMany({
-          where: { id: cvss.id, reportId: report.id },
-          data: {
-            explanationCiphertext: cvss.explanationCiphertext.trim(),
-            internalNotesCiphertext: cvss.internalNotesCiphertext ?? undefined,
-          },
-        });
+      for (const { id, ...data } of cvssUpdates) {
+        const cvss = { id };
+        const res = await tx.cvssAssessmentHistory.updateMany({ where: { id, reportId: report.id }, data });
         if (res.count !== 1) throw new ConflictException(`CVSS history ${cvss.id} changed during re-wrap.`);
         rewrappedCvssCount += res.count;
       }
 
       let rewrappedRemediationCount = 0;
-      for (const rem of rewrappedRemediations) {
-        const res = await tx.remediationRecord.updateMany({
-          where: { id: rem.id, reportId: report.id },
-          data: {
-            configArtifactCiphertext: rem.configArtifactCiphertext ?? undefined,
-            remediationNotesCiphertext: rem.remediationNotesCiphertext ?? undefined,
-          },
-        });
+      for (const { id, ...data } of remediationUpdates) {
+        const rem = { id };
+        const res = await tx.remediationRecord.updateMany({ where: { id, reportId: report.id }, data });
         if (res.count !== 1) throw new ConflictException(`Remediation ${rem.id} changed during re-wrap.`);
         rewrappedRemediationCount += res.count;
+      }
+
+      let rewrappedRetestCount = 0;
+      for (const { id, ...data } of retestUpdates) {
+        const retest = { id };
+        const res = await tx.retestEvidence.updateMany({ where: { id, reportId: report.id }, data });
+        if (res.count !== 1) throw new ConflictException(`Retest evidence ${retest.id} changed during re-wrap.`);
+        rewrappedRetestCount += res.count;
       }
 
       await this.auditService.appendEvent(
@@ -399,6 +449,7 @@ export class KeyLifecycleService {
             attachments: rewrappedAttachmentCount,
             cvssHistory: rewrappedCvssCount,
             remediations: rewrappedRemediationCount,
+            retestEvidence: rewrappedRetestCount,
           },
         },
       };

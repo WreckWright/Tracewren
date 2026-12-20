@@ -22,6 +22,9 @@ describe('KeyLifecycleService (FR-3.7 Defender Offboarding & Re-wrap, FR-3.8 Rec
       report: { findMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
       reportRecipient: { deleteMany: vi.fn(), createMany: vi.fn() },
       discussionMessage: { updateMany: vi.fn() },
+      cvssAssessmentHistory: { updateMany: vi.fn() },
+      remediationRecord: { updateMany: vi.fn() },
+      retestEvidence: { updateMany: vi.fn() },
     };
     prisma.withTenantContext = vi.fn(async (_org: string, fn: (tx: any) => Promise<any>) => fn(prisma));
     auditService = { appendEvent: vi.fn().mockResolvedValue({}) };
@@ -94,10 +97,13 @@ describe('KeyLifecycleService (FR-3.7 Defender Offboarding & Re-wrap, FR-3.8 Rec
       id: reportId,
       programId: progId,
       stateVersion: 1,
+      rejectionReasonCiphertext: null,
+      riskRationaleCiphertext: null,
       messages: [{ id: messageId }],
       attachments: [],
       cvssHistory: [],
       remediations: [],
+      retests: [],
     });
     prisma.program.findFirst.mockResolvedValue({
       id: progId,
@@ -160,6 +166,69 @@ describe('KeyLifecycleService (FR-3.7 Defender Offboarding & Re-wrap, FR-3.8 Rec
     expect(auditService.appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'REPORT_KEY_REWRAPPED' }),
       expect.anything(),
+    );
+  });
+
+  it('FR-3.8: replaces every ciphertext the report holds and refuses partial or injected re-wraps', async () => {
+    const PGP = (x: string) => `-----BEGIN PGP MESSAGE-----\n${x}\n-----END PGP MESSAGE-----`;
+    const cvssId = '88888888-8888-4888-8888-888888888888';
+    const remId = '99999999-9999-4999-8999-999999999999';
+    const retestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    prisma.report.findFirst.mockResolvedValue({
+      id: reportId,
+      programId: progId,
+      stateVersion: 4,
+      rejectionReasonCiphertext: PGP('old reason'),
+      riskRationaleCiphertext: null,
+      messages: [],
+      attachments: [],
+      cvssHistory: [{ id: cvssId, internalNotesCiphertext: PGP('old notes') }],
+      remediations: [{ id: remId, configArtifactCiphertext: null, remediationNotesCiphertext: PGP('old fix') }],
+      retests: [{ id: retestId, verificationNotesCiphertext: PGP('old retest') }],
+    });
+    prisma.program.findFirst.mockResolvedValue({ id: progId, recipientSetVersion: 3, defenders: [{ userId: activeUserId }] });
+    const base = {
+      targetRecipientSetVersion: 3,
+      titleCiphertext: PGP('T'),
+      encryptedPayload: PGP('B'),
+      payloadBodySha256: 'a'.repeat(64),
+      recipients: [{ userId: activeUserId, keyFingerprint: 'b'.repeat(64), recipientLane: 'CLASS_B', wrappedSessionKey: 'pkesk' }],
+      rejectionReasonCiphertext: PGP('new reason'),
+      rewrappedCvssHistory: [{ id: cvssId, explanationCiphertext: PGP('e'), internalNotesCiphertext: PGP('new notes') }],
+      rewrappedRemediations: [{ id: remId, remediationNotesCiphertext: PGP('new fix') }],
+      rewrappedRetestEvidence: [{ id: retestId, verificationNotesCiphertext: PGP('new retest') }],
+    };
+    const call = (dto: Record<string, unknown>) => service.rewrapReportKeys(orgId, reportId, activeUserId, 'ORG_OWNER', dto as any);
+
+    // Leaving any existing ciphertext behind would keep it readable by the old key set.
+    await expect(call({ ...base, rejectionReasonCiphertext: undefined })).rejects.toThrow(ConflictException);
+    await expect(call({ ...base, rewrappedCvssHistory: [{ id: cvssId, explanationCiphertext: PGP('e') }] })).rejects.toThrow(ConflictException);
+    await expect(call({ ...base, rewrappedRetestEvidence: undefined })).rejects.toThrow(ConflictException);
+    await expect(call({ ...base, rewrappedRetestEvidence: [{ id: retestId, verificationNotesCiphertext: 'plain words' }] })).rejects.toThrow(ConflictException);
+    // Fields that are empty cannot be filled in by a re-wrap.
+    await expect(call({ ...base, riskRationaleCiphertext: PGP('new') })).rejects.toThrow(BadRequestException);
+    await expect(call({ ...base, titleCiphertext: 'plain title' })).rejects.toThrow(BadRequestException);
+    expect(prisma.report.update).not.toHaveBeenCalled();
+
+    prisma.report.update.mockResolvedValueOnce({ id: reportId, stateVersion: 5 });
+    prisma.reportRecipient.deleteMany.mockResolvedValueOnce({ count: 1 });
+    prisma.reportRecipient.createMany.mockResolvedValueOnce({ count: 1 });
+    prisma.cvssAssessmentHistory.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.remediationRecord.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.retestEvidence.updateMany.mockResolvedValueOnce({ count: 1 });
+    const ok = await call(base);
+    expect(ok.versionManifest.updatedObjects).toMatchObject({ cvssHistory: 1, remediations: 1, retestEvidence: 1 });
+    expect(prisma.report.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ rejectionReasonCiphertext: PGP('new reason'), riskRationaleCiphertext: null }) }),
+    );
+    expect(prisma.cvssAssessmentHistory.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ internalNotesCiphertext: PGP('new notes') }) }),
+    );
+    expect(prisma.remediationRecord.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { configArtifactCiphertext: null, remediationNotesCiphertext: PGP('new fix') } }),
+    );
+    expect(prisma.retestEvidence.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: retestId, reportId }, data: { verificationNotesCiphertext: PGP('new retest') } }),
     );
   });
 });

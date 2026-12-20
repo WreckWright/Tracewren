@@ -102,6 +102,16 @@ export class RewrapRemediationEntryDto {
   remediationNotesCiphertext?: string | null;
 }
 
+export class RewrapRetestEvidenceEntryDto {
+  @IsUUID('4')
+  id!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(65536)
+  verificationNotesCiphertext?: string | null;
+}
+
 export class RewrapReportDto {
   @IsInt()
   @Min(1)
@@ -120,6 +130,17 @@ export class RewrapReportDto {
   @IsString()
   @Matches(/^[a-fA-F0-9]{64}$/, { message: 'payloadBodySha256 must be a 64-character hex SHA-256 digest' })
   payloadBodySha256!: string;
+
+  // Required (re-wrapped) exactly when the report already holds them.
+  @IsOptional()
+  @IsString()
+  @MaxLength(65536)
+  rejectionReasonCiphertext?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(65536)
+  riskRationaleCiphertext?: string | null;
 
   @IsArray()
   @ValidateNested({ each: true })
@@ -149,4 +170,10 @@ export class RewrapReportDto {
   @ValidateNested({ each: true })
   @Type(() => RewrapRemediationEntryDto)
   rewrappedRemediations?: RewrapRemediationEntryDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RewrapRetestEvidenceEntryDto)
+  rewrappedRetestEvidence?: RewrapRetestEvidenceEntryDto[];
 }
