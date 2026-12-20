@@ -335,11 +335,27 @@ export async function fetchServerDiscussions(
   return [];
 }
 
+export async function fetchDiscussionEncryptionTargets(reportId: string, organizationId: string): Promise<{
+  programId: string;
+  guestPublicKey: string | null;
+}> {
+  const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}`, {
+    credentials: "include",
+    headers: { "x-organization-id": organizationId },
+  });
+  if (!res.ok) throw new Error(`Could not load report encryption targets (${res.status}).`);
+  const report = await res.json() as { programId?: unknown; guestPublicKey?: unknown };
+  if (typeof report.programId !== "string") throw new Error("Report has no program encryption scope.");
+  return {
+    programId: report.programId,
+    guestPublicKey: typeof report.guestPublicKey === "string" ? report.guestPublicKey : null,
+  };
+}
+
 export async function postServerDiscussion(
   reportId: string,
-  msg: Partial<DiscussionMessageItem>
-): Promise<DiscussionMessageItem | null> {
-  try {
+  msg: Partial<DiscussionMessageItem> & { recipientSetVersion?: number }
+): Promise<DiscussionMessageItem> {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -352,10 +368,7 @@ export async function postServerDiscussion(
         return data.message;
       }
     }
-  } catch {
-    // Offline fallback
-  }
-  return null;
+    throw new Error(`Discussion message was not saved (${res.status}).`);
 }
 
 export async function fetchServerRemediation(reportId: string): Promise<Record<string, unknown> | null> {
@@ -410,6 +423,30 @@ export async function recordServerRetest(
     // Offline fallback
   }
   return null;
+}
+
+export async function transitionServerReportState(
+  reportId: string,
+  targetState: string,
+  extra: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const endpoint = `/api/v1/reports/${encodeURIComponent(reportId)}`;
+  const currentResponse = await fetch(endpoint, { credentials: "include" });
+  const current = await currentResponse.json().catch(() => null);
+  if (!currentResponse.ok || !Number.isInteger(current?.stateVersion)) {
+    throw new Error(current?.message || "Could not read the current report state version.");
+  }
+  const response = await fetch(`${endpoint}/state`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ targetState, expectedStateVersion: current.stateVersion, ...extra }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(result?.message || `Report state transition failed (HTTP ${response.status}).`);
+  }
+  return result as Record<string, unknown>;
 }
 
 export async function revokeServerDefender(defenderId: string): Promise<boolean> {

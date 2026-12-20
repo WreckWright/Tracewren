@@ -65,8 +65,6 @@ export interface WorkspaceViewportProps {
   activeTab: string | null;
   setActiveTab: (t: string | null) => void;
   socketLatency: number;
-  researcherTyping: boolean;
-  onSimulateResearcherReply: () => void;
   showRawOpenPgpArmor: boolean;
   setShowRawOpenPgpArmor: (show: boolean) => void;
   onAssignDefender: (d: TriageMemberItem) => void;
@@ -96,9 +94,12 @@ export interface WorkspaceViewportProps {
     onVerifyGitHubCommit: (tokenOverride?: string) => void;
     onRequestRetest: () => void;
     onCancelProposedFix: () => void;
-    onRecordRetestPass: () => void;
-    onRecordRetestFail: () => void;
     onProposeNewFix: () => void;
+    onSaveConfigSnapshot?: (payload: {
+      configHash: string;
+      configArtifactCiphertext: string;
+      remediationNotesCiphertext?: string;
+    }) => Promise<void> | void;
   };
 }
 
@@ -112,7 +113,7 @@ export function WorkspaceViewport(props: WorkspaceViewportProps) {
     memberActionSuccess, setMemberActionSuccess, setRemoveMemberTarget, discussionLane,
     setDiscussionLane, threadLocked, setThreadLocked, newDiscussionText, setNewDiscussionText,
     onPostDiscussionMessage, onDeleteDiscussion, copiedId, onCopyReportId, activeTab, setActiveTab,
-    socketLatency, researcherTyping, onSimulateResearcherReply, showRawOpenPgpArmor,
+    socketLatency, showRawOpenPgpArmor,
     setShowRawOpenPgpArmor, onAssignDefender, remediationProps,
   } = props;
 
@@ -223,8 +224,6 @@ export function WorkspaceViewport(props: WorkspaceViewportProps) {
           discussionLane={discussionLane}
           onDiscussionLaneChange={setDiscussionLane}
           socketLatency={socketLatency}
-          researcherTyping={researcherTyping}
-          onSimulateResearcherReply={onSimulateResearcherReply}
           newDiscussionText={newDiscussionText}
           onNewDiscussionTextChange={setNewDiscussionText}
           onPostDiscussionMessage={onPostDiscussionMessage}

@@ -392,3 +392,158 @@ export async function signGuestPopPayload(params: {
 
   return { canonicalPayload, detachedSignatureArmor };
 }
+
+/**
+ * FR-3.7 / FR-3.8: Decrypts an armored OpenPGP v6 message in browser memory and immediately
+ * re-encrypts it for an updated recipient public key set (e.g., after defender offboarding
+ * or recovery key rotation).
+ */
+export async function rewrapArmoredOpenPgpText(params: {
+  armoredMessage: string;
+  privateKeyArmored: string;
+  passphrase: string;
+  newRecipientPublicKeysArmored: string[];
+}): Promise<{ armored: string; seipdv2BodySha256: string }> {
+  const plaintext = await decryptArmoredOpenPgpText({
+    armoredMessage: params.armoredMessage,
+    privateKeyArmored: params.privateKeyArmored,
+    passphrase: params.passphrase,
+  });
+  return encryptForRecipients({
+    plaintext,
+    recipientPublicKeysArmored: params.newRecipientPublicKeysArmored,
+  });
+}
+
+/** Encodes filename and MIME metadata inside the OpenPGP literal data bytes. */
+function encodeAttachmentLiteral(bytes: Uint8Array, fileName: string, mimeType: string): Uint8Array {
+  const metadata = new TextEncoder().encode(JSON.stringify({ format: "bbt-attachment-v1", fileName, mimeType }));
+  if (metadata.byteLength > 65535) throw new Error("Attachment metadata is too large.");
+  const output = new Uint8Array(4 + metadata.byteLength + bytes.byteLength);
+  new DataView(output.buffer).setUint32(0, metadata.byteLength, false);
+  output.set(metadata, 4);
+  output.set(bytes, 4 + metadata.byteLength);
+  return output;
+}
+
+/**
+ * Encrypts the file as a standard OpenPGP v6 binary message with a random AES-256 `K_file` and
+ * wraps that same session key to every supplied recipient using OpenPGP PKESK packets.
+ */
+export async function encryptBinaryForRecipients(params: {
+  bytes: Uint8Array;
+  fileName?: string;
+  mimeType?: string;
+  recipientPublicKeysArmored: string[];
+}): Promise<{
+  ciphertextBytes: Uint8Array;
+  ciphertextSha256: string;
+  encryptedFileKeyPacket: string;
+}> {
+  if (params.recipientPublicKeysArmored.length === 0) {
+    throw new Error("At least one recipient public key is required.");
+  }
+  const openpgp = await loadOpenPgp();
+  const config = getV6Config(openpgp);
+  const encryptionKeys = await Promise.all(
+    params.recipientPublicKeysArmored.map((armoredKey) => openpgp.readKey({ armoredKey })),
+  );
+  const sessionKey = await openpgp.generateSessionKey({ encryptionKeys, config });
+  if (sessionKey.algorithm !== "aes256" || sessionKey.data.byteLength !== 32) {
+    sessionKey.data.fill(0);
+    throw new Error("OpenPGP did not generate a 256-bit AES attachment session key.");
+  }
+
+  const fileName = params.fileName?.trim() || "attachment.bin";
+  const mimeType = params.mimeType?.trim() || "application/octet-stream";
+  const literalBytes = encodeAttachmentLiteral(params.bytes, fileName, mimeType);
+  const literalMessage = await openpgp.createMessage({ binary: literalBytes, filename: fileName });
+  const encrypted = await openpgp.encrypt({
+    message: literalMessage,
+    encryptionKeys,
+    sessionKey,
+    format: "binary",
+    config,
+  });
+  const ciphertextBytes = new Uint8Array(encrypted as Uint8Array);
+
+  const hashBuf = await globalThis.crypto.subtle.digest("SHA-256", ciphertextBytes);
+  const ciphertextSha256 = Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  const encryptedFileKeyPacket = await openpgp.encryptSessionKey({
+    data: sessionKey.data,
+    algorithm: sessionKey.algorithm,
+    encryptionKeys,
+    format: "armored",
+    config,
+  });
+  sessionKey.data.fill(0);
+  literalBytes.fill(0);
+
+  return {
+    ciphertextBytes,
+    ciphertextSha256,
+    encryptedFileKeyPacket,
+  };
+}
+
+/**
+ * Unwraps `K_file`, verifies the stored ciphertext SHA-256, then decrypts the SEIPDv2 binary
+ * message and extracts its filename/MIME metadata from the literal payload.
+ */
+export async function decryptBinaryAttachment(params: {
+  ciphertextBytes: Uint8Array;
+  ciphertextSha256: string;
+  encryptedFileKeyPacket: string;
+  privateKeyArmored: string;
+  passphrase: string;
+}): Promise<{ bytes: Uint8Array; fileName: string; mimeType: string }> {
+  const hashBuf = await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(params.ciphertextBytes));
+  const actualSha = Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  if (actualSha !== params.ciphertextSha256.toLowerCase()) {
+    throw new Error("Attachment ciphertext SHA-256 integrity verification failed.");
+  }
+  const openpgp = await loadOpenPgp();
+  const encryptedKeyMessage = await openpgp.readMessage({ armoredMessage: params.encryptedFileKeyPacket });
+  const encryptedPrivateKey = await openpgp.readPrivateKey({ armoredKey: params.privateKeyArmored });
+  const decryptionKey = encryptedPrivateKey.isDecrypted()
+    ? encryptedPrivateKey
+    : await openpgp.decryptKey({ privateKey: encryptedPrivateKey, passphrase: params.passphrase });
+  const [sessionKey] = await openpgp.decryptSessionKeys({
+    message: encryptedKeyMessage,
+    decryptionKeys: decryptionKey,
+    config: getV6Config(openpgp),
+  });
+  if (!sessionKey || !sessionKey.algorithm) {
+    throw new Error("Could not unwrap the OpenPGP file session key.");
+  }
+  try {
+    const fileMessage = await openpgp.readMessage({ binaryMessage: params.ciphertextBytes });
+    const usableSessionKey = sessionKey as OpenPgpModule.SessionKey;
+    const result = await openpgp.decrypt({
+      message: fileMessage,
+      sessionKeys: [usableSessionKey],
+      format: "binary",
+      config: getV6Config(openpgp),
+    });
+    const packed = result.data as Uint8Array;
+    if (packed.byteLength < 4) throw new Error("Encrypted attachment metadata is truncated.");
+    const headerLength = new DataView(packed.buffer, packed.byteOffset, packed.byteLength).getUint32(0, false);
+    if (headerLength > packed.byteLength - 4) throw new Error("Encrypted attachment metadata is invalid.");
+    const metadata = JSON.parse(new TextDecoder().decode(packed.subarray(4, 4 + headerLength))) as {
+      format: string;
+      fileName: string;
+      mimeType: string;
+    };
+    if (metadata.format !== "bbt-attachment-v1" || !metadata.fileName || !metadata.mimeType) {
+      throw new Error("Unsupported encrypted attachment metadata.");
+    }
+    return { bytes: new Uint8Array(packed.subarray(4 + headerLength)), fileName: metadata.fileName, mimeType: metadata.mimeType };
+  } finally {
+    sessionKey.data.fill(0);
+  }
+}

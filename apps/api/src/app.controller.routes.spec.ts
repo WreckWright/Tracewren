@@ -71,10 +71,10 @@ describe('AppController (all route delegations)', () => {
     await controller.getDiscussions('rep-1', 'org-1');
     expect(appService.getDiscussions).toHaveBeenCalledWith('rep-1', 'org-1');
 
-    await controller.postDiscussion('rep-1', 'user-1', 'org-1', { content: 'hi' });
+    await controller.postDiscussion('rep-1', 'user-1', 'org-1', { content: 'hi', recipientSetVersion: 1 });
     expect(appService.postDiscussion).toHaveBeenCalledWith(
       'rep-1',
-      { content: 'hi', organizationId: 'org-1', userId: 'user-1' },
+      { content: 'hi', recipientSetVersion: 1, organizationId: 'org-1', userId: 'user-1' },
       'org-1',
     );
 

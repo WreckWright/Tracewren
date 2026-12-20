@@ -197,7 +197,7 @@ function buildFetchMock(opts?: {
     }
 
     if (url.includes("/remediation") && method === "POST") {
-      return new Response(JSON.stringify({ success: true }), { status: 201 });
+      return new Response(JSON.stringify({ success: true, remediation: { id: "remediation-1" } }), { status: 201 });
     }
 
     if (url.includes("/retest") && method === "POST") {
@@ -209,6 +209,14 @@ function buildFetchMock(opts?: {
         throw new Error("Assign network error");
       }
       return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+
+    if (/\/api\/v1\/reports\/[^/]+$/.test(url) && method === "GET") {
+      return new Response(JSON.stringify({ id: "uuid-srv-1", state: "FIX_PROPOSED", stateVersion: 1 }), { status: 200 });
+    }
+
+    if (url.endsWith("/state") && method === "PATCH") {
+      return new Response(JSON.stringify({ success: true, state: "ACCEPTED", stateVersion: 2 }), { status: 200 });
     }
 
     if (url.includes("/api/v1/reports") && method === "GET") {
@@ -416,7 +424,7 @@ describe("WorkspacePage full integration DOM coverage", () => {
       const intakeTa = document.body.querySelector("textarea");
       if (intakeTa) fireEvent.change(intakeTa, { target: { value: "Steps to reproduce" } });
       fireEvent.submit(intakeForm);
-      await waitFor(() => expect(container.textContent).toContain("ingested successfully"));
+      await waitFor(() => expect(container.textContent).toContain("Internal report entry is disabled"));
 
       // Reopen and close Ingest modal to cover onCloseIntakeModal (line 1059)
       fireEvent.click(openIntakeBtn);
@@ -594,12 +602,15 @@ describe("WorkspacePage full integration DOM coverage", () => {
     }
     const discTa = container.querySelector("textarea");
     if (discTa) {
+      const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => undefined);
       fireEvent.change(discTa, { target: { value: "Investigating now" } });
       const sendBtn = Array.from(container.querySelectorAll("button")).find((b) =>
         b.textContent?.match(/Send|Post/i),
       );
       if (sendBtn) fireEvent.click(sendBtn);
-      await waitFor(() => expect(container.textContent).toContain("Saved on server"));
+      await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+      expect(container.textContent).not.toContain("Saved on server");
+      alertSpy.mockRestore();
     }
     const delMsgBtn = container.querySelector('button[title="Delete your message"]');
     if (delMsgBtn) fireEvent.click(delMsgBtn);
@@ -716,72 +727,24 @@ describe("WorkspacePage full integration DOM coverage", () => {
         fireEvent.change(deployedAtInp, { target: { value: "19 Oct 2026, 14:00 UTC" } });
       }
 
-      // 1. Cancel Proposed Fix (lines 646-653) -> ACCEPTED -> Propose New Fix (lines 997-998) -> FIX_PROPOSED
+      // Cancel Proposed Fix uses the server's state transition endpoint.
       const cancelFixBtn = Array.from(container.querySelectorAll("button")).find((b) =>
         b.textContent?.match(/Cancel Proposed|Supersede/i),
       );
-      if (cancelFixBtn) fireEvent.click(cancelFixBtn);
-      const proposeBtn1 = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.match(/Propose.*Fix|Submit New Fix/i),
-      );
-      if (proposeBtn1) fireEvent.click(proposeBtn1);
-
-      // Re-verify commit so Request Retest is enabled
-      const verifyCommitBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Verify Selected Commit"),
-      );
-      if (verifyCommitBtn2) {
-        fireEvent.click(verifyCommitBtn2);
-        await waitFor(() => expect(container.textContent).toContain("Live GitHub Verification"));
+      if (cancelFixBtn) {
+        fireEvent.click(cancelFixBtn);
+        await waitFor(() => expect(container.textContent).toContain("Proposed fix superseded by the audited server transition."));
       }
-
-      // 2. Request Retest (lines 621-644) -> RETEST_PENDING -> Record Retest Fail (lines 666-673) -> ACCEPTED
-      const reqRetestBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Request Retest"),
-      );
-      if (reqRetestBtn) fireEvent.click(reqRetestBtn);
-
-      const failBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.match(/Retest Fail|Record Fail/i),
-      );
-      if (failBtn) fireEvent.click(failBtn);
-
-      // 3. Propose New Fix -> Verify Commit -> Request Retest -> Record Retest Pass (lines 656-663)
-      const proposeBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.match(/Propose.*Fix|Submit New Fix/i),
-      );
-      if (proposeBtn2) fireEvent.click(proposeBtn2);
-      const verifyCommitBtn3 = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Verify Selected Commit"),
-      );
-      if (verifyCommitBtn3) {
-        fireEvent.click(verifyCommitBtn3);
-        await waitFor(() => expect(container.textContent).toContain("Live GitHub Verification"));
-      }
-      const reqRetestBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Request Retest"),
-      );
-      if (reqRetestBtn2) fireEvent.click(reqRetestBtn2);
-      const passBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Record Retest Pass"),
-      );
-      if (passBtn) fireEvent.click(passBtn);
+      expect(container.textContent).not.toMatch(/Record Retest Pass|Record Retest Failure|Researcher Alex Rivera attested/i);
     }
 
-    // Discussions tab inside ReportDetailView -> simulate researcher reply (lines 675-692) & wait cleanly for 1200ms timer
+    // Discussion view has no simulated researcher actions; replies use the guest tracking flow.
     const discTab = Array.from(container.querySelectorAll('[role="tab"]')).find((t) =>
       t.textContent?.match(/Discussion/i),
     );
     if (discTab) {
       fireEvent.click(discTab);
-      const simBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.match(/Simulate/i),
-      );
-      if (simBtn) {
-        fireEvent.click(simBtn);
-        // Wait for simulated reply (1200ms timeout) to settle before unmounting
-        await new Promise((resolve) => setTimeout(resolve, 1350));
-      }
+      expect(container.textContent).not.toMatch(/Simulate Researcher Reply|Alex Rivera.*typing/i);
     }
 
     // Back to Reports (line 948)

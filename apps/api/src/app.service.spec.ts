@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ForbiddenException, BadRequestException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import * as openpgp from 'openpgp';
+import { ForbiddenException, BadRequestException, ConflictException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { ReportState } from '@prisma/client';
 import { AppService, computeReportDisplayId } from './app.service.js';
 
@@ -24,7 +25,7 @@ function createMockPrisma() {
       findFirst: vi.fn(),
     },
     programDefender: {
-      findMany: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn(),
       update: vi.fn(),
     },
@@ -70,13 +71,36 @@ describe('computeReportDisplayId', () => {
 describe('AppService (complete line coverage)', () => {
   let prisma: ReturnType<typeof createMockPrisma>;
   let service: AppService;
+  let auditService: { appendEvent: ReturnType<typeof vi.fn> };
   const orgId = '11111111-1111-4111-8111-111111111111';
   const userId = '22222222-2222-4222-8222-222222222222';
   const reportUuid = '33333333-3333-4333-8333-333333333333';
+  let encryptedDiscussion: string;
+  let encryptedOtherDiscussion: string;
+  let discussionPublicKey: string;
+
+  beforeAll(async () => {
+    const keys = await openpgp.generateKey({ type: 'curve25519', userIDs: [{ name: 'Discussion test' }], format: 'armored', config: { v6Keys: true, aeadProtect: true } });
+    discussionPublicKey = keys.publicKey;
+    encryptedDiscussion = String(await openpgp.encrypt({
+      message: await openpgp.createMessage({ text: 'Internal note' }),
+      encryptionKeys: await openpgp.readKey({ armoredKey: keys.publicKey }),
+      format: 'armored',
+      config: { v6Keys: true, aeadProtect: true },
+    }));
+    const other = await openpgp.generateKey({ type: 'curve25519', userIDs: [{ name: 'Unapproved discussion recipient' }], format: 'armored', config: { v6Keys: true, aeadProtect: true } });
+    encryptedOtherDiscussion = String(await openpgp.encrypt({
+      message: await openpgp.createMessage({ text: 'Not for this program' }),
+      encryptionKeys: await openpgp.readKey({ armoredKey: other.publicKey }),
+      format: 'armored',
+      config: { v6Keys: true, aeadProtect: true },
+    }));
+  });
 
   beforeEach(() => {
     prisma = createMockPrisma();
-    service = new AppService(prisma as any);
+    auditService = { appendEvent: vi.fn().mockResolvedValue({}) };
+    service = new AppService(prisma as any, auditService as any);
   });
 
   describe('getHello & public program delegates', () => {
@@ -536,6 +560,8 @@ describe('AppService (complete line coverage)', () => {
         id: reportUuid,
         organizationId: orgId,
         programId: 'p-1',
+        organization: { slug: 'org-acme' },
+        program: { recipientSetVersion: 1, recoveryPublicKey: discussionPublicKey },
         displayId: null,
         titleCiphertext: 'Bug',
       });
@@ -545,7 +571,8 @@ describe('AppService (complete line coverage)', () => {
       const posted = await service.postDiscussion(
         'COR-01',
         {
-          content: 'Internal note',
+          content: encryptedDiscussion,
+          recipientSetVersion: 1,
           lane: 'REVIEWER_INTERNAL',
           userId,
         },
@@ -553,10 +580,27 @@ describe('AppService (complete line coverage)', () => {
       );
       expect(posted.success).toBe(true);
       expect(posted.message.id).toBe('msg-db-1');
+      expect(auditService.appendEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'DISCUSSION_MESSAGE_POSTED', targetEntityId: 'msg-db-1' }),
+        prisma,
+      );
 
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, displayId: 'COR-01', titleCiphertext: 'Bug' });
+      prisma.report.findFirst.mockResolvedValueOnce({
+        id: reportUuid,
+        organization: { slug: 'org-acme' },
+        program: { recipientSetVersion: 1, recoveryPublicKey: discussionPublicKey },
+        displayId: 'COR-01',
+      });
+      await expect(service.postDiscussion('COR-01', {
+        content: encryptedOtherDiscussion,
+        recipientSetVersion: 1,
+        lane: 'REVIEWER_INTERNAL',
+      }, orgId)).rejects.toThrow(BadRequestException);
+      expect(prisma.discussionMessage.create).toHaveBeenCalledTimes(1);
+
+      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, organization: { slug: 'org-acme' }, program: { recipientSetVersion: 1, recoveryPublicKey: discussionPublicKey }, displayId: 'COR-01', titleCiphertext: 'Bug' });
       prisma.discussionMessage.create.mockRejectedValueOnce(new Error('write err'));
-      await expect(service.postDiscussion('COR-01', { content: 'fail' }, orgId)).rejects.toThrow(
+      await expect(service.postDiscussion('COR-01', { content: encryptedDiscussion, recipientSetVersion: 1, lane: 'REVIEWER_INTERNAL' }, orgId)).rejects.toThrow(
         InternalServerErrorException,
       );
 
@@ -565,6 +609,20 @@ describe('AppService (complete line coverage)', () => {
       await expect(service.getDiscussions('COR-01', orgId)).rejects.toThrow(InternalServerErrorException);
 
       expect(await service.getDiscussions('', orgId)).toEqual([]);
+    });
+
+    it('rejects stale recipient-set versions before any discussion write', async () => {
+      prisma.report.findFirst.mockResolvedValueOnce({
+        id: reportUuid,
+        organization: { slug: 'org-acme' },
+        program: { recipientSetVersion: 2, recoveryPublicKey: discussionPublicKey },
+      });
+      await expect(service.postDiscussion('COR-01', {
+        content: encryptedDiscussion,
+        recipientSetVersion: 1,
+        lane: 'REVIEWER_INTERNAL',
+      }, orgId)).rejects.toThrow(ConflictException);
+      expect(prisma.discussionMessage.create).not.toHaveBeenCalled();
     });
   });
 
@@ -675,7 +733,7 @@ describe('AppService (complete line coverage)', () => {
       const r1 = await service.postRemediation('COR-01', { status: 'DEPLOYED', commitSha: 'deadbeef' }, orgId);
       expect(r1.success).toBe(true);
       expect(prisma.report.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ state: ReportState.RETEST_PENDING }) }),
+        expect.objectContaining({ data: expect.objectContaining({ remediationAttemptNo: 1 }) }),
       );
 
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 1 });
@@ -683,7 +741,7 @@ describe('AppService (complete line coverage)', () => {
       prisma.report.update.mockResolvedValueOnce({});
       await service.postRemediation('COR-01', { attemptNo: 2 }, orgId);
       expect(prisma.report.update).toHaveBeenLastCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ state: ReportState.FIX_PROPOSED }) }),
+        expect.objectContaining({ data: expect.objectContaining({ remediationAttemptNo: 2 }) }),
       );
 
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 1 });
@@ -691,6 +749,78 @@ describe('AppService (complete line coverage)', () => {
       await expect(service.postRemediation('COR-01', { status: 'PROPOSED' }, orgId)).rejects.toThrow(
         InternalServerErrorException,
       );
+    });
+
+    it('FR-6.3: persists CONFIG_INFRASTRUCTURE remediation with SHA-256 configHash and rejects >256 KiB or invalid hashes', async () => {
+      prisma.report.findFirst.mockResolvedValue({ id: reportUuid, remediationAttemptNo: 1 });
+      prisma.remediationRecord.upsert.mockResolvedValueOnce({
+        id: 'rem-cfg-1',
+        evidenceType: 'CONFIG_INFRASTRUCTURE',
+        configHash: 'a'.repeat(64),
+        status: 'DEPLOYED',
+      });
+      prisma.report.update.mockResolvedValueOnce({});
+
+      const ok = await service.postRemediation(
+        'COR-01',
+        {
+          evidenceType: 'CONFIG_INFRASTRUCTURE',
+          status: 'DEPLOYED',
+          configHash: 'a'.repeat(64),
+          configArtifactCiphertext: '-----BEGIN PGP MESSAGE-----\nCFG\n-----END PGP MESSAGE-----',
+          deploymentEnv: 'Production',
+        },
+        orgId,
+      );
+      expect(ok.success).toBe(true);
+      expect(prisma.remediationRecord.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            evidenceType: 'CONFIG_INFRASTRUCTURE',
+            commitSha: null,
+            configHash: 'a'.repeat(64),
+          }),
+        }),
+      );
+
+      // Oversized > 256 KiB artifact rejected
+      await expect(
+        service.postRemediation(
+          'COR-01',
+          {
+            evidenceType: 'CONFIG_INFRASTRUCTURE',
+            configHash: 'a'.repeat(64),
+            configArtifactCiphertext: `-----BEGIN PGP MESSAGE-----\n${'x'.repeat(262_145)}\n-----END PGP MESSAGE-----`,
+          },
+          orgId,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Raw plaintext rejected (FR-6.3)
+      await expect(
+        service.postRemediation(
+          'COR-01',
+          { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: 'allow_origins = *' },
+          orgId,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Missing plaintext configHash rejected (FR-6.3)
+      await expect(
+        service.postRemediation(
+          'COR-01',
+          {
+            evidenceType: 'CONFIG_INFRASTRUCTURE',
+            configArtifactCiphertext: '-----BEGIN PGP MESSAGE-----\nCFG\n-----END PGP MESSAGE-----',
+          },
+          orgId,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // Missing artifact with arbitrary hash rejected
+      await expect(
+        service.postRemediation('COR-01', { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64) }, orgId),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('records retest pass/fail with existing or auto-created remediation and throws 500 on DB errors', async () => {

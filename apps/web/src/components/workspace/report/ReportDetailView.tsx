@@ -43,16 +43,12 @@ export interface ReportDetailViewProps {
   discussionLane: "RESEARCHER_ORG" | "REVIEWER_INTERNAL";
   onDiscussionLaneChange: (lane: "RESEARCHER_ORG" | "REVIEWER_INTERNAL") => void;
   socketLatency: number;
-  researcherTyping: boolean;
-  onSimulateResearcherReply: () => void;
   newDiscussionText: string;
   onNewDiscussionTextChange: (text: string) => void;
   onPostDiscussionMessage: () => void;
-  remediationProps: Omit<ReportRemediationTabProps, "onRequestRetest" | "onCancelProposedFix" | "onRecordRetestPass" | "onRecordRetestFail" | "onProposeNewFix"> & {
+  remediationProps: Omit<ReportRemediationTabProps, "onRequestRetest" | "onCancelProposedFix" | "onProposeNewFix"> & {
     onRequestRetest: () => void;
     onCancelProposedFix: () => void;
-    onRecordRetestPass: () => void;
-    onRecordRetestFail: () => void;
     onProposeNewFix: () => void;
   };
   showRawOpenPgpArmor: boolean;
@@ -78,8 +74,6 @@ export function ReportDetailView({
   discussionLane,
   onDiscussionLaneChange,
   socketLatency,
-  researcherTyping,
-  onSimulateResearcherReply,
   newDiscussionText,
   onNewDiscussionTextChange,
   onPostDiscussionMessage,
@@ -405,7 +399,7 @@ export function ReportDetailView({
             <CvssCalculatorWidget />
           </Box>
         ) : activeTab === "remediation" ? (
-          <ReportRemediationTab {...remediationProps} />
+          <ReportRemediationTab {...remediationProps} programSlug={activeReport.programSlug} />
         ) : activeTab === "conversation" ? (
           <ReportDiscussionsTab
             selectedReportId={selectedReportId}
@@ -413,8 +407,6 @@ export function ReportDetailView({
             discussionLane={discussionLane}
             onDiscussionLaneChange={onDiscussionLaneChange}
             socketLatency={socketLatency}
-            researcherTyping={researcherTyping}
-            onSimulateResearcherReply={onSimulateResearcherReply}
             newDiscussionText={newDiscussionText}
             onNewDiscussionTextChange={onNewDiscussionTextChange}
             onPostDiscussionMessage={onPostDiscussionMessage}

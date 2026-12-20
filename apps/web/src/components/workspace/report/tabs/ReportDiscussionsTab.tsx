@@ -8,7 +8,6 @@ import {
   Button,
   Divider,
   Group,
-  Loader,
   Paper,
   SegmentedControl,
   Stack,
@@ -25,8 +24,6 @@ export interface ReportDiscussionsTabProps {
   discussionLane: "RESEARCHER_ORG" | "REVIEWER_INTERNAL";
   onDiscussionLaneChange: (lane: "RESEARCHER_ORG" | "REVIEWER_INTERNAL") => void;
   socketLatency: number;
-  researcherTyping: boolean;
-  onSimulateResearcherReply: () => void;
   newDiscussionText: string;
   onNewDiscussionTextChange: (text: string) => void;
   onPostDiscussionMessage: () => void;
@@ -38,8 +35,6 @@ export function ReportDiscussionsTab({
   discussionLane,
   onDiscussionLaneChange,
   socketLatency,
-  researcherTyping,
-  onSimulateResearcherReply,
   newDiscussionText,
   onNewDiscussionTextChange,
   onPostDiscussionMessage,
@@ -115,18 +110,6 @@ export function ReportDiscussionsTab({
           );
         })}
 
-        {/* Real-time Typing Indicator */}
-        {researcherTyping && (
-          <Paper p="xs" radius="md" style={{ backgroundColor: "rgba(255, 152, 0, 0.08)", border: "1px dashed #FFA726" }}>
-            <Group gap="xs" align="center">
-              <Loader size={14} color="orange" />
-              <Text size="xs" c="orange.8" fw={600}>
-                Alex Rivera (Security Researcher) is typing via real-time WebSocket channel...
-              </Text>
-            </Group>
-          </Paper>
-        )}
-
         <Box mt="xs">
           <Textarea
             placeholder={`Post message to ${discussionLane === "RESEARCHER_ORG" ? "Researcher Lane" : "Internal Notes"}...`}
@@ -135,17 +118,6 @@ export function ReportDiscussionsTab({
             onChange={(e) => onNewDiscussionTextChange(e.currentTarget.value)}
           />
           <Group justify="space-between" align="center" mt="xs" wrap="wrap">
-            <Button
-              size="xs"
-              variant="light"
-              color="orange"
-              loading={researcherTyping}
-              onClick={onSimulateResearcherReply}
-              title="Simulate live incoming message from researcher Alex Rivera via Socket.io"
-            >
-              Simulate Researcher Reply
-            </Button>
-
             <Button
               size="xs"
               color="teal"

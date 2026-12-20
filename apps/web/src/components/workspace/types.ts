@@ -53,6 +53,7 @@ export interface ReportItem {
   id: string;
   reportId?: string;
   uuid?: string;
+  stateVersion?: number;
   programSlug: string;
   title: string;
   summary: string;

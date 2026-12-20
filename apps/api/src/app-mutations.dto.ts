@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateProgramDto {
   @IsOptional()
@@ -114,6 +114,10 @@ export class PostDiscussionDto {
   @MaxLength(20000)
   content!: string;
 
+  @IsInt()
+  @Min(1)
+  recipientSetVersion!: number;
+
   @IsOptional()
   @IsString()
   lane?: string;
@@ -145,6 +149,10 @@ export class PostRemediationDto {
   status?: string;
 
   @IsOptional()
+  @IsIn(['CODE_COMMIT', 'CONFIG_INFRASTRUCTURE', 'CONFIG_SNAPSHOT'])
+  evidenceType?: 'CODE_COMMIT' | 'CONFIG_INFRASTRUCTURE' | 'CONFIG_SNAPSHOT';
+
+  @IsOptional()
   @IsString()
   @MaxLength(64)
   commitSha?: string;
@@ -163,6 +171,21 @@ export class PostRemediationDto {
   @IsString()
   @MaxLength(64)
   deployedVersion?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  configHash?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(262144)
+  configArtifactCiphertext?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(65536)
+  remediationNotesCiphertext?: string;
 }
 
 export class RecordRetestDto {

@@ -49,8 +49,6 @@ describe("ReportDetailView & all 6 report tabs DOM coverage", () => {
     onVerifyGitHubCommit: vi.fn(),
     onRequestRetest: vi.fn(),
     onCancelProposedFix: vi.fn(),
-    onRecordRetestPass: vi.fn(),
-    onRecordRetestFail: vi.fn(),
     onProposeNewFix: vi.fn(),
   };
 
@@ -108,8 +106,6 @@ describe("ReportDetailView & all 6 report tabs DOM coverage", () => {
         discussionLane="RESEARCHER_ORG"
         onDiscussionLaneChange={vi.fn()}
         socketLatency={24}
-        researcherTyping
-        onSimulateResearcherReply={vi.fn()}
         newDiscussionText="Reply"
         onNewDiscussionTextChange={vi.fn()}
         onPostDiscussionMessage={vi.fn()}
@@ -196,8 +192,6 @@ describe("ReportDetailView & all 6 report tabs DOM coverage", () => {
           discussionLane="RESEARCHER_ORG"
           onDiscussionLaneChange={vi.fn()}
           socketLatency={24}
-          researcherTyping={false}
-          onSimulateResearcherReply={vi.fn()}
           newDiscussionText=""
           onNewDiscussionTextChange={vi.fn()}
           onPostDiscussionMessage={vi.fn()}

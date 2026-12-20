@@ -10,13 +10,16 @@ import {
   Divider,
   Group,
   Paper,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
   Text,
+  Textarea,
   TextInput,
 } from "@mantine/core";
 import { CheckIcon, GitCommitIcon, GithubIcon, LockIcon } from "../../icons";
+import { computeUtf8Sha256Hex, encryptForRecipients, parseProgramKeyringArmor } from "@/lib/openpgp-v6";
 import { GitHubCommitPicker } from "../../github/GitHubCommitPicker";
 import { GithubConnectionState } from "../../github/types";
 import {
@@ -49,6 +52,7 @@ export interface GitHubCommitData {
 
 export interface ReportRemediationTabProps {
   currentOrgId?: string | null;
+  programSlug?: string;
   remediationFeedback: string | null;
   onClearRemediationFeedback: () => void;
   remediationAttempt: number;
@@ -73,13 +77,17 @@ export interface ReportRemediationTabProps {
   onVerifyGitHubCommit: (tokenOverride?: string) => void;
   onRequestRetest: () => void;
   onCancelProposedFix: () => void;
-  onRecordRetestPass: () => void;
-  onRecordRetestFail: () => void;
   onProposeNewFix: () => void;
+  onSaveConfigSnapshot?: (payload: {
+    configHash: string;
+    configArtifactCiphertext: string;
+    remediationNotesCiphertext?: string;
+  }) => Promise<void> | void;
 }
 
 export function ReportRemediationTab({
   currentOrgId,
+  programSlug,
   remediationFeedback,
   onClearRemediationFeedback,
   remediationAttempt,
@@ -104,13 +112,96 @@ export function ReportRemediationTab({
   onVerifyGitHubCommit,
   onRequestRetest,
   onCancelProposedFix,
-  onRecordRetestPass,
-  onRecordRetestFail,
   onProposeNewFix,
+  onSaveConfigSnapshot,
 }: ReportRemediationTabProps) {
   const [githubConn, setGithubConn] = useState<GithubConnectionState | null>(() =>
     loadGithubConnection(currentOrgId)
   );
+  const [evidenceType, setEvidenceType] = useState<"CODE_COMMIT" | "CONFIG_SNAPSHOT">("CODE_COMMIT");
+  const [configArtifact, setConfigArtifact] = useState("");
+  const [configHash, setConfigHash] = useState("");
+  const [configNotes, setConfigNotes] = useState("");
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [configSaved, setConfigSaved] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  const handleConfigArtifactChange = (value: string) => {
+    setConfigArtifact(value);
+    setConfigSaved(false);
+    const byteLen = new TextEncoder().encode(value).length;
+    if (byteLen > 163_840) {
+      setConfigError("Plaintext configuration snapshot exceeds the 160 KiB FR-6.3 limit.");
+      setConfigHash("");
+      return;
+    }
+    setConfigError(null);
+    setConfigHash("");
+  };
+
+  const handleSaveSnapshot = async () => {
+    const plaintext = configArtifact.trim();
+    const byteLen = new TextEncoder().encode(plaintext).length;
+    if (!plaintext) {
+      setConfigError("Provide a configuration snapshot (<= 160 KiB plaintext) to encrypt and save.");
+      return;
+    }
+    if (byteLen > 163_840) {
+      setConfigError("Plaintext configuration snapshot exceeds the 160 KiB FR-6.3 limit.");
+      return;
+    }
+    setSavingConfig(true);
+    setConfigError(null);
+    try {
+      // FR-6.3: Fetch program keyring and encrypt snapshot in-browser with OpenPGP v6 (zero compression)
+      const slug = (programSlug || "").trim();
+      if (!slug) {
+        throw new Error("Active program slug is required to fetch the OpenPGP v6 recipient keyring.");
+      }
+      const keyringRes = await fetch(`/api/v1/programs/${encodeURIComponent(slug)}/pgp-key.asc`, {
+        credentials: "include",
+      });
+      if (!keyringRes.ok) {
+        throw new Error(`Could not fetch program OpenPGP v6 keyring (HTTP ${keyringRes.status}).`);
+      }
+      const keyringText = await keyringRes.text();
+      const { publicKeys } = parseProgramKeyringArmor(keyringText);
+      if (publicKeys.length === 0) {
+        throw new Error("Program keyring does not contain any valid OpenPGP v6 public keys.");
+      }
+
+      // FR-6.3: Compute SHA-256 of the PLAINTEXT snapshot before encryption
+      const plaintextHash = await computeUtf8Sha256Hex(plaintext);
+      const encryptedSnapshot = await encryptForRecipients({
+        plaintext,
+        recipientPublicKeysArmored: publicKeys,
+      });
+      const cipherBytes = new TextEncoder().encode(encryptedSnapshot.armored).length;
+      if (cipherBytes > 262_144) {
+        throw new Error("Encrypted configuration snapshot exceeds the 256 KiB FR-6.3 ciphertext ceiling.");
+      }
+      let encryptedNotes: string | undefined;
+      if (configNotes.trim()) {
+        const encNotes = await encryptForRecipients({
+          plaintext: configNotes.trim(),
+          recipientPublicKeysArmored: publicKeys,
+        });
+        encryptedNotes = encNotes.armored;
+      }
+
+      await onSaveConfigSnapshot?.({
+        configHash: plaintextHash,
+        configArtifactCiphertext: encryptedSnapshot.armored,
+        remediationNotesCiphertext: encryptedNotes,
+      });
+      setConfigHash(plaintextHash);
+      setConfigSaved(true);
+    } catch (err: unknown) {
+      setConfigError(err instanceof Error ? err.message : "Failed to encrypt & save configuration snapshot.");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -238,7 +329,7 @@ export function ReportRemediationTab({
         </SimpleGrid>
       </Paper>
 
-      {/* Section 2: Authentic GitHub Verification Engine (FR-6.2) */}
+      {/* Section 2: Remediation Evidence (FR-6.2 Code Commit OR FR-6.3 Configuration Snapshot) */}
       <Paper p="lg" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
         <Stack gap="md">
           <Group justify="space-between" align="center" wrap="wrap">
@@ -246,15 +337,71 @@ export function ReportRemediationTab({
               <GithubIcon size={18} />
               <Box>
                 <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
-                  GitHub Integration &amp; Commit Verification Engine (FR-6.2)
+                  Remediation Evidence ({evidenceType === "CODE_COMMIT" ? "FR-6.2 GitHub Commit" : "FR-6.3 Configuration Snapshot"})
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Managing live personal &amp; organization repositories directly via authenticated GitHub API (v3).
+                  Attach a verified GitHub commit or a SHA-256 hashed configuration snapshot (&lt;= 256 KiB).
                 </Text>
               </Box>
             </Group>
-            <Badge size="xs" variant="outline" color="teal">FR-6.2a &amp; FR-6.2b Compliant</Badge>
+            <SegmentedControl
+              size="xs"
+              color="teal"
+              value={evidenceType}
+              onChange={(v) => setEvidenceType(v as "CODE_COMMIT" | "CONFIG_SNAPSHOT")}
+              data={[
+                { label: "Code Commit (FR-6.2)", value: "CODE_COMMIT" },
+                { label: "Config Snapshot (FR-6.3)", value: "CONFIG_SNAPSHOT" },
+              ]}
+            />
           </Group>
+
+          {evidenceType === "CONFIG_SNAPSHOT" ? (
+            <Stack gap="sm" data-testid="config-snapshot-panel">
+              <Textarea
+                label="Configuration Snapshot Plaintext (Encrypted in Browser via OpenPGP v6, <= 160 KiB)"
+                placeholder="Paste WAF rule diff, IAM policy JSON, or Nginx header patch (encrypted before upload)..."
+                minRows={4}
+                value={configArtifact}
+                onChange={(e) => handleConfigArtifactChange(e.currentTarget.value)}
+              />
+              <TextInput
+                label="SHA-256 Plaintext Snapshot Hash (FR-6.3)"
+                value={configHash}
+                readOnly
+                placeholder="Computed automatically from plaintext before encryption"
+              />
+              <Textarea
+                label="Remediation Notes (Optional, Encrypted in Browser)"
+                placeholder="Summary of configuration hardening applied"
+                minRows={2}
+                value={configNotes}
+                onChange={(e) => setConfigNotes(e.currentTarget.value)}
+              />
+              {configError && (
+                <Alert color="red" variant="light" title="Configuration Snapshot Error">
+                  {configError}
+                </Alert>
+              )}
+              {configSaved && (
+                <Alert color="teal" variant="light" title="Encrypted Configuration Snapshot Saved">
+                  SHA-256 <code>{configHash}</code> persisted to remediation attempt #{remediationAttempt}.
+                </Alert>
+              )}
+              <Group justify="flex-end">
+                <Button
+                  size="xs"
+                  color="teal"
+                  loading={savingConfig}
+                  disabled={!configArtifact.trim() || Boolean(configError)}
+                  onClick={() => void handleSaveSnapshot()}
+                >
+                  Encrypt &amp; Save Configuration Snapshot (FR-6.3)
+                </Button>
+              </Group>
+            </Stack>
+          ) : (
+            <>
 
           <GitHubCommitPicker
             currentOrgId={currentOrgId}
@@ -329,7 +476,7 @@ export function ReportRemediationTab({
                   <Box>
                     <Text size="11px" c="dimmed">Commit Author &amp; Committer:</Text>
                     <Text size="xs" fw={600}>
-                      {verifiedCommitData?.authorName || "Sarah Chen (Security Lead)"} &lt;{verifiedCommitData?.authorEmail || "sarah@acme.com"}&gt;
+                      {verifiedCommitData?.authorName || "Verified Committer"}{verifiedCommitData?.authorEmail ? ` <${verifiedCommitData.authorEmail}>` : ""}
                     </Text>
                     <Text size="10px" ff="monospace" c="dimmed">
                       SHA: {verifiedCommitData?.sha || commitSha}
@@ -339,7 +486,7 @@ export function ReportRemediationTab({
                     <Text size="11px" c="dimmed">Branch Ancestry Comparison ({targetBranch}...HEAD):</Text>
                     <Group gap={6} align="center">
                       <Badge size="xs" variant="outline" color="teal">
-                        Status: {verifiedCommitData?.comparisonStatus || "identical"}
+                        Status: {verifiedCommitData?.comparisonStatus || "verified"}
                       </Badge>
                       <Text size="11px" fw={600}>
                         {verifiedCommitData?.behindBy ?? 0} commits behind {targetBranch}
@@ -354,7 +501,7 @@ export function ReportRemediationTab({
                 <Box>
                   <Text size="11px" c="dimmed">Live GitHub Commit Message:</Text>
                   <Text size="xs" ff="monospace" fw={600} style={{ color: "var(--text-primary)", whiteSpace: "pre-wrap" }}>
-                    {verifiedCommitData?.message || "fix(auth): enforce strict row-level security boundary on export endpoint"}
+                    {verifiedCommitData?.message || "Commit verified via GitHub API."}
                   </Text>
                 </Box>
 
@@ -386,6 +533,8 @@ export function ReportRemediationTab({
                 )}
               </Stack>
             </Card>
+          )}
+            </>
           )}
         </Stack>
       </Paper>
@@ -440,7 +589,7 @@ export function ReportRemediationTab({
                   color="teal"
                   size="xs"
                   onClick={onRequestRetest}
-                  disabled={!commitVerified}
+                  disabled={!commitVerified && !configSaved}
                 >
                   Request Retest (FIX_PROPOSED &rarr; RETEST_PENDING)
                 </Button>
@@ -456,32 +605,7 @@ export function ReportRemediationTab({
             )}
 
             {remediationState === "RETEST_PENDING" && (
-              <>
-                <Button
-                  color="teal"
-                  size="xs"
-                  leftSection={<CheckIcon size={13} color="#FFF" />}
-                  onClick={onRecordRetestPass}
-                >
-                  Record Retest Pass (&rarr; VERIFIED_RESEARCHER)
-                </Button>
-                <Button
-                  variant="outline"
-                  color="red"
-                  size="xs"
-                  onClick={onRecordRetestFail}
-                >
-                  Record Retest Failure (&rarr; RETEST_FAILED)
-                </Button>
-                <Button
-                  variant="subtle"
-                  color="gray"
-                  size="xs"
-                  onClick={onCancelProposedFix}
-                >
-                  Cancel Fix (Loopback to ACCEPTED)
-                </Button>
-              </>
+              <Text size="sm" c="dimmed">Waiting for the researcher to submit a signed retest from the guest tracking page.</Text>
             )}
 
             {remediationState === "VERIFIED_RESEARCHER" && (

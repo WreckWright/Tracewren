@@ -215,7 +215,7 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, message: { id: 'm2' } }), { status: 200 }));
     expect((await postServerDiscussion('REP-1', { content: 'hi' }))?.id).toBe('m2');
     fetchSpy.mockRejectedValueOnce(new Error('err'));
-    expect(await postServerDiscussion('REP-1', { content: 'hi' })).toBeNull();
+    await expect(postServerDiscussion('REP-1', { content: 'hi' })).rejects.toThrow('err');
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'DEPLOYED' }), { status: 200 }));
     expect((await fetchServerRemediation('REP-1')).status).toBe('DEPLOYED');

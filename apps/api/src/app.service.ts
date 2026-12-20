@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
@@ -11,6 +12,9 @@ import { PrismaService } from './database/prisma.service.js';
 import { OperationalLabel, Prisma, ReportState } from '@prisma/client';
 import * as crypto from 'crypto';
 import { fetchPublicPrograms, fetchPublicProgramBySlug } from './public-programs.helper.js';
+import { validateRemediationEvidence } from './remediation.helper.js';
+import { extractOpenPgpV6KeyFingerprintsFromArmor, parseOpenPgpV6EncryptedMessage } from './crypto/openpgp-envelope.helper.js';
+import { AuditService } from './audit/audit.service.js';
 import { VerifyGithubCommitInput } from './crypto/github-verify.helper.js';
 import {
   decryptStoredGithubPat,
@@ -41,7 +45,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export class AppService {
   private readonly logger = new Logger(AppService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditService: AuditService,
+  ) {}
 
   getHello(): string {
     return 'Hello World!';
@@ -586,10 +593,65 @@ export class AppService {
         if (!report) {
           throw new NotFoundException(`Report ${reportId} not found.`);
         }
+        if (body.recipientSetVersion !== report.program.recipientSetVersion) {
+          throw new ConflictException('STALE_RECIPIENT_SET_VERSION');
+        }
 
-        const content = (body.content || '').trim();
-        const digest = crypto.createHash('sha256').update(content).digest('hex');
-        const lane = body.lane === 'REVIEWER_INTERNAL' ? 'REVIEWER_INTERNAL' : 'RESEARCHER_ORG';
+        const content = typeof body.content === 'string' ? body.content.trim() : '';
+        if (!content.includes('-----BEGIN PGP MESSAGE-----')) {
+          throw new BadRequestException('Discussion messages must be OpenPGP v6 encrypted in the browser.');
+        }
+        let digest: string;
+        let recipientFingerprints: string[];
+        try {
+          const envelope = parseOpenPgpV6EncryptedMessage(content);
+          digest = envelope.seipdv2BodySha256;
+          recipientFingerprints = envelope.recipientFingerprints;
+        } catch {
+          throw new BadRequestException('Discussion message must contain an OpenPGP v6 PKESK and SEIPDv2 envelope.');
+        }
+        if (body.lane !== 'REVIEWER_INTERNAL' && body.lane !== 'RESEARCHER_ORG') {
+          throw new BadRequestException('Discussion lane must be explicitly selected.');
+        }
+        const lane = body.lane;
+        const allowedRecipientGroups: string[][] = [];
+        const addKeyRecipients = (armor: string) => {
+          const info = extractOpenPgpV6KeyFingerprintsFromArmor(armor);
+          const encryptionFingerprints = info.subkeyFingerprints.length
+            ? info.subkeyFingerprints
+            : [info.primaryFingerprint];
+          allowedRecipientGroups.push(encryptionFingerprints);
+        };
+        if (report.program.recoveryPublicKey) {
+          addKeyRecipients(report.program.recoveryPublicKey);
+        }
+        const activeDefenders = await tx.programDefender.findMany({
+          where: { programId: report.programId, organizationId, isActive: true },
+          select: {
+            user: { select: { keys: { where: { isActive: true }, select: { publicKeyArmor: true } } } },
+          },
+        });
+        for (const defender of activeDefenders) {
+          for (const key of defender.user?.keys ?? []) {
+            if (key.publicKeyArmor) {
+              addKeyRecipients(key.publicKeyArmor);
+            }
+          }
+        }
+        if (lane === 'RESEARCHER_ORG') {
+          if (!report.guestPublicKey) throw new BadRequestException('Researcher-lane message requires the report guest key.');
+          addKeyRecipients(report.guestPublicKey);
+        }
+        const actualRecipients = new Set(recipientFingerprints);
+        if (
+          allowedRecipientGroups.length === 0 ||
+          actualRecipients.size !== recipientFingerprints.length ||
+          actualRecipients.size !== allowedRecipientGroups.length ||
+          [...actualRecipients].some((fingerprint) => !allowedRecipientGroups.some((group) => group.includes(fingerprint))) ||
+          allowedRecipientGroups.some((group) => !group.some((fingerprint) => actualRecipients.has(fingerprint)))
+        ) {
+          throw new BadRequestException('Discussion message recipient fingerprints do not match the selected lane and current program key set.');
+        }
         const actorType = 'DEFENDER';
         const senderUserId = body.userId || null;
 
@@ -632,6 +694,19 @@ export class AppService {
                 : 'Program Triager';
           }
         }
+
+        await this.auditService.appendEvent({
+          organizationId,
+          organizationSlug: report.organization.slug,
+          actorType: 'DEFENDER',
+          actorUserId: senderUserId,
+          actorRoleCategory: resolvedRole,
+          action: 'DISCUSSION_MESSAGE_POSTED',
+          targetEntityType: 'DISCUSSION_MESSAGE',
+          targetEntityId: created.id,
+          reportId: report.id,
+          evidencePayloadSha256: digest,
+        }, tx as unknown as Prisma.TransactionClient);
 
         const displayId = report.displayId || reportId;
         return {
@@ -798,11 +873,15 @@ export class AppService {
         return {
           attemptNo: record.attemptNo,
           status: record.status,
+          evidenceType: record.evidenceType,
           commitSha: record.commitSha,
           targetBranch: record.targetBranch,
           deploymentEnv: record.deploymentEnv,
           deployedVersion: record.deployedVersion,
           deployedAt: record.deployedAt?.toISOString() || null,
+          configHash: record.configHash ?? null,
+          configArtifactCiphertext: record.configArtifactCiphertext ?? null,
+          remediationNotesCiphertext: record.remediationNotesCiphertext ?? null,
           retests: record.retests || [],
         };
       });
@@ -825,25 +904,34 @@ export class AppService {
           throw new NotFoundException(`Report ${reportId} not found.`);
         }
         const attemptNo = body.attemptNo || report.remediationAttemptNo + 1;
+        const { evidenceType, configHash, configArtifactCiphertext } = validateRemediationEvidence(body);
         const record = await tx.remediationRecord.upsert({
           where: { reportId_attemptNo: { reportId: report.id, attemptNo } },
           create: {
             reportId: report.id,
             attemptNo,
             status: body.status || 'PROPOSED',
-            evidenceType: 'CODE_COMMIT',
-            commitSha: body.commitSha || 'c4f92d8e01b7a2d3f4e5a6b7c8d9e0f1a2b3c4d5',
-            targetBranch: body.targetBranch || 'main',
+            evidenceType,
+            commitSha: evidenceType === 'CODE_COMMIT' ? (body.commitSha || null) : null,
+            targetBranch: evidenceType === 'CODE_COMMIT' ? (body.targetBranch || 'main') : null,
+            configHash,
+            configArtifactCiphertext,
+            remediationNotesCiphertext: body.remediationNotesCiphertext || null,
             deploymentEnv: body.deploymentEnv || 'Production',
             deployedVersion: body.deployedVersion || 'v0.8.4',
-            deployedAt: new Date(),
+            deployedAt: body.status === 'DEPLOYED' ? new Date() : null,
           },
           update: {
             status: body.status || 'PROPOSED',
-            commitSha: body.commitSha || undefined,
-            targetBranch: body.targetBranch || undefined,
+            evidenceType,
+            commitSha: evidenceType === 'CODE_COMMIT' ? (body.commitSha || undefined) : null,
+            targetBranch: evidenceType === 'CODE_COMMIT' ? (body.targetBranch || undefined) : null,
+            configHash: evidenceType === 'CONFIG_INFRASTRUCTURE' ? configHash : undefined,
+            configArtifactCiphertext: evidenceType === 'CONFIG_INFRASTRUCTURE' ? configArtifactCiphertext : undefined,
+            remediationNotesCiphertext: body.remediationNotesCiphertext || undefined,
             deploymentEnv: body.deploymentEnv || undefined,
             deployedVersion: body.deployedVersion || undefined,
+            deployedAt: body.status === 'DEPLOYED' ? new Date() : undefined,
           },
         });
 
@@ -851,7 +939,6 @@ export class AppService {
           where: { id: report.id },
           data: {
             remediationAttemptNo: attemptNo,
-            state: body.status === 'DEPLOYED' ? ReportState.RETEST_PENDING : ReportState.FIX_PROPOSED,
           },
         });
 

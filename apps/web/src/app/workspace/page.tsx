@@ -28,14 +28,15 @@ import {
   loadSavedDiscussions,
   saveDiscussions,
   loadGithubConnection,
-  createReportOnServer,
   syncServerTenantState,
   fetchServerReports,
   fetchServerDiscussions,
+  fetchDiscussionEncryptionTargets,
   postServerDiscussion,
   fetchServerRemediation,
   postServerRemediation,
   recordServerRetest,
+  transitionServerReportState,
   revokeServerDefender,
   fetchServerGithubConfig,
 } from "@/components/workspace/storage";
@@ -46,10 +47,8 @@ import {
   verifyGitHubCommitApi,
   executeGitHubCommitVerification,
   assignReportDefenderApi,
-  buildRetestInvitationMessage,
-  buildSimulatedResearcherReply,
-  createFallbackIngestedReport,
 } from "@/components/workspace/workspace-actions";
+import { encryptForRecipients, parseProgramKeyringArmor } from "@/lib/openpgp-v6";
 
 // Workspace Navigation Shell & Viewport
 import { WorkspaceHeader } from "@/components/workspace/WorkspaceHeader";
@@ -112,17 +111,16 @@ export default function WorkspacePage() {
   // Dual-Lane Discussion Admin State
   const [threadLocked, setThreadLocked] = useState(false), [broadcastMode, setBroadcastMode] = useState(false), [newDiscussionText, setNewDiscussionText] = useState("");
 
-  // FR-6 Git-Linked Remediation Verification State
+  // FR-6 Git-Linked & Config-Snapshot Remediation Verification State
   const [remediationAttempt, setRemediationAttempt] = useState<number>(1);
-  const [remediationState, setRemediationState] = useState<"FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED">("RETEST_PENDING");
-  const [repoName, setRepoName] = useState<string>("acme-cyber/core-api"), [commitSha, setCommitSha] = useState<string>("c4f92d8e01b7a2d3f4e5a6b7c8d9e0f1a2b3c4d5");
+  const [remediationState, setRemediationState] = useState<"FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED">("FIX_PROPOSED");
+  const [repoName, setRepoName] = useState<string>(""), [commitSha, setCommitSha] = useState<string>("");
   const [targetBranch, setTargetBranch] = useState<string>("main"), [deploymentEnv, setDeploymentEnv] = useState<string>("Production");
-  const [deployedVersion, setDeployedVersion] = useState<string>("v0.8.4"), [deployedAt, setDeployedAt] = useState<string>("19 Oct 2026, 14:00 UTC");
+  const [deployedVersion, setDeployedVersion] = useState<string>(""), [deployedAt, setDeployedAt] = useState<string>("");
   const [verifyingCommit, setVerifyingCommit] = useState<boolean>(false), [commitVerified, setCommitVerified] = useState<boolean>(false), [verifiedCommitData, setVerifiedCommitData] = useState<GitHubCommitData | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null), [remediationFeedback, setRemediationFeedback] = useState<string | null>(null);
 
   // Real-Time Socket.io Discussion State
-  const [researcherTyping, setResearcherTyping] = useState<boolean>(false);
   const [socketLatency] = useState<number>(24);
 
   // Phase 1: Intake & Scope Verification State (Gate 1 - DoR)
@@ -482,7 +480,7 @@ export default function WorkspacePage() {
     }, 250);
   };
 
-  const handlePostDiscussionMessage = () => {
+  const handlePostDiscussionMessage = async () => {
     if (!newDiscussionText.trim() || threadLocked) return;
     const isOwner = activeOrg?.role === "ORG_OWNER" || activeOrg?.role === "Owner";
     const roleLabel = isOwner ? "Organization Owner" : formatRole(activeOrg?.role);
@@ -495,45 +493,39 @@ export default function WorkspacePage() {
     const apiReportId = targetReportUuid || targetReportId;
     if (!targetReportId) return;
 
-    const newMsg: DiscussionMessageItem & { reportUuid?: string } = {
-      id: `msg-${Date.now()}`,
-      reportId: targetReportId,
-      reportUuid: targetReportUuid,
-      reportTitle: targetReport?.title || "Security Vulnerability Report",
-      senderName: user?.fullName || user?.email?.split("@")[0] || "Defender",
-      senderRole: roleLabel,
-      senderActorType: "DEFENDER",
-      lane: discussionLane,
-      content: contentText,
-      createdAt: "Just now",
-      isEncrypted: true,
-    };
-
-    setDiscussions((prev) => {
-      const updated = [...prev, newMsg];
-      saveDiscussions(updated, currentOrgId);
-      return updated;
-    });
-    setNewDiscussionText("");
-    postServerDiscussion(apiReportId, {
-      ...newMsg,
-      userId: user?.id,
-      senderEmail: user?.email,
-      senderRole: roleLabel,
-    }).then((savedMsg) => {
-      if (savedMsg) {
-        setDiscussions((prev) => {
-          const normalized = {
-            ...savedMsg,
-            reportId: targetReportId,
-            reportUuid: targetReportUuid || (savedMsg as DiscussionMessageItem & { reportUuid?: string }).reportUuid,
-          };
-          const updated = prev.map((m) => (m.id === newMsg.id ? normalized : m));
-          saveDiscussions(updated, currentOrgId);
-          return updated;
-        });
+    try {
+      if (!currentOrgId || !targetReport?.programSlug) throw new Error("Report encryption scope is unavailable.");
+      const reportTargets = await fetchDiscussionEncryptionTargets(apiReportId, currentOrgId);
+      const keyringResponse = await fetch(`/api/v1/programs/${encodeURIComponent(targetReport.programSlug)}/pgp-key.asc`);
+      if (!keyringResponse.ok) throw new Error(`Could not load program encryption keys (${keyringResponse.status}).`);
+      const keyring = parseProgramKeyringArmor(await keyringResponse.text());
+      if (!keyring.publicKeys.length || !keyring.recipientSetVersion) throw new Error("Program encryption keyring is incomplete.");
+      const recipientKeys = [...keyring.publicKeys];
+      if (discussionLane === "RESEARCHER_ORG") {
+        if (!reportTargets.guestPublicKey) throw new Error("This report has no guest encryption key for researcher-lane replies.");
+        recipientKeys.push(reportTargets.guestPublicKey);
       }
-    });
+      const encrypted = await encryptForRecipients({ plaintext: contentText, recipientPublicKeysArmored: recipientKeys });
+      const savedMsg = await postServerDiscussion(apiReportId, {
+        content: encrypted.armored,
+        recipientSetVersion: keyring.recipientSetVersion,
+        lane: discussionLane,
+        userId: user?.id,
+      });
+      const normalized = {
+        ...savedMsg,
+        reportId: targetReportId,
+        reportUuid: targetReportUuid || (savedMsg as DiscussionMessageItem & { reportUuid?: string }).reportUuid,
+      };
+      setDiscussions((prev) => {
+        const updated = [...prev, normalized];
+        saveDiscussions(updated, currentOrgId);
+        return updated;
+      });
+      setNewDiscussionText("");
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Discussion message was not saved.");
+    }
   };
 
   const handleDeleteDiscussion = (msgId: string) => {
@@ -586,82 +578,48 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleRequestRetest = () => {
+  const handleRequestRetest = async () => {
     if (!deploymentEnv || !deployedAt) {
       setRemediationFeedback("Deployment environment and timestamp are required before requesting retest per FR-6.1c.");
       return;
     }
-    setRemediationState("RETEST_PENDING");
-    setRemediationFeedback(`Retest invitation dispatched to researcher Alex Rivera. 14-day SLA clock active per SRS §3.6.1c.`);
-    const sysMsg = buildRetestInvitationMessage({
-      reportId: selectedReportId,
-      reportTitle: activeReport.title,
-      deploymentEnv,
-      deployedVersion,
-      attemptNo: remediationAttempt,
-    });
-    setDiscussions((prev) => {
-      const updated = [...prev, sysMsg];
-      saveDiscussions(updated, currentOrgId);
-      return updated;
-    });
-    postServerRemediation(selectedReportId, {
-      attemptNo: remediationAttempt,
-      status: "DEPLOYED",
-      commitSha,
-      targetBranch,
-      deploymentEnv,
-      deployedVersion,
-    });
-    postServerDiscussion(selectedReportId, sysMsg);
-  };
-
-  const handleCancelProposedFix = () => {
-    setRemediationState("ACCEPTED");
-    const next = remediationAttempt + 1;
-    setRemediationAttempt(next);
-    setCommitVerified(false);
-    setRemediationFeedback(`Proposed fix superseded. Next attempt: #${next} per FR-6.1d.`);
-    postServerRemediation(selectedReportId, { attemptNo: next, status: "SUPERSEDED" });
-  };
-
-  const handleRecordRetestPass = () => {
-    setRemediationState("VERIFIED_RESEARCHER");
-    setReportsList((prev) => {
-      const updated = prev.map((r) => r.id === selectedReportId ? { ...r, status: "Resolved" as const, updatedAt: "Just now" } : r);
-      saveReports(updated, currentOrgId);
-      return updated;
-    });
-    setRemediationFeedback("Researcher Alex Rivera attested retest pass. Report transitioned to VERIFIED_RESEARCHER per FR-7.2.");
-    recordServerRetest(selectedReportId, { outcome: "PASS", fixConfirmed: true, environment: deploymentEnv });
-  };
-
-  const handleRecordRetestFail = () => {
-    setRemediationState("ACCEPTED");
-    const next = remediationAttempt + 1;
-    setRemediationAttempt(next);
-    setCommitVerified(false);
-    setRemediationFeedback(`Researcher retest failed. State looped back to ACCEPTED requiring attempt #${next} per FR-7.4.`);
-    recordServerRetest(selectedReportId, { outcome: "FAIL", fixConfirmed: false, environment: deploymentEnv });
-  };
-
-  const handleSimulateResearcherReply = () => {
-    if (researcherTyping) return;
-    setResearcherTyping(true);
-    setTimeout(() => {
-      const researcherMsg = buildSimulatedResearcherReply({
-        reportId: selectedReportId,
-        reportTitle: activeReport.title,
+    const apiReportId = activeReport?.uuid || selectedReportId;
+    try {
+      const saved = await postServerRemediation(apiReportId, {
+        attemptNo: remediationAttempt,
+        status: "DEPLOYED",
+        commitSha,
+        targetBranch,
+        deploymentEnv,
         deployedVersion,
       });
-      setDiscussions((prev) => {
-        const updated = [...prev, researcherMsg];
-        saveDiscussions(updated, currentOrgId);
-        return updated;
+      if (!saved) throw new Error("The deployment record was not saved by the server.");
+      const transitioned = await transitionServerReportState(apiReportId, "RETEST_PENDING", {
+        remediationRecordId: String(saved.id || ""),
       });
-      postServerDiscussion(selectedReportId, researcherMsg);
-      setResearcherTyping(false);
-    }, 1200);
+      setRemediationState("RETEST_PENDING");
+      setRemediationFeedback("Retest requested and recorded by the server. The researcher must respond from the guest tracking page.");
+      if (typeof transitioned.stateVersion === "number") {
+        setReportsList((prev) => prev.map((report) => report.uuid === apiReportId ? { ...report, stateVersion: transitioned.stateVersion as number } : report));
+      }
+    } catch (error) {
+      setRemediationFeedback(`Could not request retest: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const handleCancelProposedFix = async () => {
+    const apiReportId = activeReport?.uuid || selectedReportId;
+    const next = remediationAttempt + 1;
+    try {
+      await postServerRemediation(apiReportId, { attemptNo: next, status: "SUPERSEDED" });
+      await transitionServerReportState(apiReportId, "ACCEPTED");
+      setRemediationState("ACCEPTED");
+      setRemediationAttempt(next);
+      setCommitVerified(false);
+      setRemediationFeedback(`Proposed fix superseded by the audited server transition. Next attempt: #${next}.`);
+    } catch (error) {
+      setRemediationFeedback(`Could not cancel proposed fix: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   const handleCopyReportId = () => {
@@ -673,47 +631,7 @@ export default function WorkspacePage() {
   const handleIngestReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!intakeTitle.trim()) return;
-
-    setIntakeSubmitting(true);
-    const authorName = user?.fullName || user?.email || "Workspace member";
-    try {
-      const serverReport = await createReportOnServer({
-        organizationId: currentOrgId,
-        orgSlug: currentOrgSlug,
-        programSlug: intakeProgramSlug,
-        title: intakeTitle,
-        summary: intakeSummary,
-        severity: intakeSeverity,
-        cvss: intakeCvss,
-        targetAsset: intakeTargetAsset,
-        reporter: authorName,
-      });
-
-      const reportToAdd = serverReport || createFallbackIngestedReport({
-        programSlug: intakeProgramSlug,
-        title: intakeTitle,
-        summary: intakeSummary,
-        severity: intakeSeverity,
-        cvss: intakeCvss,
-        targetAsset: intakeTargetAsset,
-        reporter: authorName,
-      });
-
-      setReportsList((prev) => {
-        const updated = [reportToAdd, ...prev.filter((r) => r.id !== reportToAdd.id)];
-        saveReports(updated, currentOrgId);
-        return updated;
-      });
-      setSelectedReportId(reportToAdd.id);
-      setIntakeFeedback(`Report ${reportToAdd.id} ingested successfully under Phase 1 Intake.`);
-      setIntakeTitle("");
-      setIntakeSummary("");
-      setIntakeModalOpen(false);
-    } catch {
-      // Offline fallback
-    } finally {
-      setIntakeSubmitting(false);
-    }
+    setIntakeFeedback("Internal report entry is disabled until it can use the encrypted intake contract. Submit through the program’s public encrypted intake page.");
   };
 
   const handleConfirmInternalVerification = (att: {
@@ -868,8 +786,6 @@ export default function WorkspacePage() {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           socketLatency={socketLatency}
-          researcherTyping={researcherTyping}
-          onSimulateResearcherReply={handleSimulateResearcherReply}
           showRawOpenPgpArmor={showRawOpenPgpArmor}
           setShowRawOpenPgpArmor={setShowRawOpenPgpArmor}
           onAssignDefender={handleAssignDefender}
@@ -902,13 +818,17 @@ export default function WorkspacePage() {
             onVerifyGitHubCommit: handleVerifyGitHubCommit,
             onRequestRetest: handleRequestRetest,
             onCancelProposedFix: handleCancelProposedFix,
-            onRecordRetestPass: handleRecordRetestPass,
-            onRecordRetestFail: handleRecordRetestFail,
             onProposeNewFix: () => {
               setRemediationState("FIX_PROPOSED");
-              setRemediationFeedback(
-                `Created new Remediation Record for Attempt #${remediationAttempt}. Propose candidate commit.`
-              );
+              setRemediationFeedback(`Created new Remediation Record for Attempt #${remediationAttempt}. Propose candidate commit or configuration snapshot.`);
+            },
+            onSaveConfigSnapshot: async ({ configHash, configArtifactCiphertext, remediationNotesCiphertext }) => {
+              const targetReportId = activeReport?.uuid || selectedReportId;
+              if (!targetReportId) return;
+              const saved = await postServerRemediation(targetReportId, { attemptNo: remediationAttempt, status: "PROPOSED", evidenceType: "CONFIG_INFRASTRUCTURE", configHash, configArtifactCiphertext, remediationNotesCiphertext, deploymentEnv, deployedVersion: deployedVersion || "config-patch" });
+              if (!saved) throw new Error("Server rejected or failed to persist configuration snapshot.");
+              setRemediationState("FIX_PROPOSED");
+              setRemediationFeedback(`Saved FR-6.3 Configuration Snapshot (SHA-256 ${configHash.slice(0, 12)}…) for Attempt #${remediationAttempt}.`);
             },
           }}
         />

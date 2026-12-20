@@ -3,6 +3,7 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaService } from './database/prisma.service.js';
+import { AuditService } from './audit/audit.service.js';
 
 describe('AppController', () => {
   let appController: AppController;
@@ -23,6 +24,7 @@ describe('AppController', () => {
       providers: [
         AppService,
         { provide: PrismaService, useValue: mockPrismaService },
+        { provide: AuditService, useValue: { appendEvent: vi.fn().mockResolvedValue({}) } },
       ],
     }).compile();
 

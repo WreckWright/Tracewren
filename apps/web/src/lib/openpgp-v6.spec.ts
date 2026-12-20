@@ -4,11 +4,14 @@ import * as openpgp from "openpgp";
 import {
   createGuestRecoveryPackage,
   decryptArmoredOpenPgpText,
+  decryptBinaryAttachment,
   decryptGuestCredentialsArmored,
   decryptGuestRecoveryPackage,
+  encryptBinaryForRecipients,
   encryptForRecipients,
   generateGuestNonceHex,
   generateOpenPgpV6Keypair,
+  rewrapArmoredOpenPgpText,
   runRecoveryKeyDecryptionChallenge,
   signGuestPopPayload,
 } from "./openpgp-v6";
@@ -124,6 +127,68 @@ describe("Browser RFC 9580 OpenPGP v6 Pipeline (FR-3.1, FR-3.2, FR-3.6, FR-1.6c)
         verificationKeys: await openpgp.readKey({ armoredKey: kp.publicKeyArmored }),
       });
       await expect(verifyResult.signatures[0].verified).resolves.toBe(true);
+
+      // FR-3.7/3.8: rewrapArmoredOpenPgpText re-encrypts to a new keypair so the old key can no longer decrypt
+      const kp2 = await generateOpenPgpV6Keypair({
+        name: "Rotated Recovery",
+        email: "recovery2@acme.com",
+        passphrase: "rotated-passphrase-1234",
+      });
+      const rewrapped = await rewrapArmoredOpenPgpText({
+        armoredMessage: armored,
+        privateKeyArmored: kp.privateKeyArmored,
+        passphrase: "correct-horse-battery-staple",
+        newRecipientPublicKeysArmored: [kp2.publicKeyArmored],
+      });
+      const decryptedByNew = await decryptArmoredOpenPgpText({
+        armoredMessage: rewrapped.armored,
+        privateKeyArmored: kp2.privateKeyArmored,
+        passphrase: "rotated-passphrase-1234",
+      });
+      expect(JSON.parse(decryptedByNew).access_token).toBe("a".repeat(64));
+      await expect(
+        decryptArmoredOpenPgpText({
+          armoredMessage: rewrapped.armored,
+          privateKeyArmored: kp.privateKeyArmored,
+          passphrase: "correct-horse-battery-staple",
+        }),
+      ).rejects.toThrow();
+
+      // FR-3.5b/c: standard OpenPGP v6 binary SEIPDv2 attachment + PKESK K_file wrap.
+      const originalBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const binRes = await encryptBinaryForRecipients({
+        bytes: originalBytes,
+        fileName: "proof.png",
+        mimeType: "image/png",
+        recipientPublicKeysArmored: [kp2.publicKeyArmored],
+      });
+      expect(binRes.ciphertextBytes.byteLength).toBeGreaterThan(20);
+      expect(binRes.ciphertextSha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(binRes.encryptedFileKeyPacket).toContain("-----BEGIN PGP MESSAGE-----");
+
+      const decryptedBin = await decryptBinaryAttachment({
+        ciphertextBytes: binRes.ciphertextBytes,
+        ciphertextSha256: binRes.ciphertextSha256,
+        encryptedFileKeyPacket: binRes.encryptedFileKeyPacket,
+        privateKeyArmored: kp2.privateKeyArmored,
+        passphrase: "rotated-passphrase-1234",
+      });
+      expect(Array.from(decryptedBin.bytes)).toEqual(Array.from(originalBytes));
+      expect(decryptedBin.fileName).toBe("proof.png");
+      expect(decryptedBin.mimeType).toBe("image/png");
+
+      // Tampered ciphertext rejected by SHA-256 integrity check
+      const tampered = new Uint8Array(binRes.ciphertextBytes);
+      tampered[tampered.length - 1] ^= 0xff;
+      await expect(
+        decryptBinaryAttachment({
+          ciphertextBytes: tampered,
+          ciphertextSha256: binRes.ciphertextSha256,
+          encryptedFileKeyPacket: binRes.encryptedFileKeyPacket,
+          privateKeyArmored: kp2.privateKeyArmored,
+          passphrase: "rotated-passphrase-1234",
+        }),
+      ).rejects.toThrow(/SHA-256/i);
     },
     30_000,
   );
