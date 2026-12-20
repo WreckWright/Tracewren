@@ -206,6 +206,7 @@ model Organization {
   reports            Report[]
   auditEvents        AuditEvent[]
   notifications      NotificationOutbox[]
+  githubConfig       OrganizationGithubConfig?
 
   @@map("organizations")
   @@schema("bbt_core")
@@ -236,6 +237,7 @@ model User {
   avatarUrl        String?  @map("avatar_url")
   totpSecretCipher String?  @map("totp_secret_cipher") // Encrypted TOTP seed for step-up MFA
   mfaEnabled       Boolean  @default(false) @map("mfa_enabled")
+  lastTotpCounter  Int?     @map("last_totp_counter")
   fullName         String?  @map("full_name")
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -538,15 +540,18 @@ model ReportRecipient {
 }
 
 model GuestMutationNonce {
-  reportId            String   @map("report_id") @db.Uuid
-  nonce               BigInt   @map("nonce")
-  actionType          String   @map("action_type") // e.g., "ROTATE_TOKEN", "RETEST_CONFIRM"
-  requestDigestSha256 String   @map("request_digest_sha256")
-  consumedAt          DateTime @default(now()) @map("consumed_at") @db.Timestamptz(3)
+  reportId            String    @map("report_id") @db.Uuid
+  nonce               String    @map("nonce")
+  actionType          String    @map("action_type") // e.g., "POST_COMMENT", "WITHDRAW_REPORT", "ROTATE_GUEST_TOKEN"
+  requestDigestSha256 String    @map("request_digest_sha256")
+  responseBodyJson    String?   @map("response_body_json")
+  expiresAt           DateTime? @map("expires_at") @db.Timestamptz(3)
+  consumedAt          DateTime  @default(now()) @map("consumed_at") @db.Timestamptz(3)
 
   report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
 
   @@id([reportId, nonce])
+  @@index([expiresAt], map: "guest_mutation_nonces_expires_at_idx")
   @@map("guest_mutation_nonces")
   @@schema("bbt_core")
 }
@@ -667,15 +672,35 @@ model AuditEvent {
   reportChainHash     String?   @map("report_chain_hash") // 64-char SHA-256 hex
   checkpointKeyId     String?   @map("checkpoint_key_id")
   checkpointSignature String?   @map("checkpoint_signature")
+  commitmentSaltsJson Json?     @map("commitment_salts_json") // Internal 128-bit salts (FR-8.5c; never exposed to researchers)
   timestamp           DateTime  @default(now()) @db.Timestamptz(3)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   report       Report?      @relation(fields: [reportId], references: [id], onDelete: SetNull)
   actorUser    User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
 
+  @@unique([organizationId, tenantSeqNo], map: "audit_events_org_tenant_seq_uidx")
+  @@unique([organizationId, reportId, reportSeqNo], map: "audit_events_org_report_seq_uidx")
   @@index([organizationId, tenantSeqNo])
   @@index([reportId, reportSeqNo])
   @@map("audit_events")
+  @@schema("bbt_core")
+}
+
+model OrganizationGithubConfig {
+  organizationId String   @id @map("organization_id") @db.Uuid
+  tokenCipher    String   @default("") @map("token_cipher")
+  username       String   @default("")
+  login          String   @default("")
+  avatarUrl      String   @default("") @map("avatar_url")
+  selectedRepo   String   @default("") @map("selected_repo")
+  selectedBranch String   @default("main") @map("selected_branch")
+  rawConfig      Json?    @map("raw_config")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("organization_github_configs")
   @@schema("bbt_core")
 }
 
@@ -697,5 +722,28 @@ model NotificationOutbox {
 
   @@index([status, createdAt])
   @@map("notification_outbox")
+  @@schema("bbt_core")
+}
+
+model AuthLoginAttemptBucket {
+  keyHash         String   @id @map("key_hash") @db.Char(64)
+  attemptCount    Int      @default(0) @map("attempt_count")
+  windowStartedAt DateTime @default(now()) @map("window_started_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@index([updatedAt], map: "auth_login_attempt_buckets_updated_at_idx")
+  @@map("auth_login_attempt_buckets")
+  @@schema("bbt_core")
+}
+
+model RateLimitBucket {
+  bucketKey    String    @id @map("bucket_key") @db.Char(64)
+  totalHits    Int       @default(1) @map("total_hits")
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@index([expiresAt], map: "rate_limit_buckets_expires_at_idx")
+  @@map("rate_limit_buckets")
   @@schema("bbt_core")
 }
