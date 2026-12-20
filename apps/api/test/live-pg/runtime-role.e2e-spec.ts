@@ -235,12 +235,14 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(cfgRem.body.remediation.evidenceType).toBe('CONFIG_INFRASTRUCTURE');
     expect(cfgRem.body.remediation.configHash).toBe('a'.repeat(64));
 
+    // The legacy unaudited retest route is gone; closures go through PATCH /reports/:id/state
+    // (covered end to end in test/live-pg/core-loop.e2e-spec.ts).
     const retest = await request(app.getHttpServer())
       .post(`/api/v1/reports/${reportUuid}/retest`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
-      .send({ outcome: 'PASS', notes: 'Verified live under bbt_app_runtime' });
-    expect(retest.status).toBe(201);
+      .send({ outcome: 'PASS', notes: 'plaintext' });
+    expect(retest.status).toBe(404);
 
     // Defenders read & cross-tenant isolation against ORG_B
     const defenders = await request(app.getHttpServer())

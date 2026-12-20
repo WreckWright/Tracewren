@@ -70,6 +70,12 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "lifecycle scheduler suite (FR-5.4 cron entrypoints + LifecycleCronService as bbt_live_app)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/lifecycle-cron.e2e-spec.ts
+  step "domain verification suite (FR-2.5 / BYP-004: real DNS for the published challenge, AuthService as bbt_live_app)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/domain-verification.e2e-spec.ts
+  step "core loop suite (triage -> fix -> failed retest -> second fix -> VERIFIED_INTERNAL over HTTP as bbt_live_app)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/core-loop.e2e-spec.ts
 fi
 
 step "ALL LIVE CHECKS PASSED"
