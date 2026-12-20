@@ -28,6 +28,12 @@ import {
 import { ActorType, MembershipRole, Prisma, ReportState, SubmissionSessionStatus } from '@prisma/client';
 
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+
+const REMEDIATION_CLOSURES: Record<string, { fixConfirmed: boolean; remediationStatus: 'VERIFIED' | 'FAILED' }> = {
+  [`${ReportState.RETEST_PENDING}->${ReportState.VERIFIED_INTERNAL}`]: { fixConfirmed: true, remediationStatus: 'VERIFIED' },
+  [`${ReportState.RETEST_PENDING}->${ReportState.VERIFIED_RESEARCHER}`]: { fixConfirmed: true, remediationStatus: 'VERIFIED' },
+  [`${ReportState.RETEST_PENDING}->${ReportState.ACCEPTED}`]: { fixConfirmed: false, remediationStatus: 'FAILED' },
+};
 const SUBMISSION_SESSION_TTL_MS = 30 * 60 * 1000;
 
 @Injectable()
@@ -572,6 +578,30 @@ export class ReportsService {
         updateData.riskReviewDate = dto.riskReviewDate ? new Date(dto.riskReviewDate) : null;
       }
 
+      // FR-7.2 / FR-7.4: remediation closures bind to the active, deployed remediation attempt and
+      // record retest evidence in this same audited transaction (replaces the legacy /retest path).
+      const closure = REMEDIATION_CLOSURES[`${report.state}->${dto.targetState}`];
+      let boundRemediation: { id: string; attemptNo: number } | null = null;
+      if (closure) {
+        if (!dto.remediationRecordId) {
+          throw new BadRequestException(`${action} requires the remediationRecordId being verified.`);
+        }
+        const notes = dto.verificationNotesCiphertext ?? '';
+        try {
+          parseOpenPgpV6EncryptedMessage(notes);
+        } catch {
+          throw new BadRequestException('verificationNotesCiphertext must be an OpenPGP v6 PKESK + SEIPDv2 message.');
+        }
+        const rem = await tx.remediationRecord.findFirst({
+          where: { id: dto.remediationRecordId, reportId: report.id },
+          select: { id: true, attemptNo: true, status: true },
+        });
+        if (!rem || rem.status !== 'DEPLOYED' || rem.attemptNo !== report.remediationAttemptNo) {
+          throw new ConflictException('remediationRecordId is not the active deployed remediation attempt.');
+        }
+        boundRemediation = { id: rem.id, attemptNo: rem.attemptNo };
+      }
+
       const updated = await tx.report.updateMany({
         where: {
           id: report.id,
@@ -583,6 +613,29 @@ export class ReportsService {
       });
       if (updated.count !== 1) {
         throw new ConflictException('Report state changed concurrently; reload and retry.');
+      }
+
+      if (closure && boundRemediation) {
+        const isResearcher = report.hunterId === actor.userId && isResearcherSelfAction;
+        await tx.retestEvidence.create({
+          data: {
+            reportId: report.id,
+            remediationRecordId: boundRemediation.id,
+            attemptNo: boundRemediation.attemptNo,
+            verifierActorType: isResearcher ? ActorType.HUNTER : ActorType.DEFENDER,
+            verifierUserId: actor.userId,
+            fixConfirmed: closure.fixConfirmed,
+            verifierAuthoredFix: dto.targetState === ReportState.VERIFIED_INTERNAL ? dto.verifierAuthoredFix === true : false,
+            verificationNotesCiphertext: dto.verificationNotesCiphertext,
+          },
+        });
+        const remUpdated = await tx.remediationRecord.updateMany({
+          where: { id: boundRemediation.id, status: 'DEPLOYED' },
+          data: { status: closure.remediationStatus },
+        });
+        if (remUpdated.count !== 1) {
+          throw new ConflictException('Remediation attempt changed concurrently; reload and retry.');
+        }
       }
 
       const nextVersion = dto.expectedStateVersion + 1;
@@ -605,6 +658,8 @@ export class ReportsService {
             fromState: report.state,
             toState: dto.targetState,
             assetScope: report.assetScope,
+            remediationRecordId: boundRemediation?.id ?? null,
+            remediationAttemptNo: boundRemediation?.attemptNo ?? null,
             timestamp: now,
           },
           tx,

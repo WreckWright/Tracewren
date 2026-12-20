@@ -4,7 +4,7 @@ import React from "react";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { CreateProgramModal } from "./CreateProgramModal";
 import { InviteMemberModal, InviteResult } from "./InviteMemberModal";
-import { RecordInternalVerificationModal } from "./RecordInternalVerificationModal";
+import { RecordInternalVerificationModal, type InternalVerificationAttestation } from "./RecordInternalVerificationModal";
 import { RevokeMemberModal } from "./RevokeMemberModal";
 import { IngestReportModal } from "./IngestReportModal";
 import { MasterRecoveryKeyModal } from "./MasterRecoveryKeyModal";
@@ -57,13 +57,7 @@ export interface WorkspaceModalsContainerProps {
   onCloseVerifiedModal: () => void;
   activeReportTitle?: string;
   activeReportId?: string;
-  onConfirmInternalVerification?: (attestation: {
-    outcome: string;
-    testerName: string;
-    environment: string;
-    notes: string;
-    evidenceLog: string;
-  }) => void;
+  onConfirmInternalVerification?: (attestation: InternalVerificationAttestation) => Promise<void>;
 
   // Revoke Member
   removeMemberTarget: TriageMemberItem | null;

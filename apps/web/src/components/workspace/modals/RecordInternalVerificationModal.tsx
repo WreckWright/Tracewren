@@ -6,6 +6,7 @@ import {
   Badge,
   Box,
   Button,
+  Checkbox,
   Divider,
   Group,
   Modal,
@@ -22,13 +23,17 @@ export interface RecordInternalVerificationModalProps {
   onClose: () => void;
   reportTitle?: string;
   reportId?: string;
-  onConfirm?: (attestation: {
-    outcome: string;
-    environment: string;
-    notes: string;
-    testerName: string;
-    evidenceLog: string;
-  }) => void;
+  /** Resolves when the server has recorded the transition; rejects with a message to show. */
+  onConfirm?: (attestation: InternalVerificationAttestation) => Promise<void>;
+}
+
+export interface InternalVerificationAttestation {
+  outcome: "PASS" | "FAIL";
+  environment: string;
+  notes: string;
+  testerName: string;
+  evidenceLog: string;
+  verifierAuthoredFix: boolean;
 }
 
 export function RecordInternalVerificationModal({
@@ -38,33 +43,30 @@ export function RecordInternalVerificationModal({
   reportId = "REP-01",
   onConfirm,
 }: RecordInternalVerificationModalProps) {
-  const [outcome, setOutcome] = useState<string>("PASS");
-  const [environment, setEnvironment] = useState<string>("Production (v0.8.4)");
+  const [outcome, setOutcome] = useState<"PASS" | "FAIL">("PASS");
+  const [environment, setEnvironment] = useState<string>("");
   const [testerName, setTesterName] = useState<string>("");
-  const [notes, setNotes] = useState<string>(
-    "Executed verification test against authenticated tenant endpoints. Verified boundary enforcement and patched vector. All acceptance criteria PASSED."
-  );
-  const [evidenceLog, setEvidenceLog] = useState<string>(
-    `[SUITE] Tenant Boundary Enforcement Verification\n[CHECK] Scope Isolation Check: PASSED (Strict tenant isolation active)\n[RESULT] HTTP 200 OK - Verification Attested Clean`
-  );
-  const [submitted, setSubmitted] = useState<boolean>(false);
+  const [notes, setNotes] = useState<string>("");
+  const [evidenceLog, setEvidenceLog] = useState<string>("");
+  const [verifierAuthoredFix, setVerifierAuthoredFix] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
-    if (onConfirm) {
-      onConfirm({
-        outcome,
-        environment,
-        notes,
-        testerName,
-        evidenceLog,
-      });
-    }
-    setTimeout(() => {
-      setSubmitted(false);
+    if (!onConfirm) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onConfirm({ outcome, environment: environment.trim(), notes: notes.trim(), testerName: testerName.trim(), evidenceLog, verifierAuthoredFix });
+      setNotes("");
+      setEvidenceLog("");
       onClose();
-    }, 400);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The verification was not recorded.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -110,25 +112,20 @@ export function RecordInternalVerificationModal({
             <Select
               label="Verification Outcome"
               value={outcome}
-              onChange={(val) => setOutcome(val || "PASS")}
+              onChange={(val) => setOutcome(val === "FAIL" ? "FAIL" : "PASS")}
               data={[
-                { value: "PASS", label: "PASS — Remediation Verified Functional" },
-                { value: "FAIL", label: "FAIL — Vulnerability Still Reproducible" },
-                { value: "REGRESSION", label: "REGRESSION — Unintended Side Effect Detected" },
+                { value: "PASS", label: "Pass: fix verified" },
+                { value: "FAIL", label: "Fail: still reproducible" },
               ]}
-              description="Official internal assessment result."
+              description="Pass closes the report as verified internally. Fail returns it to Accepted."
               required
             />
-            <Select
-              label="Verification Environment"
+            <TextInput
+              label="Verification environment"
               value={environment}
-              onChange={(val) => setEnvironment(val || "Production (v0.8.4)")}
-              data={[
-                { value: "Production (v0.8.4)", label: "Production (v0.8.4 Live)" },
-                { value: "Staging (RC-2)", label: "Staging (Release Candidate)" },
-                { value: "Hermetic Sandbox", label: "Local Hermetic Sandbox" },
-              ]}
-              description="Target runtime where fix was tested."
+              onChange={(e) => setEnvironment(e.currentTarget.value)}
+              placeholder="e.g. staging, release 2.4.1"
+              description="Where the fix was tested."
               required
             />
           </Group>
@@ -146,9 +143,15 @@ export function RecordInternalVerificationModal({
             rows={3}
             value={notes}
             onChange={(e) => setNotes(e.currentTarget.value)}
-            placeholder="Document the exact verification procedure..."
-            description="Detail how the exploit payload was tested and verified neutral."
+            placeholder="Describe how you reproduced the original issue and what changed."
+            description="Encrypted in your browser for the researcher and the program's defenders."
             required
+          />
+
+          <Checkbox
+            checked={verifierAuthoredFix}
+            onChange={(e) => setVerifierAuthoredFix(e.currentTarget.checked)}
+            label="I wrote or reviewed this fix myself (conflict-of-interest disclosure)"
           />
 
           <Box>
@@ -174,12 +177,18 @@ export function RecordInternalVerificationModal({
             color="teal"
             variant="light"
             icon={<ShieldIcon size={14} />}
-            title="Audit Chain Integrity"
+            title="What gets recorded"
           >
             <Text size="xs">
-              Recording this attestation stamps an immutable event onto the tenant Merkle audit ledger with your Curve25519 defender key.
+              The server checks this against the deployed fix attempt and writes the state change, the encrypted notes and a signed audit entry together.
             </Text>
           </Alert>
+
+          {error && (
+            <Alert color="red" variant="light" title="Not recorded">
+              <Text size="xs">{error}</Text>
+            </Alert>
+          )}
 
           <Group justify="flex-end" gap="sm" mt="xs">
             <Button variant="default" size="sm" onClick={onClose}>
@@ -189,7 +198,7 @@ export function RecordInternalVerificationModal({
               type="submit"
               color="teal"
               size="sm"
-              loading={submitted}
+              loading={submitting}
               leftSection={<CheckIcon size={14} color="#FFF" />}
             >
               Confirm &amp; Record Attestation

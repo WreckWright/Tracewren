@@ -203,7 +203,7 @@ describe("Workspace modals, GitHub components & icons DOM coverage", () => {
     m6.unmount();
 
     // 7. RecordInternalVerificationModal
-    const onConfirm = vi.fn();
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
     const m7 = renderWithMantine(
       <RecordInternalVerificationModal
         opened

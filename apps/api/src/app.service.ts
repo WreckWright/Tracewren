@@ -873,6 +873,7 @@ export class AppService {
         });
         if (!record) return null;
         return {
+          id: record.id,
           attemptNo: record.attemptNo,
           status: record.status,
           evidenceType: record.evidenceType,
@@ -950,71 +951,6 @@ export class AppService {
       if (err instanceof HttpException) throw err;
       this.logger.warn(`Failed to save remediation in DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to persist remediation.');
-    }
-  }
-
-  async recordRetest(
-    reportId: string,
-    body: any,
-    organizationId: string,
-  ): Promise<{ success: boolean; retest: any }> {
-    try {
-      return await this.runWithTenant(organizationId, async (tx) => {
-        const report = await this.findReportInTx(tx, reportId, organizationId);
-        if (!report) {
-          throw new NotFoundException(`Report ${reportId} not found.`);
-        }
-        let remediation = await tx.remediationRecord.findFirst({
-          where: { reportId: report.id },
-          orderBy: { attemptNo: 'desc' },
-        });
-
-        if (!remediation) {
-          remediation = await tx.remediationRecord.create({
-            data: {
-              reportId: report.id,
-              attemptNo: report.remediationAttemptNo || 1,
-              status: 'DEPLOYED',
-              evidenceType: 'CODE_COMMIT',
-              commitSha: 'c4f92d8e01b7a2d3f4e5a6b7c8d9e0f1a2b3c4d5',
-              deploymentEnv: body.environment || 'Production',
-              deployedVersion: 'v0.8.4',
-            },
-          });
-        }
-
-        const isPass = body.fixConfirmed === true || body.outcome === 'PASS';
-        const evidence = await tx.retestEvidence.create({
-          data: {
-            reportId: report.id,
-            remediationRecordId: remediation.id,
-            attemptNo: remediation.attemptNo,
-            verifierActorType: 'DEFENDER',
-            fixConfirmed: isPass,
-            verificationNotesCiphertext: body.notes || body.verificationNotes || 'Internal attestation recorded.',
-          },
-        });
-
-        if (tx.remediationRecord.update) {
-          await tx.remediationRecord.update({
-            where: { id: remediation.id },
-            data: { status: isPass ? 'VERIFIED' : 'FAILED' },
-          });
-        }
-
-        await tx.report.update({
-          where: { id: report.id },
-          data: {
-            state: isPass ? ReportState.VERIFIED_INTERNAL : ReportState.ACCEPTED,
-          },
-        });
-
-        return { success: true, retest: evidence };
-      });
-    } catch (err: unknown) {
-      if (err instanceof HttpException) throw err;
-      this.logger.warn(`Failed to record retest in DB: ${err instanceof Error ? err.message : String(err)}`);
-      throw new InternalServerErrorException('Failed to persist retest evidence.');
     }
   }
 

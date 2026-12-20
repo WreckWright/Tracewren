@@ -200,10 +200,6 @@ function buildFetchMock(opts?: {
       return new Response(JSON.stringify({ success: true, remediation: { id: "remediation-1" } }), { status: 201 });
     }
 
-    if (url.includes("/retest") && method === "POST") {
-      return new Response(JSON.stringify({ success: true }), { status: 201 });
-    }
-
     if (url.includes("/assign") && method === "PATCH") {
       if (opts?.assignFail) {
         throw new Error("Assign network error");
@@ -674,9 +670,12 @@ describe("WorkspacePage full integration DOM coverage", () => {
         f.textContent?.includes("Confirm & Record Attestation"),
       )!;
       fireEvent.submit(verForm);
-      await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining("/retest"), expect.anything()), {
-        timeout: 2000,
-      });
+      // The mocked latest attempt is PROPOSED, not DEPLOYED: nothing may be recorded, and the form says so.
+      await waitFor(() => expect(document.body.textContent).toContain("There is no deployed fix attempt"), { timeout: 2000 });
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("/retest"))).toBe(false);
+      expect(
+        fetchSpy.mock.calls.some(([u, init]) => String(u).endsWith("/state") && String((init as RequestInit)?.body).includes("VERIFIED_INTERNAL")),
+      ).toBe(false);
     }
 
     // Intake Audit tab -> toggle raw OpenPGP armor (line 1004)

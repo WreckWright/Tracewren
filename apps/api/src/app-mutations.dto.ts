@@ -188,30 +188,6 @@ export class PostRemediationDto {
   remediationNotesCiphertext?: string;
 }
 
-export class RecordRetestDto {
-  @IsOptional()
-  @IsBoolean()
-  fixConfirmed?: boolean;
-
-  @IsOptional()
-  @IsString()
-  outcome?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(10000)
-  notes?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(10000)
-  verificationNotes?: string;
-
-  @IsOptional()
-  @IsString()
-  environment?: string;
-}
-
 export class SaveOrgGithubDto {
   @IsOptional()
   @IsBoolean()

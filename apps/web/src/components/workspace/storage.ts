@@ -404,27 +404,6 @@ export async function postServerRemediation(
   return null;
 }
 
-export async function recordServerRetest(
-  reportId: string,
-  data: Record<string, unknown>
-): Promise<Record<string, unknown> | null> {
-  try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/retest`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(data),
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { retest?: Record<string, unknown> };
-      return json?.retest || null;
-    }
-  } catch {
-    // Offline fallback
-  }
-  return null;
-}
-
 export async function transitionServerReportState(
   reportId: string,
   targetState: string,

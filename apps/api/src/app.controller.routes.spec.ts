@@ -18,7 +18,6 @@ describe('AppController (all route delegations)', () => {
     postDiscussion: vi.fn().mockResolvedValue({ success: true, message: {} }),
     getRemediation: vi.fn().mockResolvedValue(null),
     postRemediation: vi.fn().mockResolvedValue({ success: true, remediation: {} }),
-    recordRetest: vi.fn().mockResolvedValue({ success: true, retest: {} }),
     getOrgGithub: vi.fn().mockResolvedValue(null),
     saveOrgGithub: vi.fn().mockResolvedValue({ success: true, config: {} }),
   };
@@ -91,9 +90,6 @@ describe('AppController (all route delegations)', () => {
 
     await controller.postRemediation('rep-1', 'org-1', { status: 'DEPLOYED' });
     expect(appService.postRemediation).toHaveBeenCalledWith('rep-1', { status: 'DEPLOYED' }, 'org-1');
-
-    await controller.recordRetest('rep-1', 'org-1', { fixConfirmed: true });
-    expect(appService.recordRetest).toHaveBeenCalledWith('rep-1', { fixConfirmed: true }, 'org-1');
 
     await controller.getOrgGithub('org-1', 'user-1');
     expect(appService.getOrgGithub).toHaveBeenCalledWith('org-1', 'user-1');

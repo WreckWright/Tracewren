@@ -37,7 +37,8 @@ import { RegisterWorkspaceDto } from './auth/dto/register-workspace.dto.js';
 import { CompleteOnboardingDto } from './auth/dto/complete-onboarding.dto.js';
 import { EstimateBountyDto } from './cvss/dto/estimate-bounty.dto.js';
 import { SubmitReportDto } from './reports/dto/submit-report.dto.js';
-import { CreateProgramDto, PatchCvssDto, RecordRetestDto } from './app-mutations.dto.js';
+import { CreateProgramDto, PatchCvssDto } from './app-mutations.dto.js';
+import { TransitionReportStateDto } from './reports/dto/transition-report-state.dto.js';
 
 const BASE_KEY = Buffer.alloc(32, 7).toString('base64');
 const PREV_KEY = Buffer.alloc(32, 3).toString('base64');
@@ -269,8 +270,8 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
     it('does not implicitly coerce string "false" to boolean true (E2) and validates EstimateBountyDto (E3)', async () => {
       await expect(
         pipe.transform(
-          { fixConfirmed: 'false' },
-          { type: 'body', metatype: RecordRetestDto },
+          { targetState: 'VERIFIED_INTERNAL', expectedStateVersion: 3, verifierAuthoredFix: 'false' },
+          { type: 'body', metatype: TransitionReportStateDto },
         ),
       ).rejects.toThrow(BadRequestException);
 

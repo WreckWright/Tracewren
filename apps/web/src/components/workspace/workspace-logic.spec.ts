@@ -22,7 +22,6 @@ import {
   postServerDiscussion,
   fetchServerRemediation,
   postServerRemediation,
-  recordServerRetest,
   revokeServerDefender,
   patchServerCvss,
   fetchServerGithubConfig,
@@ -226,11 +225,6 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     expect((await postServerRemediation('REP-1', {})).id).toBe('rem-1');
     fetchSpy.mockRejectedValueOnce(new Error('err'));
     expect(await postServerRemediation('REP-1', {})).toBeNull();
-
-    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ retest: { id: 'rt-1' } }), { status: 200 }));
-    expect((await recordServerRetest('REP-1', {})).id).toBe('rt-1');
-    fetchSpy.mockRejectedValueOnce(new Error('err'));
-    expect(await recordServerRetest('REP-1', {})).toBeNull();
 
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
     expect(await revokeServerDefender('d1')).toBe(true);

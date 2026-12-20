@@ -690,7 +690,7 @@ describe('AppService (complete line coverage)', () => {
     });
   });
 
-  describe('getRemediation, postRemediation & recordRetest', () => {
+  describe('getRemediation & postRemediation', () => {
     it('loads remediation record, handles null, and catches errors', async () => {
       const deployedAt = new Date('2026-12-01T12:00:00Z');
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
@@ -823,34 +823,6 @@ describe('AppService (complete line coverage)', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('records retest pass/fail with existing or auto-created remediation and throws 500 on DB errors', async () => {
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 0 });
-      prisma.remediationRecord.findFirst.mockResolvedValueOnce(null);
-      prisma.remediationRecord.create.mockResolvedValueOnce({ id: 'rem-auto', attemptNo: 1 });
-      prisma.retestEvidence.create.mockResolvedValueOnce({ id: 'ev-1', fixConfirmed: true });
-      prisma.report.update.mockResolvedValueOnce({});
-
-      const passRes = await service.recordRetest('COR-01', { outcome: 'PASS', notes: 'Verified' }, orgId);
-      expect(passRes.success).toBe(true);
-      expect(prisma.report.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { state: ReportState.VERIFIED_INTERNAL } }),
-      );
-
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 2 });
-      prisma.remediationRecord.findFirst.mockResolvedValueOnce({ id: 'rem-2', attemptNo: 2 });
-      prisma.retestEvidence.create.mockResolvedValueOnce({ id: 'ev-2', fixConfirmed: false });
-      prisma.report.update.mockResolvedValueOnce({});
-
-      const failRes = await service.recordRetest('COR-01', { fixConfirmed: false }, orgId);
-      expect(failRes.success).toBe(true);
-      expect(prisma.report.update).toHaveBeenLastCalledWith(
-        expect.objectContaining({ data: { state: ReportState.ACCEPTED } }),
-      );
-
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
-      prisma.remediationRecord.findFirst.mockRejectedValueOnce(new Error('retest err'));
-      await expect(service.recordRetest('COR-01', {}, orgId)).rejects.toThrow(InternalServerErrorException);
-    });
   });
 
   describe('getOrgGithub & saveOrgGithub', () => {

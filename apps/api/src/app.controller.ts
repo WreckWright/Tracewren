@@ -12,7 +12,6 @@ import {
   PatchCvssDto,
   PostDiscussionDto,
   PostRemediationDto,
-  RecordRetestDto,
   SaveOrgGithubDto,
   VerifyOrgGithubCommitDto,
 } from './app-mutations.dto.js';
@@ -115,11 +114,6 @@ export class AppController {
   @Post('v1/reports/:id/remediation')
   async postRemediation(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: PostRemediationDto) {
     return this.appService.postRemediation(id, body, orgId);
-  }
-
-  @Post('v1/reports/:id/retest')
-  async recordRetest(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: RecordRetestDto) {
-    return this.appService.recordRetest(id, body, orgId);
   }
 
   @Get('v1/organizations/:id/github')

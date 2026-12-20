@@ -35,7 +35,6 @@ import {
   postServerDiscussion,
   fetchServerRemediation,
   postServerRemediation,
-  recordServerRetest,
   transitionServerReportState,
   revokeServerDefender,
   fetchServerGithubConfig,
@@ -58,6 +57,7 @@ import { WorkspaceViewport } from "@/components/workspace/WorkspaceViewport";
 
 // Dialog Modals Container
 import { WorkspaceModalsContainer } from "@/components/workspace/modals/WorkspaceModalsContainer";
+import type { InternalVerificationAttestation } from "@/components/workspace/modals/RecordInternalVerificationModal";
 import { InviteResult } from "@/components/workspace/modals/InviteMemberModal";
 import {
   generateSlugFromName,
@@ -634,29 +634,51 @@ export default function WorkspacePage() {
     setIntakeFeedback("Internal report entry is disabled until it can use the encrypted intake contract. Submit through the program’s public encrypted intake page.");
   };
 
-  const handleConfirmInternalVerification = (att: {
-    outcome: string;
-    testerName: string;
-    environment: string;
-    notes: string;
-    evidenceLog: string;
-  }) => {
-    setRemediationFeedback(`Internal verification attested by ${att.testerName}: Outcome [${att.outcome}] in ${att.environment}.`);
-    recordServerRetest(activeReport?.id || selectedReportId, {
-      outcome: att.outcome,
-      fixConfirmed: att.outcome === "PASS",
-      environment: att.environment,
-      notes: att.notes,
-      evidenceLog: att.evidenceLog,
-      testerName: att.testerName,
-    });
-    if (att.outcome === "PASS") {
-      setReportsList((prev) => {
-        const updated = prev.map((r) => (r.id === selectedReportId ? { ...r, status: "Resolved" as const, updatedAt: "Just now" } : r));
-        saveReports(updated, currentOrgId);
-        return updated;
-      });
+  // FR-7.2 / FR-7.4: internal verification is a formal, audited transition bound to the deployed
+  // remediation attempt. Notes are Class B: encrypted here for the program keyring and the researcher.
+  const handleConfirmInternalVerification = async (att: InternalVerificationAttestation) => {
+    const apiReportId = activeReport?.uuid || selectedReportId;
+    if (!currentOrgId || !activeReport?.programSlug) throw new Error("Report encryption scope is unavailable.");
+    const remediation = await fetchServerRemediation(apiReportId);
+    if (!remediation || remediation.status !== "DEPLOYED" || typeof remediation.id !== "string") {
+      throw new Error("There is no deployed fix attempt awaiting verification on this report.");
     }
+    const targets = await fetchDiscussionEncryptionTargets(apiReportId, currentOrgId);
+    const keyringResponse = await fetch(`/api/v1/programs/${encodeURIComponent(activeReport.programSlug)}/pgp-key.asc`);
+    if (!keyringResponse.ok) throw new Error(`Could not load program encryption keys (${keyringResponse.status}).`);
+    const keyring = parseProgramKeyringArmor(await keyringResponse.text());
+    if (!keyring.publicKeys.length) throw new Error("Program encryption keyring is incomplete.");
+    const recipients = targets.guestPublicKey ? [...keyring.publicKeys, targets.guestPublicKey] : [...keyring.publicKeys];
+    const plaintext = [
+      `Outcome: ${att.outcome}`,
+      `Verified by: ${att.testerName}`,
+      `Environment: ${att.environment}`,
+      `Verifier wrote or reviewed the fix: ${att.verifierAuthoredFix ? "yes" : "no"}`,
+      "",
+      att.notes,
+      ...(att.evidenceLog.trim() ? ["", "Evidence:", att.evidenceLog] : []),
+    ].join("\n");
+    const encrypted = await encryptForRecipients({ plaintext, recipientPublicKeysArmored: recipients });
+    const pass = att.outcome === "PASS";
+    const result = await transitionServerReportState(apiReportId, pass ? "VERIFIED_INTERNAL" : "ACCEPTED", {
+      remediationRecordId: remediation.id,
+      verificationNotesCiphertext: encrypted.armored,
+      ...(pass ? { verifierAuthoredFix: att.verifierAuthoredFix } : {}),
+    });
+    setRemediationState(pass ? "VERIFIED_RESEARCHER" : "ACCEPTED");
+    if (!pass) setRemediationAttempt((n) => n + 1);
+    setRemediationFeedback(
+      pass
+        ? "Internal verification recorded by the server. The report is closed as verified internally."
+        : "Failed verification recorded. The report is back in Accepted for a new fix attempt.",
+    );
+    setReportsList((prev) =>
+      prev.map((r) =>
+        r.uuid === apiReportId || r.id === selectedReportId
+          ? { ...r, status: pass ? ("Resolved" as const) : r.status, stateVersion: typeof result.stateVersion === "number" ? result.stateVersion : r.stateVersion, updatedAt: "Just now" }
+          : r,
+      ),
+    );
   };
 
   const handleIntakeSeverityChange = (sev: "Critical" | "High" | "Medium" | "Low") => {
