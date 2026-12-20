@@ -62,3 +62,6 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+
+# Internal multi-agent state snapshots (never committed)
+**/BRAIN_STATE.md
