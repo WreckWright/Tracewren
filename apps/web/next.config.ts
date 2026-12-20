@@ -12,9 +12,9 @@ function resolveApiDestination(): string {
   return `${normalized}/api/:path*`;
 }
 
+// cacheComponents / partialPrefetching are off: a nonce-based CSP needs every page rendered per
+// request, and prerendered static shells cannot carry a per-request nonce (NFR-05).
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
   async rewrites() {
     return [
       {

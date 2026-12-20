@@ -3,6 +3,7 @@ import "./globals.css";
 import "./globals-workspace.css";
 
 import type { ReactNode } from "react";
+import { headers } from "next/headers";
 import {
   ColorSchemeScript,
   MantineProvider,
@@ -51,15 +52,17 @@ export const metadata = {
   description: project.portalTitle,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: ReactNode;
 }) {
+  // Reading the request headers renders every route per request, which nonce-based CSP requires (NFR-05).
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" {...mantineHtmlProps}>
       <head>
-        <ColorSchemeScript defaultColorScheme="auto" />
+        <ColorSchemeScript defaultColorScheme="auto" nonce={nonce} />
       </head>
 
       <body suppressHydrationWarning>

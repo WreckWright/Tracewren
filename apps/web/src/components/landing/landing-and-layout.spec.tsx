@@ -24,18 +24,30 @@ import { ToolsetSection } from "@/components/landing/ToolsetSection";
 import { EvidenceBannerSection } from "@/components/landing/EvidenceBannerSection";
 import { CtaBannerSection } from "@/components/landing/CtaBannerSection";
 
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-nonce": "TEST_NONCE_AAAAAAAAAA==" }),
+}));
+
+function findElement(node: unknown, predicate: (el: React.ReactElement) => boolean): React.ReactElement | null {
+  if (!React.isValidElement(node)) return Array.isArray(node) ? node.map((n) => findElement(n, predicate)).find(Boolean) ?? null : null;
+  if (predicate(node)) return node;
+  return findElement((node.props as { children?: unknown }).children, predicate);
+}
+
 describe("Landing pages, layout & redirect routes DOM coverage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
 
-  it("renders RootLayout, metadata, HomePage, NotFoundPage, CvssPage, and redirect pages", () => {
+  it("renders RootLayout, metadata, HomePage, NotFoundPage, CvssPage, and redirect pages", async () => {
     expect(metadata.title).toBeTruthy();
 
-    // Render RootLayout body children directly without nesting <html> in jsdom warning noise
-    const layoutEl = RootLayout({ children: <div data-testid="child">Hello</div> });
+    // RootLayout reads the per-request CSP nonce and gives it to the inline color-scheme script (NFR-05).
+    const layoutEl = await RootLayout({ children: <div data-testid="child">Hello</div> });
     expect(layoutEl).toBeTruthy();
+    const script = findElement(layoutEl, (el) => (el.props as { nonce?: string }).nonce !== undefined);
+    expect((script?.props as { nonce?: string })?.nonce).toBe("TEST_NONCE_AAAAAAAAAA==");
 
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 401 }));
     const { unmount } = renderWithMantine(<HomePage />);
