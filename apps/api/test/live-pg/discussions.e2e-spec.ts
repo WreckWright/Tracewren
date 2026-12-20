@@ -1,0 +1,168 @@
+/**
+ * Live dual-lane encrypted discussions (FR-3.3 / FR-6.x) over HTTP as the runtime role under FORCE RLS.
+ * Messages are real OpenPGP v6 (PKESK + SEIPDv2) ciphertexts made with openpgp.js; the API must accept
+ * only the exact recipient set for the chosen lane and the current recipient set version.
+ * Run by test/live-pg/run-live-pg.sh.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { Test } from '@nestjs/testing';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import request from 'supertest';
+import * as argon2 from 'argon2';
+import * as openpgp from 'openpgp';
+import { PrismaClient } from '@prisma/client';
+import { AppModule } from '../../src/app.module.js';
+import { computeOpenPgpV6FingerprintFromArmor } from '../../src/keys/keys.service.js';
+
+const APP_URL = process.env.LIVE_PG_APP_URL || '';
+const SUPER_URL = process.env.LIVE_PG_SUPER_URL || '';
+
+function assertLocal(url: string, name: string): void {
+  if (!url) throw new Error(`${name} must be set (run via test/live-pg/run-live-pg.sh).`);
+  if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Refusing non-local database host');
+}
+
+const ORG = '00000000-0000-4000-8000-a1a1a1000001';
+const OTHER_ORG = '00000000-0000-4000-8000-a1a1a1000002';
+const PROGRAM = '00000000-0000-4000-8000-a1a1a1000003';
+const DEFENDER = '00000000-0000-4000-8000-a1a1a1000004';
+const OUTSIDER = '00000000-0000-4000-8000-a1a1a1000005';
+const REPORT = '00000000-0000-4000-8000-a1a1a1000006';
+const PASSWORD = 'Discussion-live-passphrase-2026!';
+const V6 = { v6Keys: true, aeadProtect: true } as const;
+const ARMOR = '-----BEGIN PGP MESSAGE-----\nx\n-----END PGP MESSAGE-----';
+
+async function v6Key(name: string) {
+  return openpgp.generateKey({ type: 'curve25519', userIDs: [{ name }], format: 'object', config: V6 });
+}
+
+describe('Live dual-lane encrypted discussions (runtime role, FORCE RLS)', () => {
+  let app: NestExpressApplication;
+  let superDb: PrismaClient;
+  let defenderToken: string;
+  let outsiderToken: string;
+  let recovery: openpgp.PublicKey;
+  let defenderKey: openpgp.PublicKey;
+  let guest: openpgp.PublicKey;
+  let stranger: openpgp.PublicKey;
+
+  const encryptFor = async (keys: openpgp.PublicKey[], text: string) =>
+    String(await openpgp.encrypt({ message: await openpgp.createMessage({ text }), encryptionKeys: keys, config: V6 }));
+  const post = (token: string, body: Record<string, unknown>, org = ORG) =>
+    request(app.getHttpServer())
+      .post(`/api/v1/reports/${REPORT}/discussions`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', org)
+      .send(body);
+
+  beforeAll(async () => {
+    assertLocal(APP_URL, 'LIVE_PG_APP_URL');
+    assertLocal(SUPER_URL, 'LIVE_PG_SUPER_URL');
+    process.env.DATABASE_URL = APP_URL;
+    process.env.DIRECT_DATABASE_URL = APP_URL;
+    process.env.TOTP_ENCRYPTION_KEY ??= Buffer.alloc(32, 5).toString('base64');
+
+    const [rk, dk, gk, sk] = await Promise.all([v6Key('Recovery'), v6Key('Defender'), v6Key('Guest'), v6Key('Stranger')]);
+    recovery = rk.publicKey;
+    defenderKey = dk.publicKey;
+    guest = gk.publicKey;
+    stranger = sk.publicKey;
+
+    superDb = new PrismaClient({ datasources: { db: { url: SUPER_URL } } });
+    const hash = await argon2.hash(PASSWORD, { type: argon2.argon2id });
+    await superDb.organization.createMany({
+      data: [
+        { id: ORG, name: 'Discuss', slug: 'discuss-live', onboardingCompletedAt: new Date() },
+        { id: OTHER_ORG, name: 'Outside', slug: 'outside-live', onboardingCompletedAt: new Date() },
+      ],
+    });
+    await superDb.user.createMany({
+      data: [
+        { id: DEFENDER, email: 'defender@discuss.test', passwordHash: hash },
+        { id: OUTSIDER, email: 'outsider@discuss.test', passwordHash: hash },
+      ],
+    });
+    await superDb.userMembership.createMany({
+      data: [
+        { userId: DEFENDER, organizationId: ORG, role: 'ORG_ADMIN', status: 'ACTIVE' },
+        { userId: OUTSIDER, organizationId: OTHER_ORG, role: 'ORG_OWNER', status: 'ACTIVE' },
+      ],
+    });
+    await superDb.userKey.create({
+      data: { userId: DEFENDER, publicKeyArmor: defenderKey.armor(), fingerprint: computeOpenPgpV6FingerprintFromArmor(defenderKey.armor()), isActive: true },
+    });
+    await superDb.program.create({
+      data: { id: PROGRAM, organizationId: ORG, name: 'D', slug: 'discuss-live-prog', recoveryPublicKey: recovery.armor(), policyMarkdown: 'p' },
+    });
+    await superDb.programDefender.create({ data: { organizationId: ORG, programId: PROGRAM, userId: DEFENDER, isActive: true } });
+    await superDb.report.create({
+      data: {
+        id: REPORT, organizationId: ORG, programId: PROGRAM, displayId: 'D-1', state: 'TRIAGING',
+        operationalLabel: 'INJECTION_VULNERABILITY', assetScope: 'd.test', titleCiphertext: ARMOR, encryptedPayload: ARMOR,
+        payloadBodySha256: 'd'.repeat(64), guestPublicKey: guest.armor(),
+      },
+    });
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ rawBody: true });
+    app.set('trust proxy', 1);
+    app.setGlobalPrefix('api');
+    await app.init();
+    const login = async (email: string, ip: string) => {
+      const res = await request(app.getHttpServer()).post('/api/auth/login').set('X-Forwarded-For', ip).send({ email, password: PASSWORD });
+      expect(res.status).toBe(200);
+      return res.body.token as string;
+    };
+    defenderToken = await login('defender@discuss.test', '198.51.100.250');
+    outsiderToken = await login('outsider@discuss.test', '198.51.100.251');
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await superDb?.$disconnect();
+  });
+
+  it('stores each lane only with its exact recipient set and never as plaintext', async () => {
+    const version = (await superDb.program.findUniqueOrThrow({ where: { id: PROGRAM } })).recipientSetVersion;
+    const internal = await encryptFor([recovery, defenderKey], 'internal triage note');
+    const researcher = await encryptFor([recovery, defenderKey, guest], 'question for the researcher');
+
+    const okInternal = await post(defenderToken, { content: internal, recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' });
+    expect(okInternal.status).toBe(201);
+    const okResearcher = await post(defenderToken, { content: researcher, recipientSetVersion: version, lane: 'RESEARCHER_ORG' });
+    expect(okResearcher.status).toBe(201);
+
+    const rows = await superDb.discussionMessage.findMany({ where: { reportId: REPORT }, orderBy: { createdAt: 'asc' } });
+    expect(rows.map((r) => r.lane)).toEqual(['REVIEWER_INTERNAL', 'RESEARCHER_ORG']);
+    for (const r of rows) {
+      expect(r.encryptedBody.startsWith('-----BEGIN PGP MESSAGE-----')).toBe(true);
+      expect(r.encryptedBody).not.toContain('triage note');
+      expect(r.encryptedBody).not.toContain('researcher');
+      expect(r.senderUserId).toBe(DEFENDER); // taken from the session, not the request body
+    }
+    const audits = await superDb.auditEvent.count({ where: { organizationId: ORG, action: 'DISCUSSION_MESSAGE_POSTED' } });
+    expect(audits).toBe(2);
+  });
+
+  it('refuses plaintext, stale versions, wrong recipients, lane confusion and other tenants', async () => {
+    const version = (await superDb.program.findUniqueOrThrow({ where: { id: PROGRAM } })).recipientSetVersion;
+    const before = await superDb.discussionMessage.count({ where: { reportId: REPORT } });
+    const internal = await encryptFor([recovery, defenderKey], 'n');
+    const researcher = await encryptFor([recovery, defenderKey, guest], 'n');
+
+    expect((await post(defenderToken, { content: 'plain words', recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' })).status).toBe(400);
+    expect((await post(defenderToken, { content: internal, recipientSetVersion: version + 1, lane: 'REVIEWER_INTERNAL' })).status).toBe(409);
+    // Missing the defender key, or adding an unrelated key, is refused.
+    expect((await post(defenderToken, { content: await encryptFor([recovery], 'n'), recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' })).status).toBe(400);
+    expect((await post(defenderToken, { content: await encryptFor([recovery, defenderKey, stranger], 'n'), recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' })).status).toBe(400);
+    // An internal note the researcher could decrypt, or a researcher message without the researcher, is refused.
+    expect((await post(defenderToken, { content: researcher, recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' })).status).toBe(400);
+    expect((await post(defenderToken, { content: internal, recipientSetVersion: version, lane: 'RESEARCHER_ORG' })).status).toBe(400);
+    expect((await post(defenderToken, { content: internal, recipientSetVersion: version })).status).toBe(400); // no lane
+    // Another tenant's member cannot post into this report, with either organization header.
+    expect((await post(outsiderToken, { content: internal, recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' })).status).toBe(403);
+    expect((await post(outsiderToken, { content: internal, recipientSetVersion: version, lane: 'REVIEWER_INTERNAL' }, OTHER_ORG)).status).toBe(403);
+
+    expect(await superDb.discussionMessage.count({ where: { reportId: REPORT } })).toBe(before);
+  });
+});

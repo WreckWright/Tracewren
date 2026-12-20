@@ -79,6 +79,9 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "FR-8.4 quota suite (trigger buckets, Priority-0 floor, capacity lock, R2 accounting, HTTP 413 codes)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/quotas.e2e-spec.ts
+  step "dual-lane encrypted discussion suite (exact recipients per lane, stale version, plaintext and cross-tenant refusal)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/discussions.e2e-spec.ts
 fi
 
 step "ALL LIVE CHECKS PASSED"
