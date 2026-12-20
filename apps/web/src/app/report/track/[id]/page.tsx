@@ -117,13 +117,14 @@ export default function GuestReportTrackPage() {
       let initialToken = "";
 
       const rawHash = window.location.hash || "";
-      if (rawHash.includes("token=")) {
+      if (rawHash) {
         const hashParams = new URLSearchParams(rawHash.replace(/^#/, ""));
         const hashToken = hashParams.get("token")?.trim() || "";
         if (hashToken) {
           initialToken = hashToken;
         }
-        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+        // FR-1.6d: scrub to the bare pathname (no fragment, no query) before anything else runs.
+        window.history.replaceState(null, "", window.location.pathname);
       }
 
       const stored = window.sessionStorage.getItem(`bbt_guest_session_${reportId}`);

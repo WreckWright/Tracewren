@@ -89,7 +89,7 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
     window.history.replaceState(
       null,
       "",
-      "/report/track/11111111-1111-4111-8111-111111111111#token=secret-fragment-token",
+      "/report/track/11111111-1111-4111-8111-111111111111?ref=mail#token=secret-fragment-token",
     );
     const replaceSpy = vi.spyOn(window.history, "replaceState");
 
@@ -140,6 +140,7 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
     // Fragment was scrubbed immediately
     expect(replaceSpy).toHaveBeenCalledWith(null, "", "/report/track/11111111-1111-4111-8111-111111111111");
     expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe(""); // FR-1.6d: bare pathname only
 
     // Unlock and decrypt OpenPGP v6 report in browser
     fireEvent.change(screen.getByLabelText(/Guest OpenPGP v6 Private Key/i), {
