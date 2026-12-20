@@ -123,6 +123,9 @@ describe('ReportsService (End-to-End Vertical Slice)', () => {
     expect(result.cvssTelemetry.slaResolutionHours).toBe(24);
     expect(result.organization.slug).toBe('acme');
     expect(mockPrisma.report.create).toHaveBeenCalledOnce();
+    // FR-5.4: a CVSS 10.0 report gets the Critical 48-hour triage target at submission.
+    const triageDue = mockPrisma.report.create.mock.calls[0][0].data.slaTriageDue as Date;
+    expect(Math.abs(triageDue.getTime() - (Date.now() + 48 * 3_600_000))).toBeLessThan(5_000);
   });
 
   it('rejects report submission when bounty program does not belong to organization', async () => {

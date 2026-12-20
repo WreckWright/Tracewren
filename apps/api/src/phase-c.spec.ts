@@ -182,6 +182,46 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
       ).toEqual({ action: 'VERIFIED_INTERNAL' });
     });
 
+    it('starts the FR-5.4 fix clock on first acceptance only', async () => {
+      const auditSpy = { appendEvent: vi.fn().mockResolvedValue({}) } as any;
+      const base = {
+        id: REPORT_ID,
+        organizationId: ORG_ID,
+        state: ReportState.TRIAGING,
+        stateVersion: 2,
+        operationalLabel: OperationalLabel.INJECTION_VULNERABILITY,
+        assetScope: 'api.acme.com',
+        cvssVector: null,
+        cvssScore: '9.8',
+        cvssSuggested: null,
+        hunterId: HUNTER_ID,
+        capacityDeadlinePaused: false,
+        slaRemediationDue: null as Date | null,
+        recipients: [{ userId: USER_ID, recipientLane: 'CLASS_C' }],
+      };
+      const prisma: any = {
+        report: { findFirst: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), update: vi.fn() },
+      };
+      prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
+      const svc = new ReportsService(prisma, new CvssService(prisma), auditSpy);
+      const accept = () =>
+        svc.transitionReportState(REPORT_ID, ORG_ID, 'acme', { userId: USER_ID, role: MembershipRole.ORG_DEFENDER }, {
+          targetState: ReportState.ACCEPTED,
+          expectedStateVersion: 2,
+        });
+
+      prisma.report.findFirst.mockResolvedValueOnce(base);
+      const before = Date.now();
+      await accept();
+      const due = prisma.report.updateMany.mock.calls[0][0].data.slaRemediationDue as Date;
+      expect(due.getTime() - before).toBeGreaterThanOrEqual(14 * 24 * 3_600_000 - 1_000);
+      expect(due.getTime() - before).toBeLessThanOrEqual(14 * 24 * 3_600_000 + 5_000);
+
+      prisma.report.findFirst.mockResolvedValueOnce({ ...base, slaRemediationDue: new Date('2026-01-01T00:00:00Z') });
+      await accept();
+      expect(prisma.report.updateMany.mock.calls[1][0].data).not.toHaveProperty('slaRemediationDue');
+    });
+
     it('transitions report atomically with stateVersion 409 conflict detection, RLS, and audit logging', async () => {
       const auditSpy = { appendEvent: vi.fn().mockResolvedValue({}) } as any;
       const reportRow = {

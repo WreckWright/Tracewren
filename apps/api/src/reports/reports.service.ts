@@ -17,6 +17,7 @@ import { CreateSubmissionSessionDto } from './dto/create-submission-session.dto.
 import { TransitionReportStateDto } from './dto/transition-report-state.dto.js';
 import { AssessCvssDto } from './dto/assess-cvss.dto.js';
 import { validateReportTransition } from './report-fsm.js';
+import { slaRemediationDueFor, slaTriageDueFor } from './sla-policy.js';
 import { computeOpenPgpV6FingerprintFromArmor } from '../keys/keys.service.js';
 import {
   encryptGuestCredentialsToPublicKey,
@@ -298,6 +299,7 @@ export class ReportsService {
           cvssVector: dto.cvssVector ?? null,
           cvssScore,
           cvssSuggested,
+          slaTriageDue: slaTriageDueFor(cvssScore ?? cvssSuggested, new Date()),
         },
         select: {
           id: true,
@@ -534,6 +536,10 @@ export class ReportsService {
         updateData.infoTimeoutDue = null;
         updateData.capacityDeadlinePaused = false;
         updateData.capacityPausedAt = null;
+      }
+      if (dto.targetState === ReportState.ACCEPTED && !report.slaRemediationDue) {
+        // FR-5.4: the fix clock starts at acceptance and is not restarted by later re-acceptance.
+        updateData.slaRemediationDue = slaRemediationDueFor(report.cvssScore ?? report.cvssSuggested, now);
       }
       if (dto.targetState === ReportState.RETEST_PENDING) {
         const deployedAttempt = await tx.remediationRecord.findFirst({

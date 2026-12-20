@@ -22,6 +22,7 @@ import {
   persistOrgGithubConfig,
   verifyGithubCommitWithStoredPat,
 } from './app-github.helper.js';
+import { slaTriageDueFor } from './reports/sla-policy.js';
 
 export function computeReportDisplayId(progNameOrSlug?: string, orgNameOrSlug?: string, seq = 1): string {
   const base = (progNameOrSlug || orgNameOrSlug || 'BBT').trim();
@@ -462,6 +463,7 @@ export class AppService {
                 assetScope: (body.targetAsset || `https://${program.slug}.bugbountytracker.local/api`).trim(),
                 cvssScore: cvssVal,
                 cvssSuggested: cvssVal,
+                slaTriageDue: slaTriageDueFor(cvssVal, new Date()),
                 cvssVector: body.cvssVector || 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
                 titleCiphertext: title,
                 encryptedPayload: summary,
