@@ -57,7 +57,13 @@ export interface WorkspaceModalsContainerProps {
   onCloseVerifiedModal: () => void;
   activeReportTitle?: string;
   activeReportId?: string;
-  onConfirmInternalVerification?: (attestation: any) => void;
+  onConfirmInternalVerification?: (attestation: {
+    outcome: string;
+    testerName: string;
+    environment: string;
+    notes: string;
+    evidenceLog: string;
+  }) => void;
 
   // Revoke Member
   removeMemberTarget: TriageMemberItem | null;

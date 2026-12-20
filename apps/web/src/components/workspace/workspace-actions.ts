@@ -1,11 +1,11 @@
 import { ProgramItem, TriageMemberItem } from "./types";
-import { savePrograms, saveMembers } from "./storage";
+import { GitHubCommitData } from "./report/tabs/ReportRemediationTab";
 
 export async function createWorkspaceApi(params: {
   orgName: string;
   slug: string;
   domain?: string;
-}): Promise<any> {
+}): Promise<{ organizationSlug?: string; slug?: string; [key: string]: unknown }> {
   const res = await fetch("/api/auth/create-workspace", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -63,10 +63,14 @@ export async function sendMemberInviteApi(params: {
   programName: string;
   organizationId: string;
   programSlug: string;
-  inviterName: string;
-  inviterEmail: string;
-}): Promise<{ success: boolean; data: any; newMember: TriageMemberItem }> {
-  let inviteData: any = {};
+  inviterName?: string;
+  inviterEmail?: string;
+}): Promise<{
+  success: boolean;
+  data: { onboardingUrl?: string; directAccepted?: boolean; message?: string; [key: string]: unknown };
+  newMember: TriageMemberItem;
+}> {
+  let inviteData: { onboardingUrl?: string; directAccepted?: boolean; message?: string; [key: string]: unknown } = {};
   try {
     const res = await fetch("/api/v1/invitations/send", {
       method: "POST",
@@ -89,7 +93,7 @@ export async function sendMemberInviteApi(params: {
     userId: `u-${Date.now()}`,
     name: memberName,
     email: params.email,
-    role: params.role as any,
+    role: params.role as TriageMemberItem["role"],
     programName: params.programName,
     keyStatus: "Curve25519 Active Key",
     keyFingerprint: "sha256:" + Math.random().toString(36).substring(2, 18),
@@ -105,7 +109,12 @@ export async function verifyGitHubCommitApi(params: {
   commitSha: string;
   targetBranch: string;
   tokenOverride?: string;
-}): Promise<any> {
+  organizationId?: string;
+}): Promise<{
+  verified?: boolean;
+  error?: string;
+  data?: GitHubCommitData;
+}> {
   const res = await fetch("/api/github/verify-commit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -114,6 +123,7 @@ export async function verifyGitHubCommitApi(params: {
       commitSha: params.commitSha,
       targetBranch: params.targetBranch,
       githubToken: params.tokenOverride,
+      organizationId: params.organizationId,
     }),
   });
   return res.json();
@@ -124,15 +134,16 @@ export async function executeGitHubCommitVerification(params: {
   commitSha: string;
   targetBranch: string;
   tokenOverride?: string;
+  organizationId?: string;
 }): Promise<{
   verified: boolean;
-  data?: any;
+  data?: GitHubCommitData;
   feedback: string;
   error?: string;
 }> {
   try {
     const data = await verifyGitHubCommitApi(params);
-    if (!data?.verified) {
+    if (!data?.verified || !data.data) {
       const err = data?.error || "GitHub commit verification failed.";
       return { verified: false, feedback: err, error: err };
     }
@@ -150,7 +161,7 @@ export async function executeGitHubCommitVerification(params: {
 export async function assignReportDefenderApi(
   reportId: string,
   params: { defenderId?: string; defenderEmail?: string; defenderName?: string }
-): Promise<any> {
+): Promise<Record<string, unknown>> {
   const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/assign`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },

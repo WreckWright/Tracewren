@@ -145,31 +145,33 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         isMobile
       )}
 
-      <Box
-        component="a"
-        href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          padding: "8px 12px",
-          borderRadius: 6,
-          textDecoration: "none",
-          color: "var(--text-secondary)",
-          fontSize: "15px",
-          fontWeight: 500,
-          transition: "all 150ms ease",
-          cursor: "pointer",
-        }}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-          <polyline points="14 2 14 8 20 8" />
-          <path d="m9 15 2 2 4-4" />
-        </svg>
-        <Text style={{ flex: 1, fontSize: "15px", fontWeight: 500 }}>Setup &amp; Onboarding</Text>
-        <Text size="12px" fw={600} c="dimmed" style={{ fontFamily: "var(--font-mono)" }}>7 Steps</Text>
-      </Box>
+      {!activeOrg?.onboardingCompletedAt && (
+        <Box
+          component="a"
+          href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "8px 12px",
+            borderRadius: 6,
+            textDecoration: "none",
+            color: "var(--text-secondary)",
+            fontSize: "15px",
+            fontWeight: 500,
+            transition: "all 150ms ease",
+            cursor: "pointer",
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <path d="m9 15 2 2 4-4" />
+          </svg>
+          <Text style={{ flex: 1, fontSize: "15px", fontWeight: 500 }}>Setup &amp; Onboarding</Text>
+          <Text size="12px" fw={600} c="dimmed" style={{ fontFamily: "var(--font-mono)" }}>7 Steps</Text>
+        </Box>
+      )}
 
       {/* LEVEL 2: PROGRAM SCOPES */}
       <Text size="11.5px" fw={700} c="dimmed" style={{ letterSpacing: "0.08em", textTransform: "uppercase", padding: "0 12px", marginTop: 8 }}>
@@ -255,7 +257,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         </Text>
         <Box
           component="a"
-          href={activeOrg ? `/api/v1/programs/${activeOrg.organizationSlug}/security.txt?contact=${encodeURIComponent(user?.email || "tahaasad709@gmail.com")}` : "#"}
+          href={activeOrg ? `/api/v1/programs/${activeOrg.organizationSlug}/security.txt${user?.email ? `?contact=${encodeURIComponent(user.email)}` : ""}` : "#"}
           target="_blank"
           style={{
             display: "flex",

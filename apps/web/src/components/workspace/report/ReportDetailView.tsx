@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
 import {
   ActionIcon,
   Badge,
@@ -15,6 +15,9 @@ import {
 } from "@mantine/core";
 import { ArrowLeftIcon, CopyIcon, GitCommitIcon, LockIcon } from "../icons";
 import { DiscussionMessageItem, ReportItem, TriageMemberItem, formatRole } from "../types";
+import { decryptArmoredOpenPgpText, isArmoredPgpMessage } from "@/lib/openpgp-v6";
+import { SafeMarkdown } from "@/components/SafeMarkdown";
+import { ReportDecryptPanel } from "./ReportDecryptPanel";
 import { ReportOverviewTab } from "./tabs/ReportOverviewTab";
 import { Phase1IntakeAuditTab } from "./tabs/Phase1IntakeAuditTab";
 import { ReportEvidenceTab } from "./tabs/ReportEvidenceTab";
@@ -86,6 +89,68 @@ export function ReportDetailView({
   triageMembers = [],
   onAssignDefender,
 }: ReportDetailViewProps) {
+  const [decryptedByReport, setDecryptedByReport] = useState<
+    Record<string, { title: string; summary: string; messages: Record<string, string> }>
+  >({});
+  const [unlocking, setUnlocking] = useState(false);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
+
+  const hasEncryptedPayload =
+    isArmoredPgpMessage(activeReport.title) ||
+    isArmoredPgpMessage(activeReport.summary) ||
+    reportDiscussions.some((m) => isArmoredPgpMessage(m.content));
+
+  const decryptedEntry = decryptedByReport[activeReport.id];
+  const isUnlocked = !hasEncryptedPayload || Boolean(decryptedEntry);
+  const displayTitle = decryptedEntry?.title ?? activeReport.title;
+  const displaySummary = decryptedEntry?.summary ?? activeReport.summary;
+
+  const displayDiscussions = useMemo(() => {
+    if (!decryptedEntry?.messages) return reportDiscussions;
+    return reportDiscussions.map((m) =>
+      decryptedEntry.messages[m.id] ? { ...m, content: decryptedEntry.messages[m.id] } : m,
+    );
+  }, [reportDiscussions, decryptedEntry]);
+
+  const handleUnlockReport = async (privateKeyArmored: string, passphrase: string) => {
+    setUnlocking(true);
+    setDecryptError(null);
+    try {
+      const nextTitle = isArmoredPgpMessage(activeReport.title)
+        ? await decryptArmoredOpenPgpText({
+            armoredMessage: activeReport.title,
+            privateKeyArmored,
+            passphrase,
+          })
+        : activeReport.title;
+      const nextSummary = isArmoredPgpMessage(activeReport.summary)
+        ? await decryptArmoredOpenPgpText({
+            armoredMessage: activeReport.summary,
+            privateKeyArmored,
+            passphrase,
+          })
+        : activeReport.summary;
+      const nextMessages: Record<string, string> = {};
+      for (const msg of reportDiscussions) {
+        if (isArmoredPgpMessage(msg.content)) {
+          nextMessages[msg.id] = await decryptArmoredOpenPgpText({
+            armoredMessage: msg.content,
+            privateKeyArmored,
+            passphrase,
+          });
+        }
+      }
+      setDecryptedByReport((prev) => ({
+        ...prev,
+        [activeReport.id]: { title: nextTitle, summary: nextSummary, messages: nextMessages },
+      }));
+    } catch (err: unknown) {
+      setDecryptError(err instanceof Error ? err.message : "Could not decrypt OpenPGP v6 payload with that key/passphrase.");
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   return (
     <>
       <Box px={{ base: "md", md: 32 }} pt={{ base: "md", md: 24 }}>
@@ -161,13 +226,17 @@ export function ReportDetailView({
             </Text>
             <Divider orientation="vertical" style={{ height: 14 }} />
             <Group gap={4}>
-              <LockIcon size={12} color="#2E7D32" />
-              <Text size="xs" fw={600} style={{ color: "#2E7D32" }}>
-                Unlocked on this device
+              <LockIcon size={12} color={isUnlocked ? "#2E7D32" : "#B45309"} />
+              <Text size="xs" fw={600} style={{ color: isUnlocked ? "#2E7D32" : "#B45309" }}>
+                {isUnlocked ? "Unlocked on this device" : "Encrypted (Unlock required)"}
               </Text>
             </Group>
           </Group>
         </Group>
+
+        {hasEncryptedPayload && !decryptedEntry && (
+          <ReportDecryptPanel onUnlock={handleUnlockReport} unlocking={unlocking} error={decryptError} />
+        )}
 
         {/* Main Headline */}
         <Text
@@ -182,11 +251,17 @@ export function ReportDetailView({
             color: "var(--text-primary)",
           }}
         >
-          {activeReport.title}
+          {isArmoredPgpMessage(displayTitle) ? "[Encrypted Title — Unlock with OpenPGP v6 Key]" : displayTitle}
         </Text>
-        <Text size="sm" c="dimmed" style={{ maxWidth: 840, lineHeight: 1.5 }} mb={18}>
-          {activeReport.summary}
-        </Text>
+        <Box style={{ maxWidth: 840, lineHeight: 1.5 }} mb={18}>
+          {isArmoredPgpMessage(displaySummary) ? (
+            <Text size="sm" c="dimmed">
+              Encrypted OpenPGP v6 report payload. Provide your private key above to decrypt locally.
+            </Text>
+          ) : (
+            <SafeMarkdown content={displaySummary} />
+          )}
+        </Box>
 
         {/* Action Row */}
         <Group justify="space-between" align="center" wrap="wrap" gap="md" mb={18}>
@@ -334,7 +409,7 @@ export function ReportDetailView({
         ) : activeTab === "conversation" ? (
           <ReportDiscussionsTab
             selectedReportId={selectedReportId}
-            reportDiscussions={reportDiscussions}
+            reportDiscussions={displayDiscussions}
             discussionLane={discussionLane}
             onDiscussionLaneChange={onDiscussionLaneChange}
             socketLatency={socketLatency}

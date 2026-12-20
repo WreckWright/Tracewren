@@ -4,12 +4,6 @@ import {
   TriageMemberItem,
   DiscussionMessageItem,
 } from "./types";
-import {
-  INITIAL_PROGRAMS,
-  INITIAL_REPORTS,
-  INITIAL_TRIAGE_MEMBERS,
-  INITIAL_DISCUSSIONS,
-} from "./mock-data";
 
 import { GithubConnectionState } from "./github/types";
 
@@ -28,7 +22,7 @@ export function getTenantStorageKey(baseKey: string, orgId?: string | null): str
 
 export function loadSavedPrograms(orgId?: string | null): ProgramItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_PROGRAMS : [];
+    return [];
   }
   try {
     // Purge legacy non-tenanted global key if present to prevent cross-tenant contamination
@@ -43,9 +37,9 @@ export function loadSavedPrograms(orgId?: string | null): ProgramItem[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_PROGRAMS : [];
+  return [];
 }
 
 export function savePrograms(items: ProgramItem[], orgId?: string | null): void {
@@ -60,7 +54,7 @@ export function savePrograms(items: ProgramItem[], orgId?: string | null): void 
 
 export function loadSavedReports(orgId?: string | null): ReportItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_REPORTS : [];
+    return [];
   }
   try {
     const key = getTenantStorageKey(STORAGE_KEYS.REPORTS, orgId);
@@ -70,9 +64,9 @@ export function loadSavedReports(orgId?: string | null): ReportItem[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_REPORTS : [];
+  return [];
 }
 
 export function saveReports(items: ReportItem[], orgId?: string | null): void {
@@ -87,7 +81,7 @@ export function saveReports(items: ReportItem[], orgId?: string | null): void {
 
 export function loadSavedMembers(orgId?: string | null): TriageMemberItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_TRIAGE_MEMBERS : [];
+    return [];
   }
   try {
     const key = getTenantStorageKey(STORAGE_KEYS.TRIAGE_MEMBERS, orgId);
@@ -97,9 +91,9 @@ export function loadSavedMembers(orgId?: string | null): TriageMemberItem[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_TRIAGE_MEMBERS : [];
+  return [];
 }
 
 export function saveMembers(items: TriageMemberItem[], orgId?: string | null): void {
@@ -114,7 +108,7 @@ export function saveMembers(items: TriageMemberItem[], orgId?: string | null): v
 
 export function loadSavedDiscussions(orgId?: string | null): DiscussionMessageItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_DISCUSSIONS : [];
+    return [];
   }
   try {
     const key = getTenantStorageKey(STORAGE_KEYS.DISCUSSIONS, orgId);
@@ -134,9 +128,9 @@ export function loadSavedDiscussions(orgId?: string | null): DiscussionMessageIt
       }
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_DISCUSSIONS : [];
+  return [];
 }
 
 export function saveDiscussions(items: DiscussionMessageItem[], orgId?: string | null): void {
@@ -170,21 +164,21 @@ export async function fetchServerPrograms(
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
-        return data.map((d: any) => ({
-          id: d.id || `prog-${d.slug}`,
-          name: d.name || d.slug,
-          slug: d.slug,
+        return data.map((d: Record<string, unknown>) => ({
+          id: (d.id as string) || `prog-${String(d.slug)}`,
+          name: (d.name as string) || String(d.slug),
+          slug: String(d.slug),
           visibility: d.visibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
           inScope:
             Array.isArray(d.inScope) && d.inScope.length > 0
-              ? d.inScope
-              : [`https://${d.slug}.caulvyn.com/*`, `api.${d.slug}.caulvyn.com`],
+              ? (d.inScope as string[])
+              : [`https://${String(d.slug)}.caulvyn.com/*`, `api.${String(d.slug)}.caulvyn.com`],
           outOfScope: ["Third-party integrations", "Denial of service testing"],
-          safeHarborPolicy: d.policyMarkdown || "Standard safe harbor terms applied.",
-          activeReportsCount: d.activeReportsCount || 0,
-          defendersCount: d.defendersCount || 1,
-          rfc9116Url: `/api/v1/programs/${d.slug}/security.txt`,
-          createdAt: d.createdAt ? new Date(d.createdAt).toLocaleDateString() : "Active",
+          safeHarborPolicy: (d.policyMarkdown as string) || "Standard safe harbor terms applied.",
+          activeReportsCount: Number(d.activeReportsCount) || 0,
+          defendersCount: Number(d.defendersCount) || 1,
+          rfc9116Url: `/api/v1/programs/${String(d.slug)}/security.txt`,
+          createdAt: d.createdAt ? new Date(String(d.createdAt)).toLocaleDateString() : "Active",
         }));
       }
     }
@@ -289,7 +283,9 @@ export function saveGithubConnection(conn: GithubConnectionState | null, orgId?:
     if (!conn) {
       localStorage.removeItem(key);
     } else {
-      localStorage.setItem(key, JSON.stringify(conn));
+      // Never persist raw GitHub Personal Access Tokens into localStorage
+      const { token: _redactedToken, ...safeConn } = conn;
+      localStorage.setItem(key, JSON.stringify({ ...safeConn, token: "" }));
     }
   } catch {
     // Ignore storage quota errors
@@ -362,11 +358,11 @@ export async function postServerDiscussion(
   return null;
 }
 
-export async function fetchServerRemediation(reportId: string): Promise<any> {
+export async function fetchServerRemediation(reportId: string): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, { credentials: "include" });
     if (res.ok) {
-      return await res.json();
+      return (await res.json()) as Record<string, unknown>;
     }
   } catch {
     // Offline fallback
@@ -376,8 +372,8 @@ export async function fetchServerRemediation(reportId: string): Promise<any> {
 
 export async function postServerRemediation(
   reportId: string,
-  data: any
-): Promise<any> {
+  data: Record<string, unknown>
+): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, {
       method: "POST",
@@ -386,7 +382,7 @@ export async function postServerRemediation(
       body: JSON.stringify(data),
     });
     if (res.ok) {
-      const json = await res.json();
+      const json = (await res.json()) as { remediation?: Record<string, unknown> };
       return json?.remediation || null;
     }
   } catch {
@@ -397,8 +393,8 @@ export async function postServerRemediation(
 
 export async function recordServerRetest(
   reportId: string,
-  data: any
-): Promise<any> {
+  data: Record<string, unknown>
+): Promise<Record<string, unknown> | null> {
   try {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/retest`, {
       method: "POST",
@@ -407,7 +403,7 @@ export async function recordServerRetest(
       body: JSON.stringify(data),
     });
     if (res.ok) {
-      const json = await res.json();
+      const json = (await res.json()) as { retest?: Record<string, unknown> };
       return json?.retest || null;
     }
   } catch {

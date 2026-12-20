@@ -40,7 +40,7 @@ export function RecordInternalVerificationModal({
 }: RecordInternalVerificationModalProps) {
   const [outcome, setOutcome] = useState<string>("PASS");
   const [environment, setEnvironment] = useState<string>("Production (v0.8.4)");
-  const [testerName, setTesterName] = useState<string>("Taha Asadullah (Lead Defender)");
+  const [testerName, setTesterName] = useState<string>("");
   const [notes, setNotes] = useState<string>(
     "Executed verification test against authenticated tenant endpoints. Verified boundary enforcement and patched vector. All acceptance criteria PASSED."
   );

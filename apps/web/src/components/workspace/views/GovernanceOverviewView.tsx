@@ -1,16 +1,19 @@
+"use client";
+
 import React from "react";
 import {
   Badge,
   Box,
   Button,
-  Card,
+  Grid,
   Group,
-  SimpleGrid,
+  Paper,
   Stack,
   Text,
 } from "@mantine/core";
 import { Membership, ProgramItem, ReportItem, TriageMemberItem, formatRole } from "../types";
-import { ShieldIcon, KeyIcon, LockIcon, ArrowRightIcon } from "../icons";
+import { ArrowRightIcon } from "../icons";
+import { OverviewStatCards } from "./OverviewStatCards";
 
 interface GovernanceOverviewViewProps {
   activeOrg?: Membership;
@@ -22,6 +25,7 @@ interface GovernanceOverviewViewProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   setViewMode: (mode: any) => void;
   onSelectProgramReports?: (programSlug: string) => void;
+  onInspectReport?: (reportId: string) => void;
 }
 
 export const GovernanceOverviewView: React.FC<GovernanceOverviewViewProps> = ({
@@ -33,270 +37,374 @@ export const GovernanceOverviewView: React.FC<GovernanceOverviewViewProps> = ({
   setInviteMemberOpen,
   setViewMode,
   onSelectProgramReports,
+  onInspectReport,
 }) => {
-  const totalDefenders = triageMembers?.length || programsList.reduce((acc, p) => acc + (p.defendersCount || 0), 0) || 1;
-  const totalReportsCount = reportsList && reportsList.length > 0
-    ? reportsList.length
-    : programsList.reduce((acc, p) => acc + (p.activeReportsCount || 0), 0);
+  const totalDefenders =
+    triageMembers?.length ||
+    programsList.reduce((acc, p) => acc + (p.defendersCount || 0), 0) ||
+    1;
+  const totalReportsCount =
+    reportsList.length > 0
+      ? reportsList.length
+      : programsList.reduce((acc, p) => acc + (p.activeReportsCount || 0), 0);
+
+  const openReportsCount = reportsList.filter(
+    (r) => r.status !== "Resolved",
+  ).length;
+  const retestCount = reportsList.filter(
+    (r) => r.status === "Retest pending",
+  ).length;
+  const criticalHighCount = reportsList.filter(
+    (r) => r.severity === "Critical" || r.severity === "High",
+  ).length;
+
+  const recentReports = reportsList.slice(0, 6);
 
   const getScopeCount = (slug: string, activeCount?: number) => {
     const fromList = reportsList?.filter((r) => r.programSlug === slug).length || 0;
     return Math.max(fromList, activeCount || 0);
   };
+
   return (
     <Box px={{ base: "md", md: 32 }} py={{ base: "md", md: 28 }}>
-      <Stack gap="xl">
+      <Stack gap="lg">
         {/* Executive Header */}
-        <Box>
-          <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
-            <Box>
-              <Group gap="xs" align="center" mb={4}>
-                <Text
-                  component="h1"
-                  style={{
-                    fontFamily: "var(--font-heading)",
-                    fontSize: "1.75rem",
-                    fontWeight: 800,
-                    color: "var(--text-primary)",
-                    margin: 0,
-                  }}
-                >
-                  {activeOrg?.organizationName || "Northstar Labs"}
-                </Text>
-                <Badge variant="light" color="teal" size="md">
-                  {formatRole(activeOrg?.role)}
-                </Badge>
-              </Group>
-              <Text size="sm" c="dimmed" style={{ maxWidth: 680 }}>
-                Managing in-house disclosure programs, vulnerability reports, designated triage members, and dual-lane encrypted discussions.
+        <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
+          <Box>
+            <Group gap="xs" align="center" mb={4}>
+              <Text
+                component="h1"
+                style={{
+                  fontFamily: "var(--font-heading)",
+                  fontWeight: 800,
+                  color: "var(--text-primary)",
+                  margin: 0,
+                }}
+              >
+                {activeOrg?.organizationName || "Workspace Overview"}
               </Text>
-            </Box>
-
-            <Group gap="xs">
-              <Button
-                component="a"
-                href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
-                variant="outline"
+              <Badge
+                variant="light"
                 size="sm"
-                color="teal"
+                styles={{
+                  root: {
+                    backgroundColor: "rgba(161, 206, 197, 0.34)",
+                    color: "var(--color-primary)",
+                  },
+                }}
               >
-                Setup Wizard (7 Steps)
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                color="gray"
-                onClick={() => setCreateProgOpen(true)}
-              >
-                + New Program Scope
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                color="gray"
-                onClick={() => setInviteMemberOpen(true)}
-              >
-                + Invite Triage Member
-              </Button>
-              <Button
-                color="teal"
-                size="sm"
-                style={{ backgroundColor: "var(--color-primary, #0B2E22)", color: "#FFFFFF" }}
-                onClick={() => setViewMode("reports")}
-                rightSection={<ArrowRightIcon size={14} color="#FFFFFF" />}
-              >
-                View Reports Queue ({totalReportsCount})
-              </Button>
+                {formatRole(activeOrg?.role)}
+              </Badge>
             </Group>
-          </Group>
-        </Box>
-
-        {/* Perimeter Health & Cryptographic Governance Grid */}
-        <Box>
-          <Text size="xs" fw={700} c="dimmed" style={{ letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 10 }}>
-            PERIMETER & CRYPTOGRAPHIC HEALTH
-          </Text>
-          <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
-            <Card p="md" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
-              <Group justify="space-between" align="flex-start" mb={8}>
-                <Box style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(11,46,34,0.08)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--heading-accent)" }}>
-                  <ShieldIcon size={18} />
-                </Box>
-                <Badge size="xs" color="teal" variant="light">RFC 9116 Active</Badge>
-              </Group>
-              <Text size="xs" c="dimmed">Security.txt Policy</Text>
-              <Text size="lg" fw={800} style={{ color: "var(--text-primary)" }}>Valid & Hosted</Text>
-              <Text size="11px" c="dimmed" mt={4}>Published on /.well-known/</Text>
-            </Card>
-
-            <Card p="md" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
-              <Group justify="space-between" align="flex-start" mb={8}>
-                <Box style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(11,46,34,0.08)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--heading-accent)" }}>
-                  <KeyIcon size={18} />
-                </Box>
-                <Badge size="xs" color="teal" variant="light">Curve25519</Badge>
-              </Group>
-              <Text size="xs" c="dimmed">Active Defenders</Text>
-              <Text size="lg" fw={800} style={{ color: "var(--text-primary)" }}>{totalDefenders} Keys Registered</Text>
-              <Text size="11px" c="dimmed" mt={4}>Dual-lane encryption ready</Text>
-            </Card>
-
-            <Card p="md" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
-              <Group justify="space-between" align="flex-start" mb={8}>
-                <Box style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(11,46,34,0.08)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--heading-accent)" }}>
-                  <LockIcon size={18} />
-                </Box>
-                <Badge size="xs" color="blue" variant="light">FR-8.4</Badge>
-              </Group>
-              <Text size="xs" c="dimmed">Tenant DB Quota</Text>
-              <Text size="lg" fw={800} style={{ color: "var(--text-primary)" }}>1.42 / 20.0 MiB</Text>
-              <Text size="11px" c="teal" mt={4}>7.1% Used · 93% Headroom</Text>
-            </Card>
-
-            <Card p="md" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
-              <Group justify="space-between" align="flex-start" mb={8}>
-                <Box style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: "rgba(11,46,34,0.08)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--heading-accent)" }}>
-                  <ShieldIcon size={18} />
-                </Box>
-                <Badge size="xs" color="teal" variant="filled">Unlocked</Badge>
-              </Group>
-              <Text size="xs" c="dimmed">Client-Side Vault</Text>
-              <Text size="lg" fw={800} style={{ color: "var(--text-primary)" }}>Active Session</Text>
-              <Text size="11px" c="dimmed" mt={4}>Local WebCrypto unlocked</Text>
-            </Card>
-          </SimpleGrid>
-        </Box>
-
-        {/* In-House Programs Grid */}
-        <Box>
-          <Group justify="space-between" align="center" mb="sm">
-            <Text size="xs" fw={700} c="dimmed" style={{ letterSpacing: "0.1em", textTransform: "uppercase" }}>
-              ACTIVE IN-HOUSE DISCLOSURE PROGRAMS ({programsList.length})
+            <Text size="sm" c="dimmed" style={{ maxWidth: 640 }}>
+              Real-time triage queue, disclosure scopes, and cryptographic perimeter status.
             </Text>
+          </Box>
+
+          <Group gap="xs">
             <Button
-              variant="subtle"
-              size="xs"
-              color="teal"
-              onClick={() => setViewMode("programs")}
-              rightSection={<ArrowRightIcon size={12} />}
+              variant="default"
+              size="sm"
+              onClick={() => setInviteMemberOpen(true)}
             >
-              Manage all programs
+              + Invite Defender
+            </Button>
+            <Button
+              size="sm"
+              style={{ backgroundColor: "var(--color-primary)", color: "#FFFFFF" }}
+              onClick={() => setViewMode("reports")}
+              rightSection={<ArrowRightIcon size={14} color="#FFFFFF" />}
+            >
+              Reports Queue ({totalReportsCount})
             </Button>
           </Group>
+        </Group>
 
-          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-            {programsList.map((p) => (
-              <Card key={p.id} p="lg" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
-                <Group justify="space-between" align="flex-start" mb="xs">
-                  <Box
-                    style={{ cursor: "pointer" }}
-                    onClick={() => {
-                      if (onSelectProgramReports) {
-                        onSelectProgramReports(p.slug);
-                      } else {
-                        setViewMode("reports");
-                      }
-                    }}
-                  >
-                    <Text fw={700} size="sm" style={{ color: "var(--text-primary)" }}>{p.name}</Text>
-                    <Text size="11px" ff="monospace" c="dimmed">scope: {p.slug}</Text>
-                  </Box>
-                  <Badge size="xs" variant={p.visibility === "PUBLIC" ? "light" : "outline"} color={p.visibility === "PUBLIC" ? "teal" : "gray"}>
-                    {p.visibility}
-                  </Badge>
-                </Group>
+        {/* Executive KPI Stats Grid */}
+        <OverviewStatCards
+          openReportsCount={openReportsCount}
+          totalReportsCount={totalReportsCount}
+          retestCount={retestCount}
+          criticalHighCount={criticalHighCount}
+          programsCount={programsList.length}
+          totalDefenders={totalDefenders}
+          onNavigate={(view) => setViewMode(view)}
+        />
 
-                <Text size="xs" c="dimmed" mb="sm" lineClamp={2}>
-                  {p.safeHarborPolicy}
+        {/* Two-Column Dashboard Body: Recent Reports (Left) + Programs & Perimeter (Right) */}
+        <Grid gap="md" align="flex-start">
+          {/* Left: Recent Vulnerability Reports */}
+          <Grid.Col span={{ base: 12, lg: 7 }}>
+            <Paper
+              radius="md"
+              style={{
+                backgroundColor: "var(--surface-card)",
+                border: "1px solid var(--border-contrast)",
+                overflow: "hidden",
+              }}
+            >
+              <Group
+                justify="space-between"
+                align="center"
+                px="md"
+                py="sm"
+                style={{
+                  borderBottom: "1px solid var(--border-subtle)",
+                  backgroundColor: "var(--surface-subtle)",
+                }}
+              >
+                <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
+                  Recent Vulnerability Reports
                 </Text>
+                <Button
+                  variant="subtle"
+                  size="xs"
+                  color="teal"
+                  onClick={() => setViewMode("reports")}
+                  rightSection={<ArrowRightIcon size={12} />}
+                >
+                  View all
+                </Button>
+              </Group>
 
-                <Box mb="md">
-                  <Text size="10px" fw={700} c="dimmed" style={{ textTransform: "uppercase", marginBottom: 4 }}>In-Scope Targets:</Text>
-                  <Group gap={4}>
-                    {p.inScope.slice(0, 3).map((target) => (
-                      <Badge
-                        key={target}
-                        size="xs"
-                        variant="outline"
-                        color="gray"
-                        style={{ textTransform: "none", fontSize: "10px", cursor: "pointer" }}
+              {recentReports.length === 0 ? (
+                <Box p="xl" style={{ textAlign: "center" }}>
+                  <Text size="sm" fw={600} style={{ color: "var(--text-secondary)" }}>
+                    No vulnerability reports submitted yet
+                  </Text>
+                  <Text size="xs" c="dimmed" mt={4}>
+                    Incoming researcher reports and internal intakes will appear here.
+                  </Text>
+                </Box>
+              ) : (
+                <Box>
+                  {recentReports.map((r, idx) => {
+                    const isLast = idx === recentReports.length - 1;
+                    return (
+                      <button
+                        key={(r as ReportItem & { uuid?: string }).uuid || r.id}
+                        type="button"
+                        onClick={() => {
+                          if (onInspectReport) {
+                            onInspectReport(r.id);
+                          } else {
+                            setViewMode("reports");
+                          }
+                        }}
+                        style={{
+                          width: "100%",
+                          display: "block",
+                          textAlign: "left",
+                          padding: "12px 16px",
+                          background: "transparent",
+                          border: "none",
+                          borderBottom: isLast ? "none" : "1px solid var(--border-subtle)",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <Group justify="space-between" align="center" wrap="nowrap" gap="sm">
+                          <Box style={{ flex: 1, minWidth: 0 }}>
+                            <Group gap={8} align="center" wrap="nowrap">
+                              <Text
+                                size="xs"
+                                fw={700}
+                                ff="monospace"
+                                style={{ color: "var(--color-primary)", flexShrink: 0 }}
+                              >
+                                {r.reportId || r.id}
+                              </Text>
+                              <Text
+                                size="sm"
+                                fw={600}
+                                truncate
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {r.title}
+                              </Text>
+                            </Group>
+                            <Text size="xs" c="dimmed" truncate mt={2}>
+                              {r.programSlug} · {r.reporter || "Anonymous Researcher"}
+                            </Text>
+                          </Box>
+
+                          <Group gap={6} wrap="nowrap" style={{ flexShrink: 0 }}>
+                            <Badge
+                              size="xs"
+                              variant="filled"
+                              styles={{
+                                root: {
+                                  backgroundColor:
+                                    r.severity === "Critical"
+                                      ? "var(--accent-terracotta)"
+                                      : r.severity === "High"
+                                      ? "var(--accent-coral)"
+                                      : r.severity === "Medium"
+                                      ? "var(--accent-apricot)"
+                                      : "var(--accent-sage)",
+                                  color: r.severity === "Medium" ? "#4A2C11" : "#FFFFFF",
+                                },
+                              }}
+                            >
+                              {r.severity} {r.cvss.toFixed(1)}
+                            </Badge>
+                            <Badge
+                              size="xs"
+                              variant="light"
+                              visibleFrom="sm"
+                              styles={{
+                                root: {
+                                  backgroundColor:
+                                    r.status === "Retest pending"
+                                      ? "rgba(250, 195, 144, 0.34)"
+                                      : r.status === "Resolved"
+                                      ? "rgba(144, 171, 134, 0.28)"
+                                      : "rgba(161, 206, 197, 0.34)",
+                                  color:
+                                    r.status === "Retest pending"
+                                      ? "var(--accent-terracotta)"
+                                      : "var(--color-primary)",
+                                },
+                              }}
+                            >
+                              {r.status}
+                            </Badge>
+                          </Group>
+                        </Group>
+                      </button>
+                    );
+                  })}
+                </Box>
+              )}
+            </Paper>
+          </Grid.Col>
+
+          {/* Right: Disclosure Programs & Perimeter Status */}
+          <Grid.Col span={{ base: 12, lg: 5 }}>
+            <Paper
+              radius="md"
+              style={{
+                backgroundColor: "var(--surface-card)",
+                border: "1px solid var(--border-contrast)",
+                overflow: "hidden",
+              }}
+            >
+              <Group
+                justify="space-between"
+                align="center"
+                px="md"
+                py="sm"
+                style={{
+                  borderBottom: "1px solid var(--border-subtle)",
+                  backgroundColor: "var(--surface-subtle)",
+                }}
+              >
+                <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
+                  Disclosure Programs ({programsList.length})
+                </Text>
+                <Button
+                  variant="subtle"
+                  size="xs"
+                  color="teal"
+                  onClick={() => setCreateProgOpen(true)}
+                >
+                  + New Scope
+                </Button>
+              </Group>
+
+              {programsList.length === 0 ? (
+                <Box p="xl" style={{ textAlign: "center" }}>
+                  <Text size="sm" c="dimmed">
+                    No disclosure scopes created yet.
+                  </Text>
+                </Box>
+              ) : (
+                <Box>
+                  {programsList.map((p, idx) => {
+                    const isLast = idx === programsList.length - 1;
+                    const count = getScopeCount(p.slug, p.activeReportsCount);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
                         onClick={() => {
                           if (onSelectProgramReports) {
                             onSelectProgramReports(p.slug);
+                          } else {
+                            setViewMode("reports");
                           }
                         }}
+                        style={{
+                          width: "100%",
+                          display: "block",
+                          textAlign: "left",
+                          padding: "12px 16px",
+                          background: "transparent",
+                          border: "none",
+                          borderBottom: isLast ? "none" : "1px solid var(--border-subtle)",
+                          cursor: "pointer",
+                        }}
                       >
-                        {target}
-                      </Badge>
-                    ))}
-                    {p.inScope.length > 3 && (
-                      <Badge size="xs" variant="outline" color="gray" style={{ textTransform: "none", fontSize: "10px" }}>
-                        +{p.inScope.length - 3} more
-                      </Badge>
-                    )}
-                  </Group>
+                        <Group justify="space-between" align="center" wrap="nowrap" gap="sm">
+                          <Box style={{ flex: 1, minWidth: 0 }}>
+                            <Text size="sm" fw={600} truncate style={{ color: "var(--text-primary)" }}>
+                              {p.name}
+                            </Text>
+                            <Text size="xs" c="dimmed" truncate>
+                              /{p.slug} · {p.inScope.slice(0, 2).join(", ") || "Configured scope"}
+                            </Text>
+                          </Box>
+
+                          <Group gap={8} wrap="nowrap" style={{ flexShrink: 0 }}>
+                            <Badge
+                              size="xs"
+                              variant="light"
+                              styles={{
+                                root: {
+                                  backgroundColor:
+                                    p.visibility === "PUBLIC"
+                                      ? "rgba(74, 157, 147, 0.16)"
+                                      : "var(--accent-slate-bg)",
+                                  color:
+                                    p.visibility === "PUBLIC"
+                                      ? "var(--color-primary)"
+                                      : "var(--accent-slate-text)",
+                                },
+                              }}
+                            >
+                              {p.visibility}
+                            </Badge>
+                            <Text size="xs" fw={700} style={{ color: "var(--text-secondary)" }}>
+                              {count}
+                            </Text>
+                          </Group>
+                        </Group>
+                      </button>
+                    );
+                  })}
                 </Box>
+              )}
 
-                <Group justify="space-between" align="center" pt="xs" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-                  <Group gap="md">
-                    <Text
-                      size="11px"
-                      c="dimmed"
-                      style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        if (onSelectProgramReports) {
-                          onSelectProgramReports(p.slug);
-                        }
-                      }}
-                    >
-                      Scope Reports: <strong style={{ color: "var(--text-primary)" }}>{getScopeCount(p.slug, p.activeReportsCount)}</strong>
-                    </Text>
-                    <Text size="11px" c="dimmed">Defenders: <strong style={{ color: "var(--text-primary)" }}>{p.defendersCount}</strong></Text>
-                  </Group>
-                  <Button
-                    size="compact-xs"
-                    variant="light"
-                    color="teal"
-                    onClick={() => {
-                      if (onSelectProgramReports) {
-                        onSelectProgramReports(p.slug);
-                      } else {
-                        setViewMode("reports");
-                      }
-                    }}
-                    rightSection={<ArrowRightIcon size={12} />}
-                  >
-                    View Scope Reports ({getScopeCount(p.slug, p.activeReportsCount)})
-                  </Button>
-                </Group>
-              </Card>
-            ))}
-
-            <Card
-              p="lg"
-              radius="md"
-              style={{
-                backgroundColor: "var(--surface-subtle)",
-                border: "1px dashed var(--border-contrast)",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-                minHeight: 180,
-              }}
-              onClick={() => setCreateProgOpen(true)}
-            >
-              <Box style={{ width: 36, height: 36, borderRadius: "50%", backgroundColor: "var(--surface-card)", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 8 }}>
-                <Text size="lg" fw={600} style={{ color: "var(--heading-accent)" }}>+</Text>
-              </Box>
-              <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>Create New Disclosure Scope</Text>
-              <Text size="xs" c="dimmed" mt={2} ta="center" maw={260}>
-                Publish a dedicated RFC 9116 scope with independent safe harbor and triage assignment.
-              </Text>
-            </Card>
-          </SimpleGrid>
-        </Box>
+              {/* Compact Perimeter Status Footer */}
+              <Group
+                justify="space-between"
+                align="center"
+                px="md"
+                py={10}
+                style={{
+                  borderTop: "1px solid var(--border-subtle)",
+                  backgroundColor: "var(--surface-subtle)",
+                }}
+              >
+                <Text size="xs" c="dimmed">
+                  Security.txt Hosted · Vault Active
+                </Text>
+                <Text size="xs" fw={600} style={{ color: "var(--accent-teal)" }}>
+                  1.42 / 20.0 MiB
+                </Text>
+              </Group>
+            </Paper>
+          </Grid.Col>
+        </Grid>
       </Stack>
     </Box>
   );

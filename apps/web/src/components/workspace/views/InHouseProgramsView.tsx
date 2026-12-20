@@ -9,14 +9,14 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import { ProgramItem, ReportItem } from "../types";
+import { ProgramItem, ReportItem, ViewMode } from "../types";
 import { ArrowRightIcon } from "../icons";
 
 interface InHouseProgramsViewProps {
   programsList: ProgramItem[];
   reportsList?: ReportItem[];
   setCreateProgOpen: (open: boolean) => void;
-  setViewMode: (mode: any) => void;
+  setViewMode: (mode: ViewMode) => void;
   onSelectProgramReports?: (programSlug: string) => void;
 }
 

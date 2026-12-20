@@ -174,7 +174,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
               <Text size="11px" c="dimmed" mb={4}>
                 Original test — expected
               </Text>
-              <Text size="xl" fw={700} style={{ color: "#16654C" }}>
+              <Text size="xl" fw={700} style={{ color: "var(--heading-accent)" }}>
                 403 Forbidden
               </Text>
               <Text size="xs" c="dimmed" mt={4}>

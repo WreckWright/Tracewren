@@ -2,8 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { Box, Loader, Stack, Text } from "@mantine/core";
+import {
+  clearCachedAuthUser,
+  setCachedAuthUser,
+} from "@/lib/auth-session-cache";
 
-// Workspace Types & Mock Data
+// Workspace Types
 import {
   DiscussionMessageItem,
   Membership,
@@ -14,10 +18,6 @@ import {
   ViewMode,
   formatRole,
 } from "@/components/workspace/types";
-import {
-  INITIAL_VERIFIED_COMMIT_DATA,
-  DEMO_USER_SESSION,
-} from "@/components/workspace/mock-data";
 import {
   loadSavedPrograms,
   savePrograms,
@@ -30,6 +30,7 @@ import {
   loadGithubConnection,
   createReportOnServer,
   syncServerTenantState,
+  fetchServerReports,
   fetchServerDiscussions,
   postServerDiscussion,
   fetchServerRemediation,
@@ -50,23 +51,22 @@ import {
   createFallbackIngestedReport,
 } from "@/components/workspace/workspace-actions";
 
-// Workspace Navigation Shell
+// Workspace Navigation Shell & Viewport
 import { WorkspaceHeader } from "@/components/workspace/WorkspaceHeader";
+import { GitHubCommitData } from "@/components/workspace/report/tabs/ReportRemediationTab";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
-
-// Primary Views
-import { GovernanceOverviewView } from "@/components/workspace/views/GovernanceOverviewView";
-import { WorkspacesDirectoryView } from "@/components/workspace/views/WorkspacesDirectoryView";
-import { InHouseProgramsView } from "@/components/workspace/views/InHouseProgramsView";
-import { ReportsQueueView } from "@/components/workspace/views/ReportsQueueView";
-import { TriageMembersView } from "@/components/workspace/views/TriageMembersView";
-import { DiscussionsDirectoryView } from "@/components/workspace/views/DiscussionsDirectoryView";
-import { ReportDetailView } from "@/components/workspace/report/ReportDetailView";
-import { CvssCalculatorPageView } from "@/components/workspace/views/CvssCalculatorPageView";
+import { WorkspaceViewport } from "@/components/workspace/WorkspaceViewport";
 
 // Dialog Modals Container
 import { WorkspaceModalsContainer } from "@/components/workspace/modals/WorkspaceModalsContainer";
 import { InviteResult } from "@/components/workspace/modals/InviteMemberModal";
+import {
+  generateSlugFromName,
+  mergeServerMembers,
+  mergeServerPrograms,
+  parseWorkspaceUrlParams,
+  resolveInitialOrgId,
+} from "./workspace-helpers";
 
 export default function WorkspacePage() {
   // Session & Identity State
@@ -118,7 +118,7 @@ export default function WorkspacePage() {
   const [repoName, setRepoName] = useState<string>("acme-cyber/core-api"), [commitSha, setCommitSha] = useState<string>("c4f92d8e01b7a2d3f4e5a6b7c8d9e0f1a2b3c4d5");
   const [targetBranch, setTargetBranch] = useState<string>("main"), [deploymentEnv, setDeploymentEnv] = useState<string>("Production");
   const [deployedVersion, setDeployedVersion] = useState<string>("v0.8.4"), [deployedAt, setDeployedAt] = useState<string>("19 Oct 2026, 14:00 UTC");
-  const [verifyingCommit, setVerifyingCommit] = useState<boolean>(false), [commitVerified, setCommitVerified] = useState<boolean>(true), [verifiedCommitData, setVerifiedCommitData] = useState<any>(INITIAL_VERIFIED_COMMIT_DATA);
+  const [verifyingCommit, setVerifyingCommit] = useState<boolean>(false), [commitVerified, setCommitVerified] = useState<boolean>(false), [verifiedCommitData, setVerifiedCommitData] = useState<GitHubCommitData | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null), [remediationFeedback, setRemediationFeedback] = useState<string | null>(null);
 
   // Real-Time Socket.io Discussion State
@@ -135,12 +135,14 @@ export default function WorkspacePage() {
   // Auto-slug generator for new workspace
   useEffect(() => {
     if (!slugManuallyEdited && newOrgName) {
-      const generated = newOrgName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 60);
-      setNewSlug(generated);
+      const generated = generateSlugFromName(newOrgName);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) setNewSlug(generated);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [newOrgName, slugManuallyEdited]);
 
@@ -151,42 +153,51 @@ export default function WorkspacePage() {
       if (res.ok) {
         const data = await res.json();
         setUser(data.user);
-        setMemberships(data.memberships || []);
-        if (data.memberships?.length > 0 && !activeOrgId) {
-          const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-          const paramOrg = urlParams?.get("orgId") || urlParams?.get("org");
-          const paramSlug = urlParams?.get("orgSlug");
-          const savedOrgId = typeof window !== "undefined" && data.user?.id ? localStorage.getItem(`bbt_active_org_${data.user.id}`) : null;
-          const matchedOrg = (paramOrg && data.memberships.find((m: any) => m.organizationId === paramOrg)) ||
-            (paramSlug && data.memberships.find((m: any) => m.organizationSlug === paramSlug)) ||
-            (savedOrgId && data.memberships.find((m: any) => m.organizationId === savedOrgId));
-          const targetOrgId = matchedOrg ? matchedOrg.organizationId : data.memberships[0].organizationId;
-          setActiveOrgId(targetOrgId);
-          if (typeof window !== "undefined" && data.user?.id) localStorage.setItem(`bbt_active_org_${data.user.id}`, targetOrgId);
+        if (data.user) setCachedAuthUser(data.user);
+        const serverMemberships: Membership[] = Array.isArray(data.memberships) ? data.memberships : [];
+        setMemberships(serverMemberships);
+        if (serverMemberships.length > 0 && !activeOrgId) {
+          const targetOrgId = resolveInitialOrgId(
+            serverMemberships,
+            data.user?.id,
+            typeof window !== "undefined" ? window.location.search : undefined,
+          );
+          if (targetOrgId) {
+            setActiveOrgId(targetOrgId);
+            if (typeof window !== "undefined" && data.user?.id) {
+              localStorage.setItem(`bbt_active_org_${data.user.id}`, targetOrgId);
+            }
+          }
         }
         setLoading(false);
         return;
       }
-
-      // Fail-closed: any non-200 auth check redirects immediately without rendering workspace
+      clearCachedAuthUser();
       window.location.replace("/auth/login");
-      return;
     } catch {
       window.location.replace("/auth/login");
-      return;
     }
   };
 
   useEffect(() => {
-    loadProfile();
-    if (typeof window !== "undefined") {
-      const p = new URLSearchParams(window.location.search);
-      const v = p.get("view");
-      if (v && ["dashboard", "workspaces", "programs", "reports", "cvss-calculator", "triage-members", "discussions", "report"].includes(v)) setViewMode(v as ViewMode);
-      if (p.get("report")) setSelectedReportId(p.get("report")!);
-      if (p.get("tab")) { setActiveTab(p.get("tab")!); setViewMode("report"); }
-      if (p.get("modal") === "master-key") setMasterKeyModalOpen(true);
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void loadProfile();
+      if (typeof window !== "undefined") {
+        const parsed = parseWorkspaceUrlParams(window.location.search);
+        if (parsed.viewMode) setViewMode(parsed.viewMode);
+        if (parsed.reportId) setSelectedReportId(parsed.reportId);
+        if (parsed.tab) {
+          setActiveTab(parsed.tab);
+          setViewMode("report");
+        }
+        if (parsed.openMasterKey) setMasterKeyModalOpen(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const activeOrg = memberships.find((m) => m.organizationId === activeOrgId) || memberships[0];
@@ -198,57 +209,47 @@ export default function WorkspacePage() {
 
   // Multi-Tenant Isolation Hydration (SRS §2 & Rule 20)
   useEffect(() => {
-    if (!activeOrgId && memberships.length > 0) {
-      setActiveOrgId(memberships[0].organizationId);
-      return;
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (!activeOrgId && memberships.length > 0) {
+        setActiveOrgId(memberships[0].organizationId);
+        return;
+      }
 
-    setSelectedProgramSlug(null);
+      setSelectedProgramSlug(null);
 
-    const savedConn = loadGithubConnection(currentOrgId);
-    if (savedConn?.selectedRepo) {
-      setRepoName(savedConn.selectedRepo);
-      if (savedConn.selectedBranch) setTargetBranch(savedConn.selectedBranch);
-    } else if (currentOrgSlug && currentOrgSlug !== "acme-cyber" && repoName === "acme-cyber/core-api") {
-      setRepoName(`${currentOrgSlug}/core-api`);
-    }
+      const savedConn = loadGithubConnection(currentOrgId);
+      if (savedConn?.selectedRepo) {
+        setRepoName(savedConn.selectedRepo);
+        if (savedConn.selectedBranch) setTargetBranch(savedConn.selectedBranch);
+      } else if (currentOrgSlug && currentOrgSlug !== "acme-cyber" && repoName === "acme-cyber/core-api") {
+        setRepoName(`${currentOrgSlug}/core-api`);
+      }
 
-    setProgramsList(loadSavedPrograms(currentOrgId));
-    const savedReps = loadSavedReports(currentOrgId);
-    setReportsList(savedReps);
-    if (savedReps.length > 0) setSelectedReportId((prev) => savedReps.some((r) => r.id === prev) ? prev : savedReps[0].id);
-    setTriageMembers(loadSavedMembers(currentOrgId));
-    setDiscussions(loadSavedDiscussions(currentOrgId));
+      setProgramsList(loadSavedPrograms(currentOrgId));
+      const savedReps = loadSavedReports(currentOrgId);
+      setReportsList(savedReps);
+      if (savedReps.length > 0) setSelectedReportId((prev) => savedReps.some((r) => r.id === prev) ? prev : savedReps[0].id);
+      setTriageMembers(loadSavedMembers(currentOrgId));
+      setDiscussions(loadSavedDiscussions(currentOrgId));
+    });
 
     syncServerTenantState(currentOrgId, currentOrgSlug, {
       onPrograms: (serverProgs) => {
         setProgramsList((prev) => {
-          if (currentOrgId !== "org-acme-cyber" && serverProgs.length > 0) {
-            savePrograms(serverProgs, currentOrgId);
-            return serverProgs;
-          }
-          const existing = new Set(prev.map((p) => p.slug));
-          const additions = serverProgs.filter((sp) => !existing.has(sp.slug));
-          if (additions.length === 0) return prev;
-          const merged = [...prev, ...additions];
-          savePrograms(merged, currentOrgId);
+          const merged = mergeServerPrograms(prev, serverProgs, currentOrgId);
+          if (merged !== prev) savePrograms(merged, currentOrgId);
           return merged;
         });
         if (serverProgs.length > 0) {
-          setIntakeProgramSlug((prev) => serverProgs.some((p) => p.slug === prev) ? prev : serverProgs[0].slug);
+          setIntakeProgramSlug((prev) => (serverProgs.some((p) => p.slug === prev) ? prev : serverProgs[0].slug));
         }
       },
       onDefenders: (serverDefs) => {
         setTriageMembers((prev) => {
-          if (currentOrgId !== "org-acme-cyber" && serverDefs.length > 0) {
-            saveMembers(serverDefs, currentOrgId);
-            return serverDefs;
-          }
-          const existing = new Set(prev.map((m) => m.email.toLowerCase()));
-          const additions = serverDefs.filter((d) => !existing.has(d.email.toLowerCase()));
-          if (additions.length === 0) return prev;
-          const merged = [...prev, ...additions];
-          saveMembers(merged, currentOrgId);
+          const merged = mergeServerMembers(prev, serverDefs, currentOrgId);
+          if (merged !== prev) saveMembers(merged, currentOrgId);
           return merged;
         });
       },
@@ -276,54 +277,95 @@ export default function WorkspacePage() {
         }
       },
     });
+    return () => {
+      cancelled = true;
+    };
   }, [activeOrgId, memberships, currentOrgId, currentOrgSlug]);
+
+  // Live background poll for incoming reports & status updates (for real-time notifications & queue)
+  useEffect(() => {
+    if (!currentOrgId) return;
+    let cancelled = false;
+    const interval = setInterval(() => {
+      fetchServerReports(currentOrgId, currentOrgSlug).then((serverReps) => {
+        if (cancelled || !Array.isArray(serverReps) || serverReps.length === 0) return;
+        setReportsList((prev) => {
+          saveReports(serverReps, currentOrgId);
+          return serverReps;
+        });
+      });
+    }, 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [currentOrgId, currentOrgSlug]);
 
   // Real-Time Database Hydration for Selected Report (Discussions & Remediation with 3s live polling)
   useEffect(() => {
     if (!selectedReportId) return;
 
+    let cancelled = false;
+    const targetReport = reportsList.find(
+      (r) => r.id === selectedReportId || r.reportId === selectedReportId,
+    );
+    const targetDisplayId = targetReport?.id || selectedReportId;
+    const targetUuid = targetReport?.uuid;
+    const apiReportId = targetUuid || selectedReportId;
+
     const pollReportData = () => {
-      fetchServerDiscussions(selectedReportId).then((serverMsgs) => {
-        if (serverMsgs && serverMsgs.length > 0) {
+      fetchServerDiscussions(apiReportId).then((serverMsgs) => {
+        if (cancelled) return;
+        if (Array.isArray(serverMsgs)) {
           setDiscussions((prev) => {
-            const msgMap = new Map<string, DiscussionMessageItem>();
-            for (const sm of serverMsgs) {
-              msgMap.set(sm.id, { ...sm, reportId: selectedReportId });
-            }
-            for (const pm of prev) {
-              if (!msgMap.has(pm.id)) msgMap.set(pm.id, pm);
-            }
-            const merged = Array.from(msgMap.values());
+            const otherReportMsgs = prev.filter((pm) => {
+              const pmUuid = (pm as DiscussionMessageItem & { reportUuid?: string }).reportUuid;
+              if (targetUuid && pmUuid) {
+                return pmUuid !== targetUuid;
+              }
+              return pm.reportId !== targetDisplayId && pm.reportId !== selectedReportId;
+            });
+            const normalizedServer = serverMsgs.map((sm) => ({
+              ...sm,
+              reportId: targetDisplayId,
+              reportUuid: targetUuid || (sm as DiscussionMessageItem & { reportUuid?: string }).reportUuid,
+            }));
+            const merged = [...otherReportMsgs, ...normalizedServer];
             saveDiscussions(merged, currentOrgId);
             return merged;
           });
         }
       });
-      fetchServerRemediation(selectedReportId).then((rem) => {
+      fetchServerRemediation(apiReportId).then((rem) => {
+        if (cancelled) return;
         if (rem) {
-          if (rem.attemptNo) setRemediationAttempt(rem.attemptNo);
-          if (rem.status) {
+          if (typeof rem.attemptNo === "number") setRemediationAttempt(rem.attemptNo);
+          if (typeof rem.status === "string") {
             setRemediationState(
               rem.status === "DEPLOYED" ? "RETEST_PENDING" :
               rem.status === "VERIFIED" ? "VERIFIED_RESEARCHER" :
               rem.status === "PROPOSED" ? "FIX_PROPOSED" : "ACCEPTED"
             );
           }
-          if (rem.commitSha) setCommitSha(rem.commitSha);
-          if (rem.targetBranch) setTargetBranch(rem.targetBranch);
-          if (rem.deploymentEnv) setDeploymentEnv(rem.deploymentEnv);
-          if (rem.deployedVersion) setDeployedVersion(rem.deployedVersion);
+          if (typeof rem.commitSha === "string") setCommitSha(rem.commitSha);
+          if (typeof rem.targetBranch === "string") setTargetBranch(rem.targetBranch);
+          if (typeof rem.deploymentEnv === "string") setDeploymentEnv(rem.deploymentEnv);
+          if (typeof rem.deployedVersion === "string") setDeployedVersion(rem.deployedVersion);
         }
       });
     };
 
     pollReportData();
     const interval = setInterval(pollReportData, 3000);
-    return () => clearInterval(interval);
-  }, [selectedReportId, currentOrgId]);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [selectedReportId, currentOrgId, reportsList]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
+    clearCachedAuthUser();
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } finally {
@@ -399,8 +441,8 @@ export default function WorkspacePage() {
         programName: newMemberProgram,
         organizationId: currentOrgId,
         programSlug: currentOrgSlug,
-        inviterName: user?.fullName || "Taha Asadullah",
-        inviterEmail: user?.email || "tahaasad709@gmail.com",
+        inviterName: user?.fullName || undefined,
+        inviterEmail: user?.email || undefined,
       });
 
       if (data?.success) {
@@ -445,13 +487,19 @@ export default function WorkspacePage() {
     const isOwner = activeOrg?.role === "ORG_OWNER" || activeOrg?.role === "Owner";
     const roleLabel = isOwner ? "Organization Owner" : formatRole(activeOrg?.role);
     const contentText = broadcastMode ? `[ADMIN MILESTONE] ${newDiscussionText.trim()}` : newDiscussionText.trim();
-    const targetReportId = selectedReportId || reportsList[0]?.id || "";
+    const targetReport = reportsList.find(
+      (r) => r.id === selectedReportId || r.reportId === selectedReportId,
+    ) || reportsList[0];
+    const targetReportId = targetReport?.id || selectedReportId || "";
+    const targetReportUuid = targetReport?.uuid;
+    const apiReportId = targetReportUuid || targetReportId;
     if (!targetReportId) return;
 
-    const newMsg: DiscussionMessageItem = {
+    const newMsg: DiscussionMessageItem & { reportUuid?: string } = {
       id: `msg-${Date.now()}`,
       reportId: targetReportId,
-      reportTitle: activeReport?.title || "Security Vulnerability Report",
+      reportUuid: targetReportUuid,
+      reportTitle: targetReport?.title || "Security Vulnerability Report",
       senderName: user?.fullName || user?.email?.split("@")[0] || "Defender",
       senderRole: roleLabel,
       senderActorType: "DEFENDER",
@@ -467,7 +515,7 @@ export default function WorkspacePage() {
       return updated;
     });
     setNewDiscussionText("");
-    postServerDiscussion(targetReportId, {
+    postServerDiscussion(apiReportId, {
       ...newMsg,
       userId: user?.id,
       senderEmail: user?.email,
@@ -475,7 +523,11 @@ export default function WorkspacePage() {
     }).then((savedMsg) => {
       if (savedMsg) {
         setDiscussions((prev) => {
-          const normalized = { ...savedMsg, reportId: targetReportId };
+          const normalized = {
+            ...savedMsg,
+            reportId: targetReportId,
+            reportUuid: targetReportUuid || (savedMsg as DiscussionMessageItem & { reportUuid?: string }).reportUuid,
+          };
           const updated = prev.map((m) => (m.id === newMsg.id ? normalized : m));
           saveDiscussions(updated, currentOrgId);
           return updated;
@@ -497,7 +549,7 @@ export default function WorkspacePage() {
     setVerifyingCommit(true);
     setCommitError(null);
     setRemediationFeedback(null);
-    const res = await executeGitHubCommitVerification({ repoName, commitSha, targetBranch, tokenOverride });
+    const res = await executeGitHubCommitVerification({ repoName, commitSha, targetBranch, tokenOverride, organizationId: currentOrgId });
     setCommitVerified(res.verified);
     if (res.data) setVerifiedCommitData(res.data);
     if (res.error) setCommitError(res.error);
@@ -623,7 +675,7 @@ export default function WorkspacePage() {
     if (!intakeTitle.trim()) return;
 
     setIntakeSubmitting(true);
-    const authorName = user?.fullName || user?.email || "Taha Asadullah";
+    const authorName = user?.fullName || user?.email || "Workspace member";
     try {
       const serverReport = await createReportOnServer({
         organizationId: currentOrgId,
@@ -664,7 +716,13 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleConfirmInternalVerification = (att: any) => {
+  const handleConfirmInternalVerification = (att: {
+    outcome: string;
+    testerName: string;
+    environment: string;
+    notes: string;
+    evidenceLog: string;
+  }) => {
     setRemediationFeedback(`Internal verification attested by ${att.testerName}: Outcome [${att.outcome}] in ${att.environment}.`);
     recordServerRetest(activeReport?.id || selectedReportId, {
       outcome: att.outcome,
@@ -702,12 +760,13 @@ export default function WorkspacePage() {
   const reportDiscussions = discussions.filter((d) => {
     const matchesReport =
       d.reportId === selectedReportId ||
-      (activeReport && (d.reportId === activeReport.id || d.reportId === activeReport.reportId || d.reportId === (activeReport as any).uuid));
+      (activeReport && (d.reportId === activeReport.id || d.reportId === activeReport.reportId || d.reportId === activeReport.uuid));
     return matchesReport && d.lane === discussionLane;
   });
 
   return (
     <Box
+      className="workspace-shell"
       style={{
         display: "flex",
         flexDirection: "column",
@@ -726,7 +785,12 @@ export default function WorkspacePage() {
         setMobileMenuOpen={setMobileNavOpened}
         setSelectedReportId={setSelectedReportId}
         selectedProgramSlug={selectedProgramSlug}
+        onSelectProgramSlug={setSelectedProgramSlug}
         activeReportStatus={activeReport?.status}
+        reportsList={reportsList}
+        programsList={programsList}
+        discussions={discussions}
+        triageMembers={triageMembers}
       />
 
       {/* Main Workspace Workspace Layout */}
@@ -760,161 +824,94 @@ export default function WorkspacePage() {
         />
 
         {/* Dynamic Viewport Container */}
-        <Box style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-          {viewMode === "dashboard" && (
-            <GovernanceOverviewView
-              activeOrg={activeOrg}
-              programsList={programsList}
-              reportsList={reportsList}
-              triageMembers={triageMembers}
-              setCreateProgOpen={setCreateProgOpen}
-              setInviteMemberOpen={setInviteMemberOpen}
-              setViewMode={setViewMode}
-              onSelectProgramReports={(slug) => { setSelectedProgramSlug(slug); setIntakeProgramSlug(slug); setViewMode("reports"); }}
-            />
-          )}
-
-          {viewMode === "workspaces" && (
-            <WorkspacesDirectoryView
-              memberships={memberships}
-              activeOrgId={currentOrgId}
-              onSelectWorkspace={(id) => {
-                setActiveOrgId(id);
-                if (typeof window !== "undefined" && user?.id) localStorage.setItem(`bbt_active_org_${user.id}`, id);
-                setViewMode("dashboard");
-              }}
-              onOpenCreateModal={() => setModalOpen(true)}
-              userEmail={user?.email}
-            />
-          )}
-
-          {viewMode === "programs" && (
-            <InHouseProgramsView
-              programsList={programsList}
-              reportsList={reportsList}
-              setCreateProgOpen={setCreateProgOpen}
-              setViewMode={setViewMode}
-              onSelectProgramReports={(slug) => { setSelectedProgramSlug(slug); setIntakeProgramSlug(slug); setViewMode("reports"); }}
-            />
-          )}
-
-          {viewMode === "reports" && (
-            <ReportsQueueView
-              reportsList={reportsList}
-              programsList={programsList}
-              selectedProgramSlug={selectedProgramSlug}
-              onSelectProgramSlug={setSelectedProgramSlug}
-              reportFilter={reportFilter}
-              setReportFilter={(f) => setReportFilter(f as any)}
-              intakeFeedback={intakeFeedback}
-              setIntakeFeedback={setIntakeFeedback}
-              setIntakeModalOpen={setIntakeModalOpen}
-              setSelectedReportId={setSelectedReportId}
-              setViewMode={setViewMode}
-              currentUserEmail={user?.email}
-              currentUserName={user?.fullName || "Taha Asadullah"}
-            />
-          )}
-
-          {viewMode === "triage-members" && (
-            <TriageMembersView
-              triageMembers={triageMembers}
-              memberActionSuccess={memberActionSuccess}
-              onClearMemberActionSuccess={() => setMemberActionSuccess(null)}
-              onOpenInviteModal={() => setInviteMemberOpen(true)}
-              onSelectRemoveTarget={setRemoveMemberTarget}
-            />
-          )}
-
-          {viewMode === "discussions" && (
-            <DiscussionsDirectoryView
-              discussions={discussions}
-              discussionLane={discussionLane}
-              onDiscussionLaneChange={setDiscussionLane}
-              threadLocked={threadLocked}
-              onToggleThreadLocked={() => setThreadLocked(!threadLocked)}
-              newDiscussionText={newDiscussionText}
-              onNewDiscussionTextChange={setNewDiscussionText}
-              onPostDiscussionMessage={handlePostDiscussionMessage}
-              onDeleteDiscussion={handleDeleteDiscussion}
-              programsList={programsList}
-              reportsList={reportsList}
-              currentReportId={selectedReportId}
-              onSelectReportId={setSelectedReportId}
-              currentUserName={user?.fullName || user?.email?.split("@")[0] || "Taha Asadullah"}
-            />
-          )}
-
-          {viewMode === "cvss-calculator" && <CvssCalculatorPageView />}
-
-          {viewMode === "report" && (
-            <ReportDetailView
-              activeReport={activeReport}
-              reportsList={reportsList}
-              selectedReportId={selectedReportId}
-              onSelectReportId={setSelectedReportId}
-              onBackToReports={() => setViewMode("reports")}
-              copiedId={copiedId}
-              onCopyReportId={handleCopyReportId}
-              onOpenVerifiedModal={() => setVerifiedModalOpen(true)}
-              onOpenCreateProgModal={() => setCreateProgOpen(true)}
-              onOpenInviteMemberModal={() => setInviteMemberOpen(true)}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              reportDiscussions={reportDiscussions}
-              discussionLane={discussionLane}
-              onDiscussionLaneChange={setDiscussionLane}
-              socketLatency={socketLatency}
-              researcherTyping={researcherTyping}
-              onSimulateResearcherReply={handleSimulateResearcherReply}
-              newDiscussionText={newDiscussionText}
-              onNewDiscussionTextChange={setNewDiscussionText}
-              onPostDiscussionMessage={handlePostDiscussionMessage}
-              remediationProps={{
-                currentOrgId,
-                remediationFeedback,
-                onClearRemediationFeedback: () => setRemediationFeedback(null),
-                remediationAttempt,
-                remediationState,
-                deploymentEnv,
-                onDeploymentEnvChange: setDeploymentEnv,
-                deployedVersion,
-                onDeployedVersionChange: setDeployedVersion,
-                deployedAt,
-                onDeployedAtChange: setDeployedAt,
-                repoName,
-                onRepoNameChange: setRepoName,
-                commitSha,
-                onCommitShaChange: (sha) => {
-                  setCommitSha(sha);
-                  setCommitVerified(false);
-                },
-                targetBranch,
-                onTargetBranchChange: setTargetBranch,
-                verifyingCommit,
-                commitVerified,
-                verifiedCommitData,
-                commitError,
-                onClearCommitError: () => setCommitError(null),
-                onVerifyGitHubCommit: handleVerifyGitHubCommit,
-                onRequestRetest: handleRequestRetest,
-                onCancelProposedFix: handleCancelProposedFix,
-                onRecordRetestPass: handleRecordRetestPass,
-                onRecordRetestFail: handleRecordRetestFail,
-                onProposeNewFix: () => {
-                  setRemediationState("FIX_PROPOSED");
-                  setRemediationFeedback(
-                    `Created new Remediation Record for Attempt #${remediationAttempt}. Propose candidate commit.`
-                  );
-                },
-              }}
-              showRawOpenPgpArmor={showRawOpenPgpArmor}
-              onToggleShowRawOpenPgpArmor={() => setShowRawOpenPgpArmor(!showRawOpenPgpArmor)}
-              triageMembers={triageMembers}
-              onAssignDefender={handleAssignDefender}
-            />
-          )}
-        </Box>
+        <WorkspaceViewport
+          viewMode={viewMode}
+          setViewMode={setViewMode}
+          activeOrg={activeOrg}
+          memberships={memberships}
+          currentOrgId={currentOrgId}
+          setActiveOrgId={setActiveOrgId}
+          user={user}
+          programsList={programsList}
+          reportsList={reportsList}
+          triageMembers={triageMembers}
+          discussions={discussions}
+          reportDiscussions={reportDiscussions}
+          activeReport={activeReport}
+          selectedProgramSlug={selectedProgramSlug}
+          setSelectedProgramSlug={setSelectedProgramSlug}
+          setIntakeProgramSlug={setIntakeProgramSlug}
+          selectedReportId={selectedReportId}
+          setSelectedReportId={setSelectedReportId}
+          reportFilter={reportFilter}
+          setReportFilter={setReportFilter}
+          intakeFeedback={intakeFeedback}
+          setIntakeFeedback={setIntakeFeedback}
+          setIntakeModalOpen={setIntakeModalOpen}
+          setCreateProgOpen={setCreateProgOpen}
+          setInviteMemberOpen={setInviteMemberOpen}
+          setModalOpen={setModalOpen}
+          setVerifiedModalOpen={setVerifiedModalOpen}
+          memberActionSuccess={memberActionSuccess}
+          setMemberActionSuccess={setMemberActionSuccess}
+          setRemoveMemberTarget={setRemoveMemberTarget}
+          discussionLane={discussionLane}
+          setDiscussionLane={setDiscussionLane}
+          threadLocked={threadLocked}
+          setThreadLocked={setThreadLocked}
+          newDiscussionText={newDiscussionText}
+          setNewDiscussionText={setNewDiscussionText}
+          onPostDiscussionMessage={handlePostDiscussionMessage}
+          onDeleteDiscussion={handleDeleteDiscussion}
+          copiedId={copiedId}
+          onCopyReportId={handleCopyReportId}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          socketLatency={socketLatency}
+          researcherTyping={researcherTyping}
+          onSimulateResearcherReply={handleSimulateResearcherReply}
+          showRawOpenPgpArmor={showRawOpenPgpArmor}
+          setShowRawOpenPgpArmor={setShowRawOpenPgpArmor}
+          onAssignDefender={handleAssignDefender}
+          remediationProps={{
+            currentOrgId,
+            remediationFeedback,
+            onClearRemediationFeedback: () => setRemediationFeedback(null),
+            remediationAttempt,
+            remediationState,
+            deploymentEnv,
+            onDeploymentEnvChange: setDeploymentEnv,
+            deployedVersion,
+            onDeployedVersionChange: setDeployedVersion,
+            deployedAt,
+            onDeployedAtChange: setDeployedAt,
+            repoName,
+            onRepoNameChange: setRepoName,
+            commitSha,
+            onCommitShaChange: (sha) => {
+              setCommitSha(sha);
+              setCommitVerified(false);
+            },
+            targetBranch,
+            onTargetBranchChange: setTargetBranch,
+            verifyingCommit,
+            commitVerified,
+            verifiedCommitData,
+            commitError,
+            onClearCommitError: () => setCommitError(null),
+            onVerifyGitHubCommit: handleVerifyGitHubCommit,
+            onRequestRetest: handleRequestRetest,
+            onCancelProposedFix: handleCancelProposedFix,
+            onRecordRetestPass: handleRecordRetestPass,
+            onRecordRetestFail: handleRecordRetestFail,
+            onProposeNewFix: () => {
+              setRemediationState("FIX_PROPOSED");
+              setRemediationFeedback(
+                `Created new Remediation Record for Attempt #${remediationAttempt}. Propose candidate commit.`
+              );
+            },
+          }}
+        />
       </Box>
 
       {/* Global Dialog Modals Container */}

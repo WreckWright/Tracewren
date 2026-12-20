@@ -17,6 +17,7 @@ import {
 } from "@mantine/core";
 import { CrownIcon, SendIcon } from "../../icons";
 import { DiscussionMessageItem } from "../../types";
+import { SafeMarkdown } from "@/components/SafeMarkdown";
 
 export interface ReportDiscussionsTabProps {
   selectedReportId: string;
@@ -107,9 +108,9 @@ export function ReportDiscussionsTab({
                   {msg.createdAt}
                 </Text>
               </Group>
-              <Text size="sm" style={{ color: "var(--text-primary)", lineHeight: 1.5 }}>
-                {msg.content}
-              </Text>
+              <Box style={{ color: "var(--text-primary)", lineHeight: 1.5, fontSize: "0.875rem" }}>
+                <SafeMarkdown content={msg.content} />
+              </Box>
             </Paper>
           );
         })}

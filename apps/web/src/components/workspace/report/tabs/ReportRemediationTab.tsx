@@ -113,19 +113,24 @@ export function ReportRemediationTab({
   );
 
   useEffect(() => {
-    const saved = loadGithubConnection(currentOrgId);
-    if (saved) {
-      setGithubConn(saved);
-      if (saved.selectedRepo) {
-        onRepoNameChange(saved.selectedRepo);
-        if (saved.selectedBranch) {
-          onTargetBranchChange(saved.selectedBranch);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const saved = loadGithubConnection(currentOrgId);
+      if (saved) {
+        setGithubConn(saved);
+        if (saved.selectedRepo) {
+          onRepoNameChange(saved.selectedRepo);
+          if (saved.selectedBranch) {
+            onTargetBranchChange(saved.selectedBranch);
+          }
         }
       }
-    }
+    });
 
     if (currentOrgId && currentOrgId !== "org-acme-cyber") {
       fetchServerGithubConfig(currentOrgId).then((serverCfg) => {
+        if (cancelled) return;
         if (serverCfg) {
           setGithubConn(serverCfg);
           saveGithubConnection(serverCfg, currentOrgId);
@@ -138,6 +143,9 @@ export function ReportRemediationTab({
         }
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [currentOrgId]);
 
   return (
