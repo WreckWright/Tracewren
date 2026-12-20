@@ -3,6 +3,12 @@ import { Reflector } from '@nestjs/core';
 import { PrismaService } from './database/prisma.service.js';
 import { IS_PUBLIC_KEY } from './auth/decorators/public.decorator.js';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
 @Injectable()
 export class TenantScopeGuard implements CanActivate {
   constructor(private readonly prisma: PrismaService, private readonly reflector: Reflector) {}
@@ -22,43 +28,147 @@ export class TenantScopeGuard implements CanActivate {
     const defenderRoute = normalizedPath.includes('/defenders/:id');
     const githubRoute = normalizedPath.includes('/organizations/:id/github');
     const dto = req.body || {};
-    let organizationId = req.params?.id && githubRoute ? req.params.id :
-      (req.query?.orgId || dto.organizationId || req.headers['x-organization-id']);
-    let organizationSlug = req.query?.orgSlug || dto.orgSlug;
 
-    if (reportRoute) {
-      const id = req.params.id;
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-      const report = await this.prisma.report.findFirst({
-        where: isUuid ? { id } : { displayId: { equals: id, mode: 'insensitive' } },
-        select: { organizationId: true },
-      });
-      if (!report) throw new ForbiddenException('Report is outside the active organization.');
-      if (organizationId && organizationId !== report.organizationId) throw new ForbiddenException('Cross-tenant report access is forbidden.');
-      organizationId = report.organizationId;
-    } else if (defenderRoute) {
-      const defender = await this.prisma.programDefender.findUnique({ where: { id: req.params.id }, select: { organizationId: true } });
-      if (!defender) throw new ForbiddenException('Defender is outside the active organization.');
-      if (organizationId && organizationId !== defender.organizationId) throw new ForbiddenException('Cross-tenant defender access is forbidden.');
-      organizationId = defender.organizationId;
+    const queryOrgId = stringOrUndefined(req.query?.orgId);
+    const bodyOrgId = stringOrUndefined(dto.organizationId);
+    const headerOrgId = stringOrUndefined(req.headers?.['x-organization-id']);
+    const paramGithubOrgId = githubRoute ? stringOrUndefined(req.params?.id) : undefined;
+
+    // Reject conflicting organization identifiers across request sources
+    const suppliedOrgIds = [paramGithubOrgId, queryOrgId, bodyOrgId, headerOrgId].filter(
+      (v): v is string => Boolean(v),
+    );
+    if (new Set(suppliedOrgIds).size > 1) {
+      throw new ForbiddenException('Conflicting organization scope identifiers are forbidden.');
+    }
+
+    // Reject conflicting program identifiers across request sources (Audit #85 F5)
+    const headerProgramId = stringOrUndefined(req.headers?.['x-program-id']);
+    const queryProgramId = stringOrUndefined(req.query?.programId);
+    const bodyProgramId = stringOrUndefined(dto.programId);
+    const suppliedProgramIds = [headerProgramId, queryProgramId, bodyProgramId].filter(
+      (v): v is string => Boolean(v),
+    );
+    if (new Set(suppliedProgramIds).size > 1) {
+      throw new ForbiddenException('Conflicting program scope identifiers are forbidden.');
+    }
+
+    let organizationId = paramGithubOrgId || queryOrgId || bodyOrgId || headerOrgId;
+    const organizationSlug = stringOrUndefined(req.query?.orgSlug) || stringOrUndefined(dto.orgSlug);
+    const memberships = Array.isArray(user.memberships) ? user.memberships : [];
+    const activeMemberships = memberships.filter((m: any) => m.status === 'ACTIVE');
+
+    const runWithTenant = async <T>(orgId: string, fn: (tx: any) => Promise<T>): Promise<T> =>
+      typeof this.prisma.withTenantContext === 'function'
+        ? this.prisma.withTenantContext(orgId, fn)
+        : fn(this.prisma);
+
+    if (organizationId && !UUID_REGEX.test(organizationId) && !organizationSlug) {
+      // Resolve slug from caller's active hydrated memberships first (RLS-safe, zero unscoped query)
+      const byMembershipSlug = activeMemberships.find(
+        (m: any) => m.organization?.slug?.toLowerCase() === organizationId!.toLowerCase(),
+      );
+      if (byMembershipSlug) {
+        organizationId = byMembershipSlug.organizationId;
+      } else if (typeof this.prisma.organization?.findUnique === 'function' && typeof this.prisma.withTenantContext !== 'function') {
+        const bySlug = await this.prisma.organization.findUnique({ where: { slug: organizationId }, select: { id: true } });
+        if (bySlug) organizationId = bySlug.id;
+      }
     }
 
     if (!organizationId && organizationSlug) {
-      const organization = await this.prisma.organization.findUnique({ where: { slug: organizationSlug }, select: { id: true } });
-      organizationId = organization?.id;
+      const byMembershipSlug = activeMemberships.find(
+        (m: any) => m.organization?.slug?.toLowerCase() === organizationSlug.toLowerCase(),
+      );
+      if (byMembershipSlug) {
+        organizationId = byMembershipSlug.organizationId;
+      } else if (typeof this.prisma.organization?.findUnique === 'function' && typeof this.prisma.withTenantContext !== 'function') {
+        const organization = await this.prisma.organization.findUnique({ where: { slug: organizationSlug }, select: { id: true } });
+        organizationId = organization?.id;
+      }
     }
+
+    if (reportRoute) {
+      const id = stringOrUndefined(req.params?.id);
+      if (!id) throw new ForbiddenException('Report is outside the active organization.');
+      const isUuid = UUID_REGEX.test(id);
+      const candidateOrgIds = organizationId
+        ? [organizationId]
+        : activeMemberships.map((m: any) => m.organizationId).filter((oid: unknown): oid is string => typeof oid === 'string' && UUID_REGEX.test(oid));
+      let foundReport: { organizationId: string } | null = null;
+      for (const candOrgId of candidateOrgIds) {
+        const r = await runWithTenant<{ organizationId: string } | null>(candOrgId, (tx) =>
+          tx.report.findFirst({
+            where: isUuid
+              ? { id, organizationId: candOrgId }
+              : { displayId: { equals: id, mode: 'insensitive' }, organizationId: candOrgId },
+            select: { organizationId: true },
+          }),
+        );
+        if (r) {
+          foundReport = r;
+          break;
+        }
+      }
+      if (!foundReport) throw new ForbiddenException('Report is outside the active organization.');
+      if (organizationId && organizationId !== foundReport.organizationId) {
+        throw new ForbiddenException('Cross-tenant report access is forbidden.');
+      }
+      organizationId = foundReport.organizationId;
+    } else if (defenderRoute) {
+      const defenderId = stringOrUndefined(req.params?.id);
+      if (!defenderId || !UUID_REGEX.test(defenderId)) {
+        throw new ForbiddenException('Defender is outside the active organization.');
+      }
+      const candidateOrgIds = organizationId
+        ? [organizationId]
+        : activeMemberships.map((m: any) => m.organizationId).filter((oid: unknown): oid is string => typeof oid === 'string' && UUID_REGEX.test(oid));
+      let foundDefender: { organizationId: string } | null = null;
+      for (const candOrgId of candidateOrgIds) {
+        const d = await runWithTenant<{ organizationId: string } | null>(candOrgId, (tx) =>
+          tx.programDefender.findUnique({ where: { id: defenderId }, select: { organizationId: true } }),
+        );
+        if (d) {
+          foundDefender = d;
+          break;
+        }
+      }
+      if (!foundDefender) throw new ForbiddenException('Defender is outside the active organization.');
+      if (organizationId && organizationId !== foundDefender.organizationId) {
+        throw new ForbiddenException('Cross-tenant defender access is forbidden.');
+      }
+      organizationId = foundDefender.organizationId;
+    }
+
     if (!organizationId) throw new ForbiddenException('An active organization context is required.');
 
-    const membership = user.memberships?.find((m: any) => m.organizationId === organizationId && m.status === 'ACTIVE');
+    const membership = activeMemberships.find((m: any) => m.organizationId === organizationId);
     if (!membership) throw new ForbiddenException('Active membership in this organization is required.');
-    const adminOnly = (method === 'POST' && normalizedPath === '/v1/programs') ||
+
+    // Block ORG_READONLY from any mutating HTTP verb
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && membership.role === 'ORG_READONLY') {
+      throw new ForbiddenException('Read-only organization members cannot perform write operations.');
+    }
+
+    // Admin-only routes (including GET/POST org GitHub integration config, invitations, programs, defender revocation)
+    const adminOnly =
+      (method === 'POST' && normalizedPath === '/v1/programs') ||
       (method === 'DELETE' && defenderRoute) ||
-      (method === 'POST' && githubRoute) ||
-      (normalizedPath === '/v1/invitations/send') || (normalizedPath === '/v1/invitations/outbox');
+      githubRoute ||
+      normalizedPath === '/v1/invitations/send' ||
+      normalizedPath === '/v1/invitations/outbox';
+
     if (adminOnly && !['ORG_OWNER', 'ORG_ADMIN'].includes(membership.role)) {
       throw new ForbiddenException('Organization owner or administrator role is required.');
     }
-    req.organization = await this.prisma.organization.findUnique({ where: { id: organizationId } });
+
+    const organization = await runWithTenant(organizationId, (tx) =>
+      tx.organization.findUnique({ where: { id: organizationId } }),
+    );
+    if (!organization) {
+      throw new ForbiddenException('Active organization record not found.');
+    }
+    req.organization = organization;
     req.activeMembership = membership;
     return true;
   }

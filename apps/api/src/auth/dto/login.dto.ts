@@ -17,10 +17,10 @@ export class LoginDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase().trim() : value))
   email!: string;
 
-  @IsNotEmpty({ message: 'Password is required.' })
+  @IsOptional()
   @IsString()
   @MaxLength(128, { message: 'Password cannot exceed 128 characters.' })
-  password!: string;
+  password?: string;
 
   @IsOptional()
   @IsNumberString({}, { message: 'TOTP code must consist of numeric digits only.' })
