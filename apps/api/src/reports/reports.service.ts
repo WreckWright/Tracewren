@@ -431,6 +431,7 @@ export class ReportsService {
           cvssVector: true,
           cvssScore: true,
           cvssSuggested: true,
+          guestPublicKey: true, // FR-3.3: discussion and retest notes are also encrypted to the researcher
           createdAt: true,
           updatedAt: true,
         },
