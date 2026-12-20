@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -13,6 +13,7 @@ import {
   Grid,
   Group,
   Loader,
+  PasswordInput,
   Select,
   Stack,
   Text,
@@ -23,6 +24,14 @@ import {
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { ShieldIcon, CheckIcon, LockIcon } from "@/components/workspace/icons";
+import { TurnstileWidget } from "@/components/intake/TurnstileWidget";
+import {
+  createGuestRecoveryPackage,
+  decryptGuestCredentialsArmored,
+  encryptForRecipients,
+  generateOpenPgpV6Keypair,
+  parseProgramKeyringArmor,
+} from "@/lib/openpgp-v6";
 
 interface PublicProgramDetail {
   id: string;
@@ -41,6 +50,24 @@ interface PublicProgramDetail {
   };
 }
 
+const OPERATIONAL_LABELS = [
+  { value: "AUTHENTICATION_BYPASS", label: "Authentication Bypass" },
+  { value: "INJECTION_VULNERABILITY", label: "Injection Vulnerability" },
+  { value: "REMOTE_CODE_EXECUTION", label: "Remote Code Execution" },
+  { value: "PRIVILEGE_ESCALATION", label: "Privilege Escalation" },
+  { value: "DATA_EXFILTRATION", label: "Data Exfiltration" },
+  { value: "DENIAL_OF_SERVICE", label: "Denial of Service" },
+  { value: "CONFIGURATION_INTEGRITY", label: "Configuration Integrity" },
+  { value: "OTHER", label: "Other" },
+];
+
+const SEVERITY_DEFAULT_VECTORS: Record<"Critical" | "High" | "Medium" | "Low", string> = {
+  Critical: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+  High: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+  Medium: "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+  Low: "CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:L/I:N/A:N",
+};
+
 function PublicProgramSubmissionContent() {
   const params = useParams<{ slug: string }>();
   const slug = params?.slug || "";
@@ -48,17 +75,33 @@ function PublicProgramSubmissionContent() {
   const [program, setProgram] = useState<PublicProgramDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Guest report form state
+  // Encrypted guest report form state (UC-01 / FR-1.6 / BYP-003)
   const [reporterName, setReporterName] = useState("");
   const [reporterEmail, setReporterEmail] = useState("");
   const [targetAsset, setTargetAsset] = useState("");
+  const [operationalLabel, setOperationalLabel] = useState("AUTHENTICATION_BYPASS");
   const [title, setTitle] = useState("");
   const [severity, setSeverity] = useState<"Critical" | "High" | "Medium" | "Low">("High");
-  const [cvssScore, setCvssScore] = useState("7.8");
+  const [cvssVector, setCvssVector] = useState(SEVERITY_DEFAULT_VECTORS.High);
   const [summary, setSummary] = useState("");
+  const [recoveryPassphrase, setRecoveryPassphrase] = useState("");
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
+  const [turnstileToken, setTurnstileToken] = useState(turnstileSiteKey ? "" : "XXXX.DUMMY.TOKEN.XXXX");
+  const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
+  const [recoveryDownloaded, setRecoveryDownloaded] = useState(false);
+  const [hasPendingRetry, setHasPendingRetry] = useState(false);
+
+  // Retain exact in-flight submission request + ephemeral private key for idempotent retries (FR-3.5a / FR-1.6b)
+  const pendingSubmissionRef = useRef<{
+    formFingerprint: string;
+    requestBodyJson: string;
+    guestPrivateKeyArmored: string;
+    guestFingerprint: string;
+    passphrase: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!slug) return;
@@ -67,7 +110,7 @@ function PublicProgramSubmissionContent() {
       .then((data) => {
         if (data && data.id) {
           setProgram(data);
-          setTargetAsset(`https://${data.organization?.domain || `${data.slug}.caulvyn.com`}/api`);
+          setTargetAsset(`https://${data.organization?.domain || `${data.slug}.bugbountytracker.local`}/api`);
         }
       })
       .catch(() => {})
@@ -77,49 +120,187 @@ function PublicProgramSubmissionContent() {
   const handleSeverityChange = (val: string | null) => {
     const sev = (val || "Medium") as "Critical" | "High" | "Medium" | "Low";
     setSeverity(sev);
-    setCvssScore(sev === "Critical" ? "9.8" : sev === "High" ? "7.8" : sev === "Medium" ? "6.5" : "3.1");
+    setCvssVector(SEVERITY_DEFAULT_VECTORS[sev]);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!program) return;
     setErrorMsg(null);
+    setRecoveryDownloaded(false);
 
     if (!title.trim() || !summary.trim()) {
       setErrorMsg("Vulnerability title and reproduction steps are required.");
       return;
     }
+    if (!recoveryPassphrase || recoveryPassphrase.length < 8) {
+      setErrorMsg("Guest recovery passphrase must be at least 8 characters to protect your local recovery package.");
+      return;
+    }
+    const formFingerprint = JSON.stringify({
+      programId: program.id,
+      title: title.trim(),
+      summary: summary.trim(),
+      assetScope: targetAsset.trim() || `https://${program.slug}.bugbountytracker.local/api`,
+      operationalLabel,
+      cvssVector: cvssVector.trim(),
+      reporterName: reporterName.trim(),
+      reporterEmail: reporterEmail.trim(),
+      recoveryPassphrase,
+    });
+
+    const reusablePending =
+      pendingSubmissionRef.current && pendingSubmissionRef.current.formFingerprint === formFingerprint
+        ? pendingSubmissionRef.current
+        : null;
+
+    if (!reusablePending && !turnstileToken.trim()) {
+      setErrorMsg("Complete the Cloudflare Turnstile verification challenge before submitting.");
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const res = await fetch("/api/v1/reports", {
+      let activeAttempt = reusablePending;
+
+      if (!activeAttempt) {
+        // 1. Fetch authoritative program OpenPGP v6 public keyring (Recovery Key + Active Defenders)
+        const keyringRes = await fetch(`/api/v1/programs/${encodeURIComponent(program.slug)}/pgp-key.asc`);
+        if (!keyringRes.ok) {
+          const errData = await keyringRes.json().catch(() => ({}));
+          throw new Error(errData.message || "Program OpenPGP v6 keyring is unavailable.");
+        }
+        const { publicKeys: programKeys, recipientSetVersion: keyringVersion } = parseProgramKeyringArmor(
+          await keyringRes.text(),
+        );
+        if (programKeys.length === 0) {
+          throw new Error("Program public keyring does not contain any active OpenPGP v6 recipient keys.");
+        }
+
+        // 2. Mint single-use Turnstile-backed SubmissionSession (FR-3.5a / BYP-003)
+        const sessionRes = await fetch("/api/v1/submission-sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            organizationId: program.organizationId,
+            programId: program.id,
+            turnstileToken: turnstileToken.trim(),
+          }),
+        });
+        if (!sessionRes.ok) {
+          const errData = await sessionRes.json().catch(() => ({}));
+          setTurnstileResetCounter((c) => c + 1);
+          throw new Error(errData.message || "Turnstile verification or submission session creation failed.");
+        }
+        const sessionData = await sessionRes.json();
+        const recipientSetVersion = sessionData.recipientSetVersion ?? keyringVersion ?? 1;
+
+        // 3. Generate ephemeral RFC 9580 v6 guest keypair & encrypt Class B title + body in browser
+        // The guest public key is sent to the server in clear, so its user ID must not carry the
+        // reporter's name or email (those travel only inside the encrypted payload below).
+        const guestKp = await generateOpenPgpV6Keypair({
+          name: "BugBountyTracker guest",
+          email: "guest@anon.invalid",
+          passphrase: recoveryPassphrase,
+        });
+        const allRecipients = [...programKeys, guestKp.publicKeyArmored];
+        const encryptedTitle = await encryptForRecipients({
+          plaintext: title.trim(),
+          recipientPublicKeysArmored: allRecipients,
+        });
+        const encryptedBody = await encryptForRecipients({
+          plaintext: JSON.stringify({
+            summary: summary.trim(),
+            reporterHandle: reporterName.trim() || "Anonymous Researcher",
+            reporterContact: reporterEmail.trim() || null,
+          }),
+          recipientPublicKeysArmored: allRecipients,
+        });
+
+        activeAttempt = {
+          formFingerprint,
+          requestBodyJson: JSON.stringify({
+            organizationId: program.organizationId,
+            programId: program.id,
+            submissionSessionToken: sessionData.sessionToken,
+            recipientSetVersion,
+            assetScope: targetAsset.trim() || `https://${program.slug}.bugbountytracker.local/api`,
+            operationalLabel,
+            titleCiphertext: encryptedTitle.armored,
+            encryptedPayload: encryptedBody.armored,
+            payloadBodySha256: encryptedBody.seipdv2BodySha256,
+            cvssVector: cvssVector.trim() || undefined,
+            guestPublicKey: guestKp.publicKeyArmored,
+          }),
+          guestPrivateKeyArmored: guestKp.privateKeyArmored,
+          guestFingerprint: guestKp.fingerprint,
+          passphrase: recoveryPassphrase,
+        };
+        pendingSubmissionRef.current = activeAttempt;
+      }
+
+      // 4. Submit (or idempotently retry exact) ciphertext payload to POST /api/reports/submit
+      const res = await fetch("/api/reports/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          organizationId: program.organizationId,
-          orgSlug: program.organization?.slug || program.slug,
-          programSlug: program.slug,
-          title: title.trim(),
-          summary: summary.trim(),
-          severity,
-          cvss: parseFloat(cvssScore) || 6.5,
-          targetAsset: targetAsset.trim() || `https://${program.slug}.caulvyn.com/api`,
-          reporter: reporterName.trim()
-            ? `${reporterName.trim()}${reporterEmail.trim() ? ` (${reporterEmail.trim()})` : " (Guest Researcher)"}`
-            : "Anonymous Researcher",
-        }),
+        body: activeAttempt.requestBodyJson,
       });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.message || "Failed to submit guest vulnerability report.");
+        // Only clear pending request on definitive client-side rejections (not 429/5xx ambiguous failures)
+        if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+          pendingSubmissionRef.current = null;
+          setHasPendingRetry(false);
+          setTurnstileResetCounter((c) => c + 1);
+        } else {
+          setHasPendingRetry(true);
+        }
+        throw new Error(errData.message || "Failed to submit encrypted guest vulnerability report.");
       }
 
       const data = await res.json();
-      setSubmittedId(data?.report?.id || data?.report?.reportId || "SUBMITTED");
+      const reportId = data?.report?.id || "SUBMITTED";
+      setSubmittedId(reportId);
+
+      // 5. Decrypt encryptedGuestCredentialsArmored in memory using retained ephemeral key & download .bbt-recovery.json
+      if (data?.encryptedGuestCredentialsArmored) {
+        const creds = await decryptGuestCredentialsArmored({
+          armoredCredentials: data.encryptedGuestCredentialsArmored,
+          privateKeyArmored: activeAttempt.guestPrivateKeyArmored,
+          passphrase: activeAttempt.passphrase,
+        });
+        const recoveryPkg = await createGuestRecoveryPackage({
+          reportId: creds.report_id,
+          guestActorId: creds.guest_actor_id,
+          keyFingerprint: activeAttempt.guestFingerprint,
+          accessToken: creds.access_token,
+          privateKeyArmored: activeAttempt.guestPrivateKeyArmored,
+          passphrase: activeAttempt.passphrase,
+        });
+        const blob = new Blob([JSON.stringify(recoveryPkg, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `.bbt-recovery-${reportId.slice(0, 8)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setRecoveryDownloaded(true);
+      }
+
+      // Clear retained in-flight attempt & private key reference after confirmed completion
+      pendingSubmissionRef.current = null;
+      setHasPendingRetry(false);
       setTitle("");
       setSummary("");
+      setRecoveryPassphrase("");
+      setTurnstileResetCounter((c) => c + 1);
     } catch (err: unknown) {
+      if (pendingSubmissionRef.current) {
+        setHasPendingRetry(true);
+      }
       setErrorMsg(err instanceof Error ? err.message : "Submission failed.");
     } finally {
       setSubmitting(false);
@@ -220,23 +401,23 @@ function PublicProgramSubmissionContent() {
                 </Card>
               </Grid.Col>
 
-              {/* Right Column: Guest Vulnerability Intake Form */}
+              {/* Right Column: Encrypted Guest Vulnerability Intake Form */}
               <Grid.Col span={{ base: 12, lg: 7 }}>
                 <Card p="xl" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
                   <Stack gap="md">
                     <Group justify="space-between" align="center">
                       <Box>
                         <Title order={2} style={{ fontSize: "var(--type-h3)", fontWeight: 700, color: "var(--text-primary)" }}>
-                          Guest Vulnerability Submission
+                          Encrypted Guest Vulnerability Submission
                         </Title>
                         <Text size="sm" c="dimmed">
-                          Submit directly to {program.name} without registration. Your finding receives a trackable mnemonic Report ID.
+                          Encrypted end-to-end in your browser with OpenPGP v6 (Curve25519 + SEIPDv2 AEAD) before upload.
                         </Text>
                       </Box>
                       <Group gap={6} style={{ color: "var(--heading-accent)" }}>
                         <LockIcon size={14} />
                         <Text size="xs" fw={600} style={{ color: "var(--heading-accent)" }}>
-                          Zero-Account Intake
+                          Zero-Knowledge Intake
                         </Text>
                       </Group>
                     </Group>
@@ -244,7 +425,7 @@ function PublicProgramSubmissionContent() {
                     {submittedId && (
                       <Alert
                         variant="light"
-                        title="Vulnerability Report Submitted"
+                        title="Encrypted Vulnerability Report Submitted"
                         icon={<CheckIcon size={16} />}
                         styles={{
                           root: {
@@ -254,8 +435,8 @@ function PublicProgramSubmissionContent() {
                           },
                         }}
                       >
-                        Your report has been persisted to the organization triage queue with Report ID{" "}
-                        <strong>{submittedId}</strong>.
+                        Your encrypted report was accepted with Report ID <strong>{submittedId}</strong>.
+                        {recoveryDownloaded && " Your password-encrypted .bbt-recovery.json package has been downloaded."}
                       </Alert>
                     )}
 
@@ -270,7 +451,7 @@ function PublicProgramSubmissionContent() {
                         <Grid gap="md">
                           <Grid.Col span={{ base: 12, sm: 6 }}>
                             <TextInput
-                              label="Researcher Handle / Name (Optional)"
+                              label="Researcher Handle / Name (Optional, Encrypted)"
                               placeholder="e.g. Alex Rivera"
                               value={reporterName}
                               onChange={(e) => setReporterName(e.currentTarget.value)}
@@ -278,7 +459,7 @@ function PublicProgramSubmissionContent() {
                           </Grid.Col>
                           <Grid.Col span={{ base: 12, sm: 6 }}>
                             <TextInput
-                              label="Contact Email (Optional)"
+                              label="Contact Email (Optional, Encrypted)"
                               placeholder="researcher@example.com"
                               value={reporterEmail}
                               onChange={(e) => setReporterEmail(e.currentTarget.value)}
@@ -287,7 +468,7 @@ function PublicProgramSubmissionContent() {
                         </Grid>
 
                         <TextInput
-                          label="Vulnerability Title"
+                          label="Vulnerability Title (Encrypted Client-Side)"
                           required
                           placeholder="e.g. Broken Object Level Authorization on /api/v1/export"
                           value={title}
@@ -304,25 +485,36 @@ function PublicProgramSubmissionContent() {
                               onChange={(e) => setTargetAsset(e.currentTarget.value)}
                             />
                           </Grid.Col>
-                          <Grid.Col span={{ base: 6, sm: 3 }}>
+                          <Grid.Col span={{ base: 12, sm: 6 }}>
                             <Select
-                              label="Severity"
+                              label="Operational Classification (Class A)"
+                              value={operationalLabel}
+                              onChange={(v) => setOperationalLabel(v || "OTHER")}
+                              data={OPERATIONAL_LABELS}
+                            />
+                          </Grid.Col>
+                        </Grid>
+
+                        <Grid gap="md">
+                          <Grid.Col span={{ base: 12, sm: 4 }}>
+                            <Select
+                              label="Severity Preset"
                               value={severity}
                               onChange={handleSeverityChange}
                               data={["Critical", "High", "Medium", "Low"]}
                             />
                           </Grid.Col>
-                          <Grid.Col span={{ base: 6, sm: 3 }}>
+                          <Grid.Col span={{ base: 12, sm: 8 }}>
                             <TextInput
-                              label="CVSS 3.1 Score"
-                              value={cvssScore}
-                              onChange={(e) => setCvssScore(e.currentTarget.value)}
+                              label="CVSS 3.1 Vector"
+                              value={cvssVector}
+                              onChange={(e) => setCvssVector(e.currentTarget.value)}
                             />
                           </Grid.Col>
                         </Grid>
 
                         <Textarea
-                          label="Proof of Concept & Reproduction Steps"
+                          label="Proof of Concept & Reproduction Steps (Encrypted Client-Side)"
                           required
                           minRows={6}
                           placeholder="1. Send authenticated GET request to...&#10;2. Observe cross-tenant response..."
@@ -330,13 +522,38 @@ function PublicProgramSubmissionContent() {
                           onChange={(e) => setSummary(e.currentTarget.value)}
                         />
 
+                        <Grid gap="md" align="flex-end">
+                          <Grid.Col span={{ base: 12, sm: 6 }}>
+                            <PasswordInput
+                              label="Guest Recovery Passphrase (min 8 chars)"
+                              description={
+                                hasPendingRetry
+                                  ? "Locked while retrying the in-flight encrypted submission so your recovery package matches."
+                                  : undefined
+                              }
+                              disabled={hasPendingRetry}
+                              required
+                              placeholder="Passphrase for .bbt-recovery.json"
+                              value={recoveryPassphrase}
+                              onChange={(e) => setRecoveryPassphrase(e.currentTarget.value)}
+                            />
+                          </Grid.Col>
+                          <Grid.Col span={{ base: 12, sm: 6 }}>
+                            <TurnstileWidget
+                              siteKey={turnstileSiteKey || undefined}
+                              resetCounter={turnstileResetCounter}
+                              onToken={setTurnstileToken}
+                            />
+                          </Grid.Col>
+                        </Grid>
+
                         <Button
                           type="submit"
                           loading={submitting}
                           size="md"
                           style={{ backgroundColor: "var(--color-primary, #0B2E22)", color: "#FFFFFF" }}
                         >
-                          Submit Encrypted Finding as Guest
+                          Encrypt & Submit Finding as Guest
                         </Button>
                       </Stack>
                     </form>
