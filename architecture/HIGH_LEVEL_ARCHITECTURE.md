@@ -83,7 +83,7 @@ PostgreSQL 16, schema bbt_core
 | Lifecycle FSM and audit ledger (FR-7.1, 8.5) | Implemented | Signed hash chain verified live; from/to states only inside `event_digest` |
 | Defender triage desk, threads, fix/retest UI (FR-5.1, 5.2, 6.1, 6.2) | Workspace reads the API and decrypts reports in the browser (awaiting audit) | `ReportDecryptPanel`; end-to-end smoke test of fix/retest still pending |
 | Markdown sanitization (FR-8.1), CSP (NFR-05) | Sanitizer implemented (`SafeMarkdown`, awaiting audit); CSP not built | |
-| security.txt signing/verification (FR-2.2, 2.3) | Not built (security.txt served unsigned, FR-2.1) | Assigned as a next slice |
+| security.txt signing/verification (FR-2.1, 2.2, 2.3) | Implemented, awaiting audit: owner signs in the browser, API verifies against the registered key and serves only valid manifests; researchers verify in their own browser | `src/security-txt/`, `lib/security-txt.ts`; live suite `test/live-pg/security-txt.e2e-spec.ts`. No Acknowledgments directive yet |
 | Attachments (FR-3.5b/c), offboarding and key re-wrap (FR-3.8), SLA jobs (FR-5.4) | Not built | Assigned as next slices |
 | Quotas (FR-8.4), closure export (FR-7.7, P2) | Not built | |
 
