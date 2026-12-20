@@ -9,7 +9,8 @@ ALTER TABLE bbt_core.programs ADD COLUMN IF NOT EXISTS security_txt_signer_publi
 ALTER TABLE bbt_core.programs ADD COLUMN IF NOT EXISTS security_txt_signed_at TIMESTAMPTZ(3);
 ALTER TABLE bbt_core.programs ADD COLUMN IF NOT EXISTS security_txt_expires_at TIMESTAMPTZ(3);
 
--- A stored manifest is all-or-nothing, with well-formed digests.
+-- A stored manifest is all-or-nothing, with well-formed digests. Every column is tested with IS NOT NULL
+-- explicitly: a bare `col ~ regex` is NULL for a NULL column, and a CHECK that evaluates to NULL passes.
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -27,8 +28,10 @@ BEGIN
         AND security_txt_expires_at IS NULL)
       OR
       (security_txt_cleartext IS NOT NULL
+        AND security_txt_sha256 IS NOT NULL
         AND security_txt_sha256 ~ '^[0-9a-f]{64}$'
         AND security_txt_signer_user_id IS NOT NULL
+        AND security_txt_signer_fingerprint IS NOT NULL
         AND security_txt_signer_fingerprint ~ '^[0-9a-f]{64}$'
         AND security_txt_signer_public_key IS NOT NULL
         AND security_txt_signed_at IS NOT NULL
