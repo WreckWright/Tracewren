@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { ActorType, MembershipRole, Prisma, UploadReservationStatus } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { QuotaExceededException } from '../database/quota-errors.js';
 import { presignR2GetUrl, presignR2PutUrl, verifyR2ObjectUploaded } from './r2-sigv4.util.js';
 import {
   CommitAttachmentDto,
@@ -16,6 +17,9 @@ import {
   MAX_ATTACHMENTS_PER_REPORT,
   ReserveAttachmentUploadDto,
 } from './dto/attachment.dto.js';
+
+/** SRS Section 2.6: cluster-wide R2 allocation ceiling (9.5 GiB). The per-tenant 1 GiB cap is organizations.storage_quota_bytes. */
+export const CLUSTER_R2_CEILING_BYTES = 10_200_547_328n;
 
 @Injectable()
 export class AttachmentsService {
@@ -71,6 +75,24 @@ export class AttachmentsService {
       const existingCount = await tx.attachment.count({ where: { reportId: report.id } });
       if (existingCount >= MAX_ATTACHMENTS_PER_REPORT) {
         throw new BadRequestException(`Report has reached the maximum of ${MAX_ATTACHMENTS_PER_REPORT} attachments.`);
+      }
+
+      // FR-8.4: charge the exact ciphertext size to the cluster, then the tenant (lock order 1 -> 2).
+      // The cron finalizer credits both back when an expired reservation is physically deleted.
+      const bytes = BigInt(dto.exactCiphertextBytes);
+      const clusterCharged = await tx.$executeRaw`
+        UPDATE bbt_core.cluster_storage_state
+           SET total_r2_allocated_bytes = total_r2_allocated_bytes + ${bytes}, updated_at = now()
+         WHERE singleton_id = 1 AND total_r2_allocated_bytes + ${bytes} <= ${CLUSTER_R2_CEILING_BYTES}`;
+      if (clusterCharged !== 1) {
+        throw new QuotaExceededException('CLUSTER_R2_CAPACITY_EXCEEDED', 'Attachment storage for the service is full.');
+      }
+      const tenantCharged = await tx.$executeRaw`
+        UPDATE bbt_core.organizations
+           SET r2_used_bytes = r2_used_bytes + ${bytes}
+         WHERE id = ${organizationId}::uuid AND r2_used_bytes + ${bytes} <= storage_quota_bytes`;
+      if (tenantCharged !== 1) {
+        throw new QuotaExceededException('TENANT_R2_QUOTA_EXCEEDED', 'This organization has used its 1 GiB of attachment storage.');
       }
 
       const reservation = await tx.uploadReservation.create({

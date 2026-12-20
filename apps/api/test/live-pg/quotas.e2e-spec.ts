@@ -1,0 +1,210 @@
+/**
+ * Live FR-8.4 quotas (SRS Section 2.6) under FORCE RLS. Run by test/live-pg/run-live-pg.sh.
+ * Writes go through `bbt_live_app` (bbt_app_runtime) in a tenant context, so the trigger runs exactly as it
+ * does for the API; counters are set and read through the superuser connection.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { Test } from '@nestjs/testing';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import request from 'supertest';
+import * as argon2 from 'argon2';
+import { PrismaClient } from '@prisma/client';
+import { AppModule } from '../../src/app.module.js';
+
+const APP_URL = process.env.LIVE_PG_APP_URL || '';
+const SUPER_URL = process.env.LIVE_PG_SUPER_URL || '';
+
+function assertLocal(url: string, name: string): void {
+  if (!url) throw new Error(`${name} must be set (run via test/live-pg/run-live-pg.sh).`);
+  if (!['127.0.0.1', 'localhost'].includes(new URL(url).hostname)) throw new Error('Refusing non-local database host');
+}
+
+const ORG = '00000000-0000-4000-8000-f0f0f0000001';
+const PROGRAM = '00000000-0000-4000-8000-f0f0f0000002';
+const REPORT = '00000000-0000-4000-8000-f0f0f0000003';
+const ADMIN = '00000000-0000-4000-8000-f0f0f0000004';
+const PASSWORD = 'Quota-live-passphrase-2026!';
+const MiB = 1_048_576n;
+const ARMOR = '-----BEGIN PGP MESSAGE-----\nx\n-----END PGP MESSAGE-----';
+
+describe('Live FR-8.4 tenant and cluster quotas (runtime role, FORCE RLS)', () => {
+  let superDb: PrismaClient;
+  let runtimeDb: PrismaClient;
+  let app: NestExpressApplication;
+  let token: string;
+  let seq = 0;
+
+  const usage = () =>
+    superDb.organization.findUniqueOrThrow({
+      where: { id: ORG },
+      select: { dbIntakeBytesUsed: true, dbReserveBytesUsed: true, r2UsedBytes: true, dbIntakeQuotaBytes: true, dbReserveQuotaBytes: true },
+    });
+  const setUsage = (data: { dbIntakeBytesUsed?: bigint; dbReserveBytesUsed?: bigint; r2UsedBytes?: bigint }) =>
+    superDb.organization.update({ where: { id: ORG }, data });
+
+  /** Runs writes as the runtime role in the tenant's context, optionally with extra transaction-local settings. */
+  function asTenant<T>(fn: (tx: any) => Promise<T>, settings: Record<string, string> = {}): Promise<T> {
+    return runtimeDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_tenant_id', ${ORG}, true)`;
+      for (const [k, v] of Object.entries(settings)) await tx.$executeRaw`SELECT pg_catalog.set_config(${k}, ${v}, true)`;
+      return fn(tx);
+    });
+  }
+
+  const newReport = (tx: any) => {
+    seq += 1;
+    return tx.report.create({
+      data: {
+        organizationId: ORG,
+        programId: PROGRAM,
+        displayId: `Q-${seq}`,
+        state: 'NEW',
+        operationalLabel: 'INJECTION_VULNERABILITY',
+        assetScope: 'q.test',
+        titleCiphertext: ARMOR,
+        encryptedPayload: ARMOR,
+        payloadBodySha256: 'f'.repeat(64),
+      },
+    });
+  };
+  const researcherReply = (tx: any) =>
+    tx.discussionMessage.create({
+      data: { reportId: REPORT, lane: 'RESEARCHER_ORG', senderActorType: 'HUNTER', encryptedBody: ARMOR, bodySha256: 'b'.repeat(64) },
+    });
+  const internalNote = (tx: any) =>
+    tx.discussionMessage.create({
+      data: { reportId: REPORT, lane: 'REVIEWER_INTERNAL', senderActorType: 'DEFENDER', senderUserId: ADMIN, encryptedBody: ARMOR, bodySha256: 'b'.repeat(64) },
+    });
+
+  beforeAll(async () => {
+    assertLocal(APP_URL, 'LIVE_PG_APP_URL');
+    assertLocal(SUPER_URL, 'LIVE_PG_SUPER_URL');
+    process.env.DATABASE_URL = APP_URL;
+    process.env.DIRECT_DATABASE_URL = APP_URL;
+    process.env.TOTP_ENCRYPTION_KEY ??= Buffer.alloc(32, 5).toString('base64');
+    // Presigning is offline SigV4 signing; no request reaches R2 in this suite.
+    process.env.R2_BUCKET = 'live-quota-bucket';
+    process.env.R2_ACCESS_KEY_ID = 'live-quota-key';
+    process.env.R2_SECRET_ACCESS_KEY = 'live-quota-secret';
+    process.env.R2_ACCOUNT_ID = 'livequotaacct';
+
+    superDb = new PrismaClient({ datasources: { db: { url: SUPER_URL } } });
+    runtimeDb = new PrismaClient({ datasources: { db: { url: APP_URL } } });
+
+    await superDb.organization.create({ data: { id: ORG, name: 'Quota', slug: 'quota-live', onboardingCompletedAt: new Date() } });
+    await superDb.user.create({ data: { id: ADMIN, email: 'admin@quota.test', passwordHash: await argon2.hash(PASSWORD, { type: argon2.argon2id }) } });
+    await superDb.userMembership.create({ data: { userId: ADMIN, organizationId: ORG, role: 'ORG_ADMIN', status: 'ACTIVE' } });
+    await superDb.program.create({ data: { id: PROGRAM, organizationId: ORG, name: 'Q', slug: 'quota-live-prog', policyMarkdown: 'p', recoveryPublicKey: 'unused-in-quota-suite' } });
+    await superDb.report.create({
+      data: {
+        id: REPORT, organizationId: ORG, programId: PROGRAM, displayId: 'Q-0', state: 'NEED_MORE_INFO',
+        operationalLabel: 'INJECTION_VULNERABILITY', assetScope: 'q.test', titleCiphertext: ARMOR, encryptedPayload: ARMOR,
+        payloadBodySha256: 'f'.repeat(64),
+      },
+    });
+
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ rawBody: true });
+    app.set('trust proxy', 1);
+    app.setGlobalPrefix('api');
+    await app.init();
+    const login = await request(app.getHttpServer()).post('/api/auth/login').set('X-Forwarded-For', '198.51.100.240').send({ email: 'admin@quota.test', password: PASSWORD });
+    expect(login.status).toBe(200);
+    token = login.body.token;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await runtimeDb?.$disconnect();
+    await superDb?.$disconnect();
+  });
+
+  it('charges intake and reserve bytes per bucket and credits them back on delete', async () => {
+    await setUsage({ dbIntakeBytesUsed: 0n, dbReserveBytesUsed: 0n });
+    const created = (await asTenant((tx) => newReport(tx))) as { id: string };
+    const afterReport = await usage();
+    expect(afterReport.dbIntakeBytesUsed).toBeGreaterThan(100n);
+    expect(afterReport.dbReserveBytesUsed).toBe(0n);
+
+    await asTenant((tx) => internalNote(tx));
+    const afterNote = await usage();
+    expect(afterNote.dbReserveBytesUsed).toBeGreaterThan(50n);
+    expect(afterNote.dbIntakeBytesUsed).toBe(afterReport.dbIntakeBytesUsed);
+
+    await asTenant((tx) => tx.report.delete({ where: { id: created.id } }));
+    expect((await usage()).dbIntakeBytesUsed).toBe(0n);
+  });
+
+  it('caps new intake at 95% while researcher replies may use the final 5%, then refuses at 100%', async () => {
+    const { dbIntakeQuotaBytes } = await usage();
+    await setUsage({ dbIntakeBytesUsed: (dbIntakeQuotaBytes * 95n) / 100n - 10n, dbReserveBytesUsed: 0n });
+    await expect(asTenant((tx) => newReport(tx))).rejects.toThrow(/NEW_REPORT_INTAKE_QUOTA_EXCEEDED/);
+    await expect(asTenant((tx) => researcherReply(tx))).resolves.toBeTruthy();
+
+    await setUsage({ dbIntakeBytesUsed: dbIntakeQuotaBytes - 10n });
+    await expect(asTenant((tx) => researcherReply(tx))).rejects.toThrow(/TENANT_INTAKE_QUOTA_EXCEEDED/);
+  });
+
+  it('keeps the last 300 KiB of the security reserve for Priority-0 writes and locks the tenant at 100%', async () => {
+    const { dbReserveQuotaBytes } = await usage();
+    await setUsage({ dbIntakeBytesUsed: 0n, dbReserveBytesUsed: dbReserveQuotaBytes - 307_200n - 10n });
+    await expect(asTenant((tx) => internalNote(tx))).rejects.toThrow(/SECURITY_RESERVE_PRIORITY0_ONLY/);
+    await expect(asTenant((tx) => internalNote(tx), { 'app.quota_priority0': 'ON' })).resolves.toBeTruthy();
+
+    await setUsage({ dbReserveBytesUsed: dbReserveQuotaBytes });
+    await expect(asTenant((tx) => internalNote(tx), { 'app.quota_priority0': 'ON' })).rejects.toThrow(/TENANT_SECURITY_RESERVE_EXHAUSTED/);
+    // READ_ONLY_CAPACITY_LOCK applies to intake writes too.
+    await expect(asTenant((tx) => researcherReply(tx))).rejects.toThrow(/TENANT_SECURITY_RESERVE_EXHAUSTED/);
+
+    // Only the pause metadata update is exempt, and only when nothing else changes.
+    await expect(
+      asTenant((tx) => tx.report.update({ where: { id: REPORT }, data: { capacityDeadlinePaused: true, capacityPausedAt: new Date() } }), {
+        'app.quota_exempt_reason': 'CAPACITY_DEADLINE_PAUSE',
+      }),
+    ).resolves.toMatchObject({ capacityDeadlinePaused: true });
+    await expect(
+      asTenant((tx) => tx.report.update({ where: { id: REPORT }, data: { assetScope: 'q.test/much-longer-scope-than-before' } }), {
+        'app.quota_exempt_reason': 'CAPACITY_DEADLINE_PAUSE',
+      }),
+    ).rejects.toThrow(/TENANT_SECURITY_RESERVE_EXHAUSTED/);
+    await setUsage({ dbReserveBytesUsed: 0n });
+  });
+
+  it('charges R2 bytes on presign and returns the SRS 413 codes over HTTP for tenant, cluster and intake limits', async () => {
+    const reserve = (bytes: number) =>
+      request(app.getHttpServer())
+        .post(`/api/v1/reports/${REPORT}/attachments/reserve`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', ORG)
+        .send({ exactCiphertextBytes: bytes, ciphertextSha256: 'c'.repeat(64) });
+
+    await setUsage({ dbIntakeBytesUsed: 0n, dbReserveBytesUsed: 0n, r2UsedBytes: 0n });
+    const clusterBefore = (await superDb.clusterStorageState.findUniqueOrThrow({ where: { singletonId: 1 } })).totalR2AllocatedBytes;
+    const ok = await reserve(4096);
+    expect(ok.status).toBe(201);
+    expect((await usage()).r2UsedBytes).toBe(4096n);
+    expect((await superDb.clusterStorageState.findUniqueOrThrow({ where: { singletonId: 1 } })).totalR2AllocatedBytes).toBe(clusterBefore + 4096n);
+
+    await setUsage({ r2UsedBytes: 1024n * MiB - 100n });
+    const tenantFull = await reserve(4096);
+    expect(tenantFull.status).toBe(413);
+    expect(tenantFull.body.error_code).toBe('TENANT_R2_QUOTA_EXCEEDED');
+    expect((await usage()).r2UsedBytes).toBe(1024n * MiB - 100n); // nothing charged on refusal
+
+    await setUsage({ r2UsedBytes: 0n });
+    await superDb.clusterStorageState.update({ where: { singletonId: 1 }, data: { totalR2AllocatedBytes: 10_200_547_328n - 100n } });
+    const clusterFull = await reserve(4096);
+    expect(clusterFull.status).toBe(413);
+    expect(clusterFull.body.error_code).toBe('CLUSTER_R2_CAPACITY_EXCEEDED');
+    expect((await usage()).r2UsedBytes).toBe(0n); // tenant charge rolled back with the cluster refusal
+    await superDb.clusterStorageState.update({ where: { singletonId: 1 }, data: { totalR2AllocatedBytes: clusterBefore } });
+
+    const { dbIntakeQuotaBytes } = await usage();
+    await setUsage({ dbIntakeBytesUsed: (dbIntakeQuotaBytes * 95n) / 100n - 10n });
+    const intakeFull = await reserve(4096);
+    expect(intakeFull.status).toBe(413);
+    expect(intakeFull.body.error_code).toBe('NEW_REPORT_INTAKE_QUOTA_EXCEEDED');
+    expect((await usage()).r2UsedBytes).toBe(0n);
+    await setUsage({ dbIntakeBytesUsed: 0n });
+  });
+});

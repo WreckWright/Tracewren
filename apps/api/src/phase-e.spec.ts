@@ -95,6 +95,7 @@ describe('Phase E — Guest Post-Submission Actions (FR-1.2b, FR-1.6e–f) & 7 C
       ...overrides,
     };
     p.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(p));
+    p.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
     return p;
   }
 

@@ -60,6 +60,7 @@ function setup(rem: { id: string; attemptNo: number; status: string } | null = {
     retestEvidence: { create: vi.fn().mockResolvedValue({ id: 'ev-1' }) },
   };
   prisma.withTenantContext = vi.fn(async (_org: string, fn: any) => fn(prisma));
+  prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
   const svc = new ReportsService(prisma, new CvssService(prisma), audit as any);
   return { svc, prisma, audit };
 }
@@ -106,6 +107,9 @@ describe('Remediation closures bind to the active attempt (FR-7.2, FR-7.4)', () 
     });
     expect(prisma.retestEvidence.create.mock.calls[0][0].data).toMatchObject({ fixConfirmed: false, verifierAuthoredFix: false });
     expect(prisma.remediationRecord.updateMany.mock.calls[0][0].data).toEqual({ status: 'FAILED' });
+    // FR-8.4: a RETEST_FAILED loopback is on the Priority-0 allowlist.
+    const settings = prisma.$executeRaw.mock.calls.map((c: any[]) => (c[0] as string[]).join('?'));
+    expect(settings.some((sql: string) => sql.includes("'app.quota_priority0', 'ON'"))).toBe(true);
   });
 
   it('the submitting hunter confirming the fix is recorded as HUNTER evidence', async () => {

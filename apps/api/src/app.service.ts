@@ -9,6 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from './database/prisma.service.js';
+import { markQuotaPriority0, quotaCodeFromError } from './database/quota-errors.js';
 import { OperationalLabel, Prisma, ReportState } from '@prisma/client';
 import * as crypto from 'crypto';
 import { fetchPublicPrograms, fetchPublicProgramBySlug } from './public-programs.helper.js';
@@ -16,12 +17,7 @@ import { validateRemediationEvidence } from './remediation.helper.js';
 import { extractOpenPgpV6KeyFingerprintsFromArmor, parseOpenPgpV6EncryptedMessage } from './crypto/openpgp-envelope.helper.js';
 import { AuditService } from './audit/audit.service.js';
 import { VerifyGithubCommitInput } from './crypto/github-verify.helper.js';
-import {
-  decryptStoredGithubPat,
-  loadOrgGithubConfig,
-  persistOrgGithubConfig,
-  verifyGithubCommitWithStoredPat,
-} from './app-github.helper.js';
+import { decryptStoredGithubPat, loadOrgGithubConfig, persistOrgGithubConfig, verifyGithubCommitWithStoredPat } from './app-github.helper.js';
 import { slaTriageDueFor } from './reports/sla-policy.js';
 
 export function computeReportDisplayId(progNameOrSlug?: string, orgNameOrSlug?: string, seq = 1): string {
@@ -802,6 +798,7 @@ export class AppService {
     await this.assertOrganizationRole(userId, organizationId, ['ORG_OWNER', 'ORG_ADMIN']);
     try {
       return await this.runWithTenant(organizationId, async (tx) => {
+        await markQuotaPriority0(tx); // FR-3.8a revocation is on the Priority-0 allowlist
         const def = await tx.programDefender.findFirst({
           where: { id: defenderId, organizationId },
         });
@@ -816,7 +813,7 @@ export class AppService {
         return { success: true, message: 'Defender access revoked in database.' };
       });
     } catch (err: unknown) {
-      if (err instanceof HttpException) throw err;
+      if (err instanceof HttpException || quotaCodeFromError(err)) throw err;
       this.logger.warn(`Failed to revoke defender in DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to revoke defender.');
     }

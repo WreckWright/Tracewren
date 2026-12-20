@@ -26,6 +26,7 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
       report: { findFirst: vi.fn() },
       attachment: { count: vi.fn(), create: vi.fn() },
       uploadReservation: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
+      $executeRaw: vi.fn().mockResolvedValue(1),
     };
     prisma.withTenantContext = vi.fn(async (_org: string, fn: (tx: any) => Promise<any>) => fn(prisma));
     auditService = { appendEvent: vi.fn().mockResolvedValue({}) };
@@ -185,5 +186,33 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     const readonlyList = await service.listAttachments(orgId, reportId, userId, 'ORG_READONLY');
     expect(readonlyList[0].downloadUrl).toBeNull();
     expect(readonlyList[0].originalFilenameCiphertext).toBeNull();
+  });
+
+  it('FR-8.4: charges cluster then tenant R2 bytes before reserving, and refuses with the SRS codes when either is full', async () => {
+    const orgId = '11111111-1111-4111-8111-111111111111';
+    const reportId = '22222222-2222-4222-8222-222222222222';
+    const dto = { exactCiphertextBytes: 4096, ciphertextSha256: 'a'.repeat(64) } as any;
+    prisma.report.findFirst.mockResolvedValue({ id: reportId });
+    prisma.attachment.count.mockResolvedValue(0);
+    prisma.uploadReservation.create.mockResolvedValue({ id: 'r1', r2ObjectKey: 'k', expiresAt: new Date() });
+
+    await service.reserveUpload(orgId, reportId, 'u1', 'ORG_ADMIN', dto);
+    const [clusterSql, tenantSql] = prisma.$executeRaw.mock.calls.map((c: any[]) => (c[0] as string[]).join('?'));
+    expect(clusterSql).toContain('cluster_storage_state');
+    expect(tenantSql).toContain('storage_quota_bytes');
+
+    prisma.$executeRaw.mockReset();
+    prisma.uploadReservation.create.mockClear();
+    prisma.$executeRaw.mockResolvedValueOnce(0);
+    await expect(service.reserveUpload(orgId, reportId, 'u1', 'ORG_ADMIN', dto)).rejects.toMatchObject({
+      status: 413,
+      errorCode: 'CLUSTER_R2_CAPACITY_EXCEEDED',
+    });
+    prisma.$executeRaw.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    await expect(service.reserveUpload(orgId, reportId, 'u1', 'ORG_ADMIN', dto)).rejects.toMatchObject({
+      status: 413,
+      errorCode: 'TENANT_R2_QUOTA_EXCEEDED',
+    });
+    expect(prisma.uploadReservation.create).not.toHaveBeenCalled();
   });
 });

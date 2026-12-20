@@ -10,13 +10,14 @@ import {
 } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../database/prisma.service.js';
+import { markQuotaPriority0 } from '../database/quota-errors.js';
 import { CvssService } from '../cvss/cvss.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { SubmitReportDto } from './dto/submit-report.dto.js';
 import { CreateSubmissionSessionDto } from './dto/create-submission-session.dto.js';
 import { TransitionReportStateDto } from './dto/transition-report-state.dto.js';
 import { AssessCvssDto } from './dto/assess-cvss.dto.js';
-import { validateReportTransition } from './report-fsm.js';
+import { REOPENABLE_TERMINAL_STATES, validateReportTransition } from './report-fsm.js';
 import { slaRemediationDueFor, slaTriageDueFor } from './sla-policy.js';
 import { computeOpenPgpV6FingerprintFromArmor } from '../keys/keys.service.js';
 import {
@@ -531,6 +532,14 @@ export class ReportsService {
         verifierAuthoredFix: dto.verifierAuthoredFix,
         now,
       });
+      if (
+        action === 'RETEST_FAILED' ||
+        dto.targetState === ReportState.WITHDRAWN ||
+        REOPENABLE_TERMINAL_STATES.has(dto.targetState) ||
+        (report.state === ReportState.NEED_MORE_INFO && dto.targetState === ReportState.TRIAGING)
+      ) {
+        await markQuotaPriority0(tx);
+      }
 
       const updateData: Prisma.ReportUncheckedUpdateManyInput = {
         state: dto.targetState,

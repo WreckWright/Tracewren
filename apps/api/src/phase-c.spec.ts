@@ -203,6 +203,7 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
         report: { findFirst: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }), update: vi.fn() },
       };
       prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
+      prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
       const svc = new ReportsService(prisma, new CvssService(prisma), auditSpy);
       const accept = () =>
         svc.transitionReportState(REPORT_ID, ORG_ID, 'acme', { userId: USER_ID, role: MembershipRole.ORG_DEFENDER }, {
@@ -248,6 +249,7 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
         },
       };
       prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
+      prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
       const svc = new ReportsService(prisma, new CvssService(prisma), auditSpy);
 
       // Non-recipient defender is blocked with 403 (Audit #91 Critical fix)
@@ -473,6 +475,7 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
         report: { findFirst: vi.fn().mockResolvedValue(fullReport) },
       };
       prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
+      prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
       const keys = new KeysService(prisma);
 
       // 1. Unassigned defender not in REPORT_RECIPIENT -> 403

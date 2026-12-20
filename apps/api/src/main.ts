@@ -3,7 +3,6 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
-import { PrismaExceptionFilter } from './database/prisma-exception.filter.js';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -16,8 +15,7 @@ async function bootstrap() {
   // Cookie parser for secure session cookies
   app.use(cookieParser());
 
-  // Global exception filter for database resilience and clean error mappings
-  app.useGlobalFilters(new PrismaExceptionFilter());
+  // The database exception filter (incl. FR-8.4 quota codes) is registered as APP_FILTER in AppModule.
 
   // Global prefix for all API endpoints (with well-known excluded for RFC 9116)
   app.setGlobalPrefix('api', {

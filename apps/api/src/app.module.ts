@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { PrismaExceptionFilter } from './database/prisma-exception.filter.js';
 import { ConfigModule } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
@@ -55,6 +56,7 @@ import { TenantScopeGuard } from './tenant-scope.guard.js';
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
     },
+    { provide: APP_FILTER, useClass: PrismaExceptionFilter },
   ],
 })
 export class AppModule {}

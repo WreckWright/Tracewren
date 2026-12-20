@@ -10,6 +10,7 @@ import {
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ActorType, Prisma, ReportState } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service.js';
+import { markQuotaPriority0 } from '../database/quota-errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import {
   encryptGuestCredentialsToPublicKey,
@@ -428,6 +429,7 @@ export class GuestReportsService {
     this.requireAudit();
     return this.runWithTenant(ctx.organization_id, async (tx) => {
       await this.acquireCanonicalReportLocks(tx, ctx.organization_id, reportId);
+      await markQuotaPriority0(tx); // FR-1.6e rotation is on the Priority-0 allowlist
 
       const existingNonce = await tx.guestMutationNonce.findUnique({
         where: { reportId_nonce: { reportId, nonce: normalizedNonce } },

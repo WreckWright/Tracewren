@@ -53,7 +53,8 @@ describe('NestJS Modules & main.ts bootstrap', () => {
     await import('./main.js');
     expect(createSpy).toHaveBeenCalledOnce();
     expect(fakeApp.use).toHaveBeenCalledOnce();
-    expect(fakeApp.useGlobalFilters).toHaveBeenCalledOnce();
+    // The database exception filter is an APP_FILTER provider in AppModule, so tests that build the module get it too.
+    expect(fakeApp.useGlobalFilters).not.toHaveBeenCalled();
     expect(fakeApp.setGlobalPrefix).toHaveBeenCalledWith('api', { exclude: ['.well-known/(.*)'] });
     expect(fakeApp.useGlobalPipes).toHaveBeenCalledOnce();
     expect(fakeApp.enableCors).toHaveBeenCalledOnce();

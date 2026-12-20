@@ -192,6 +192,8 @@ model Organization {
   dbIntakeQuotaBytes           BigInt @default(20971520) @map("db_intake_quota_bytes") // 20 MiB logical intake
   dbReserveQuotaBytes          BigInt @default(6291456) @map("db_reserve_quota_bytes") // 6 MiB security reserve
   emergencyReserveGrantedBytes BigInt @default(0) @map("emergency_reserve_granted_bytes") // Max +2 MiB grant
+  dbIntakeBytesUsed            BigInt @default(0) @map("db_intake_bytes_used") // Maintained by trg_enforce_tenant_db_quota
+  dbReserveBytesUsed           BigInt @default(0) @map("db_reserve_bytes_used") // Maintained by trg_enforce_tenant_db_quota
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
