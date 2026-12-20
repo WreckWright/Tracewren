@@ -59,20 +59,15 @@ export class TenantScopeGuard implements CanActivate {
     const activeMemberships = memberships.filter((m: any) => m.status === 'ACTIVE');
 
     const runWithTenant = async <T>(orgId: string, fn: (tx: any) => Promise<T>): Promise<T> =>
-      typeof this.prisma.withTenantContext === 'function'
-        ? this.prisma.withTenantContext(orgId, fn)
-        : fn(this.prisma);
+      this.prisma.withTenantContext(orgId, fn);
 
     if (organizationId && !UUID_REGEX.test(organizationId) && !organizationSlug) {
-      // Resolve slug from caller's active hydrated memberships first (RLS-safe, zero unscoped query)
+      // Resolve slug strictly from caller's active hydrated memberships (RLS-safe, zero unscoped query)
       const byMembershipSlug = activeMemberships.find(
         (m: any) => m.organization?.slug?.toLowerCase() === organizationId!.toLowerCase(),
       );
       if (byMembershipSlug) {
         organizationId = byMembershipSlug.organizationId;
-      } else if (typeof this.prisma.organization?.findUnique === 'function' && typeof this.prisma.withTenantContext !== 'function') {
-        const bySlug = await this.prisma.organization.findUnique({ where: { slug: organizationId }, select: { id: true } });
-        if (bySlug) organizationId = bySlug.id;
       }
     }
 
@@ -82,9 +77,6 @@ export class TenantScopeGuard implements CanActivate {
       );
       if (byMembershipSlug) {
         organizationId = byMembershipSlug.organizationId;
-      } else if (typeof this.prisma.organization?.findUnique === 'function' && typeof this.prisma.withTenantContext !== 'function') {
-        const organization = await this.prisma.organization.findUnique({ where: { slug: organizationSlug }, select: { id: true } });
-        organizationId = organization?.id;
       }
     }
 

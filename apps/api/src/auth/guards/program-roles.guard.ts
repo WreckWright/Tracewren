@@ -77,21 +77,18 @@ export class ProgramRolesGuard implements CanActivate {
         const resolvedOrgId = adminMembership.organizationId;
         let programOwnedByOrg = false;
 
-        if (this.prisma?.program?.findFirst) {
+        if (this.prisma) {
           const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
             targetProgramIdentifier,
           );
-          const lookup = (tx: any) =>
+          const prog = await this.prisma.withTenantContext(resolvedOrgId, (tx) =>
             tx.program.findFirst({
               where: isUuid
                 ? { id: targetProgramIdentifier, organizationId: resolvedOrgId }
                 : { slug: targetProgramIdentifier, organizationId: resolvedOrgId },
               select: { id: true },
-            });
-          const prog =
-            typeof this.prisma.withTenantContext === 'function'
-              ? await this.prisma.withTenantContext(resolvedOrgId, lookup)
-              : await lookup(this.prisma);
+            }),
+          );
           programOwnedByOrg = Boolean(prog);
         } else if (request.organization?.id === resolvedOrgId && request.program?.organizationId === resolvedOrgId) {
           programOwnedByOrg = true;

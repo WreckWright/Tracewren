@@ -183,10 +183,11 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
       const reflector = { getAllAndOverride: vi.fn().mockReturnValue(false) } as unknown as Reflector;
       const orgId = '11111111-1111-4111-8111-111111111111';
       const otherOrgId = '22222222-2222-4222-8222-222222222222';
-      const prisma = {
+      const prisma: any = {
         organization: { findUnique: vi.fn().mockResolvedValue({ id: orgId, slug: 'acme' }) },
         programDefender: { findUnique: vi.fn() },
-      } as any;
+      };
+      prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
       const guard = new TenantScopeGuard(prisma, reflector);
 
       // Conflicting org header vs body
@@ -445,7 +446,7 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
       expect(process.env.EMAIL_HOST ?? process.env.SMTP_HOST ?? process.env.GMAIL_USER).toBeUndefined();
       try {
         const upsertSpy = vi.fn().mockResolvedValue({});
-        const prisma = {
+        const prisma: any = {
           userMembership: {
             findFirst: vi.fn().mockResolvedValue({ userId: 'u-admin', role: 'ORG_OWNER', status: 'ACTIVE' }),
             findUnique: vi.fn().mockResolvedValue({ role: 'ORG_OWNER', status: 'ACTIVE' }),
@@ -460,7 +461,8 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
           programDefender: { upsert: vi.fn().mockResolvedValue({}) },
           programInvitation: { create: vi.fn().mockResolvedValue({}) },
           notificationOutbox: { create: vi.fn().mockResolvedValue({}) },
-        } as any;
+        };
+        prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
         const emailSvc = new EmailService(prisma);
 
         const res = await emailSvc.sendProgramInvitation(
@@ -517,7 +519,7 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
         $queryRawUnsafe: queryRawSpy,
       };
       mockPrisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(mockPrisma));
-      const appSvc = new AppService(mockPrisma);
+      const appSvc = new AppService(mockPrisma, { appendEvent: vi.fn().mockResolvedValue({}) } as any);
 
       // E5: SQL LIKE wildcards must never trigger $queryRawUnsafe
       await appSvc.findReport('______', '11111111-1111-4111-8111-111111111111');

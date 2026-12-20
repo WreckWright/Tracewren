@@ -345,11 +345,12 @@ describe('RolesGuard & ProgramRolesGuard (RBAC)', () => {
     it('should allow ORG_OWNER or ORG_ADMIN to inherit program access ONLY when program ownership in org is verified', async () => {
       vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue([ProgramDefenderRole.LEAD_TRIAGER]);
 
-      const mockPrisma = {
+      const mockPrisma: any = {
         program: {
           findFirst: vi.fn().mockResolvedValueOnce({ id: 'owned-prog-id' }).mockResolvedValueOnce(null),
         },
-      } as any;
+      };
+      mockPrisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(mockPrisma));
       const dbGuard = new ProgramRolesGuard(reflector, mockPrisma);
 
       const mockRequestOwned: any = {

@@ -4,14 +4,17 @@
  * (NOSUPERUSER, NOBYPASSRLS), so FORCE RLS is in effect exactly as in production.
  * Fixtures are written through a separate superuser client.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 import * as argon2 from 'argon2';
+import * as crypto from 'crypto';
+import * as openpgp from 'openpgp';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module.js';
 import { PgThrottlerStorage } from '../../src/database/pg-throttler.storage.js';
+import { parseOpenPgpV6EncryptedMessage } from '../../src/crypto/openpgp-envelope.helper.js';
 
 const APP_URL = process.env.LIVE_PG_APP_URL || '';
 const SUPER_URL = process.env.LIVE_PG_SUPER_URL || '';
@@ -39,6 +42,10 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     process.env.DATABASE_URL = APP_URL;
     process.env.DIRECT_DATABASE_URL = APP_URL;
     process.env.TOTP_ENCRYPTION_KEY = Buffer.alloc(32, 5).toString('base64');
+    process.env.R2_BUCKET = 'bbt-live-test-vault';
+    process.env.R2_ACCESS_KEY_ID = 'live-test-ak';
+    process.env.R2_SECRET_ACCESS_KEY = 'live-test-sk';
+    process.env.R2_ACCOUNT_ID = 'acctlive01';
 
     superDb = new PrismaClient({ datasources: { db: { url: SUPER_URL } } });
     await superDb.organization.createMany({
@@ -167,13 +174,29 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(msgs.status).toBe(200);
     expect(msgs.body).toHaveLength(1);
 
-    // Remediation & retest under RLS
+    // Remediation (CODE_COMMIT + FR-6.3 CONFIG_SNAPSHOT) & retest under RLS
     const rem = await request(app.getHttpServer())
       .post(`/api/v1/reports/${reportUuid}/remediation`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
       .send({ status: 'DEPLOYED', commitSha: 'a'.repeat(40), targetBranch: 'main' });
     expect(rem.status).toBe(201);
+
+    const cfgRem = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${reportUuid}/remediation`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({
+        attemptNo: 2,
+        status: 'DEPLOYED',
+        evidenceType: 'CONFIG_INFRASTRUCTURE',
+        configHash: 'a'.repeat(64),
+        configArtifactCiphertext: '-----BEGIN PGP MESSAGE-----\nWAF_POLICY\n-----END PGP MESSAGE-----',
+        deploymentEnv: 'Production',
+      });
+    expect(cfgRem.status).toBe(201);
+    expect(cfgRem.body.remediation.evidenceType).toBe('CONFIG_INFRASTRUCTURE');
+    expect(cfgRem.body.remediation.configHash).toBe('a'.repeat(64));
 
     const retest = await request(app.getHttpServer())
       .post(`/api/v1/reports/${reportUuid}/retest`)
@@ -189,11 +212,260 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       .set('x-organization-id', ORG_A);
     expect(defenders.status).toBe(200);
 
+    // FR-3.5b/c: R2 encrypted attachment reserve -> R2 HEAD fail-closed (404) -> verified HEAD (200) commit -> list under bbt_app_runtime FORCE RLS
+    const reserve = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${reportUuid}/attachments/reserve`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ exactCiphertextBytes: 4096, ciphertextSha256: 'b'.repeat(64) });
+    expect(reserve.status).toBe(201);
+    expect(reserve.body.uploadUrl).toContain('X-Amz-Signature=');
+
+    const origFetchAtt = globalThis.fetch;
+    let r2HeadCount = 0;
+    const r2HeadSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input?.url || '';
+      if (url.includes('r2.cloudflarestorage.com') && init?.method === 'HEAD') {
+        r2HeadCount += 1;
+        if (r2HeadCount === 1) {
+          return new Response(null, { status: 404 });
+        }
+        return new Response(null, { status: 200, headers: { 'content-length': '4096' } });
+      }
+      return origFetchAtt(input, init);
+    });
+
+    try {
+      // Missing object in R2 fails closed before commit
+      const missingCommit = await request(app.getHttpServer())
+        .post(`/api/v1/reports/${reportUuid}/attachments/commit`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', ORG_A)
+        .send({
+          reservationId: reserve.body.reservationId,
+          originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nPOC_PNG\n-----END PGP MESSAGE-----',
+          encryptedFileKeyPacket: '-----BEGIN PGP MESSAGE-----\nWRAPPED_K_FILE\n-----END PGP MESSAGE-----',
+        });
+      expect(missingCommit.status).toBe(503);
+
+      // After R2 HEAD confirms 200 OK + exact Content-Length, commit succeeds
+      const commit = await request(app.getHttpServer())
+        .post(`/api/v1/reports/${reportUuid}/attachments/commit`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', ORG_A)
+        .send({
+          reservationId: reserve.body.reservationId,
+          originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nPOC_PNG\n-----END PGP MESSAGE-----',
+          encryptedFileKeyPacket: '-----BEGIN PGP MESSAGE-----\nWRAPPED_K_FILE\n-----END PGP MESSAGE-----',
+        });
+      expect(commit.status).toBe(201);
+      expect(commit.body.success).toBe(true);
+    } finally {
+      r2HeadSpy.mockRestore();
+    }
+
+    const listedAtts = await request(app.getHttpServer())
+      .get(`/api/v1/reports/${reportUuid}/attachments`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A);
+    expect(listedAtts.status).toBe(200);
+    expect(listedAtts.body).toHaveLength(1);
+    expect(listedAtts.body[0].downloadUrl).toContain('X-Amz-Signature=');
+
+    // BYP-018: Invitation send & outbox read under bbt_app_runtime FORCE RLS
+    const inviteRes = await request(app.getHttpServer())
+      .post('/api/v1/invitations/send')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({
+        email: 'new-defender@tenant.test',
+        role: 'TRIAGER',
+        programName: 'Core Runtime Program',
+        programSlug: 'runtime-core',
+      });
+    expect(inviteRes.status).toBe(200);
+    expect(inviteRes.body.success).toBe(true);
+
+    const outboxRes = await request(app.getHttpServer())
+      .get('/api/v1/invitations/outbox')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A);
+    expect(outboxRes.status).toBe(200);
+    expect(outboxRes.body.length).toBeGreaterThanOrEqual(1);
+    expect(outboxRes.body[0].recipientEmail).toBe('new-defender@tenant.test');
+
     const crossTenant = await request(app.getHttpServer())
       .get('/api/v1/reports')
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_B);
     expect(crossTenant.status).toBe(403);
+  });
+
+  it('BYP-003: verifies live PostgreSQL public guest submission (Turnstile fail-closed, plaintext reject, stale version 409, CoI 403, valid OpenPGP v6 submit & session replay 409)', async () => {
+    const recoveryKp = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'Recovery', email: 'rec@runtime-a.test' }],
+      config: { v6Keys: true, aeadProtect: true },
+    });
+    const guestKp = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'Guest', email: 'guest@researcher.test' }],
+      config: { v6Keys: true, aeadProtect: true },
+    });
+    const prog = await superDb.program.update({
+      where: { slug: 'runtime-core' },
+      data: { recoveryPublicKey: recoveryKp.publicKey },
+    });
+
+    process.env.TURNSTILE_SECRET_KEY = 'live-test-turnstile-secret';
+    const origFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input?.url || '';
+      if (url.includes('turnstile/v0/siteverify')) {
+        const bodyStr = String(init?.body ?? '');
+        const ok = bodyStr.includes('valid-turnstile-token');
+        return new Response(JSON.stringify({ success: ok }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return origFetch(input, init);
+    });
+
+    try {
+      // 1. Invalid Turnstile token fails closed
+      const badTurnstile = await request(app.getHttpServer())
+        .post('/api/v1/submission-sessions')
+        .set('X-Forwarded-For', '198.51.100.210')
+        .send({ organizationId: ORG_A, programId: prog.id, turnstileToken: 'invalid-token' });
+      expect([400, 403]).toContain(badTurnstile.status);
+
+      // 2. Valid Turnstile token issues a single-use SubmissionSession
+      const sessRes = await request(app.getHttpServer())
+        .post('/api/v1/submission-sessions')
+        .set('X-Forwarded-For', '198.51.100.210')
+        .send({ organizationId: ORG_A, programId: prog.id, turnstileToken: 'valid-turnstile-token' });
+      expect(sessRes.status).toBe(201);
+      const sessionToken = sessRes.body.submissionSessionToken as string;
+
+      // 3. Plaintext (non-OpenPGP) payload rejected with 400
+      const plainRes = await request(app.getHttpServer())
+        .post('/api/reports/submit')
+        .set('X-Forwarded-For', '198.51.100.210')
+        .send({
+          organizationId: ORG_A,
+          programId: prog.id,
+          submissionSessionToken: sessionToken,
+          recipientSetVersion: prog.recipientSetVersion,
+          guestPublicKey: guestKp.publicKey,
+          operationalLabel: 'INJECTION_VULNERABILITY',
+          assetScope: 'https://api.runtime-a.test',
+          titleCiphertext: 'plaintext title',
+          encryptedPayload: 'plaintext body',
+          payloadBodySha256: 'a'.repeat(64),
+        });
+      expect(plainRes.status).toBe(400);
+
+      // Build valid OpenPGP v6 encrypted title + payload for recovery + guest keys
+      const v6Cfg = { v6Keys: true, aeadProtect: true, preferredCompressionAlgorithm: openpgp.enums.compression.uncompressed };
+      const encKeys = await Promise.all([
+        openpgp.readKey({ armoredKey: recoveryKp.publicKey }),
+        openpgp.readKey({ armoredKey: guestKp.publicKey }),
+      ]);
+      const titleArmored = String(
+        await openpgp.encrypt({ message: await openpgp.createMessage({ text: 'Live BYP-003 Title' }), encryptionKeys: encKeys, format: 'armored', config: v6Cfg }),
+      );
+      const bodyArmored = String(
+        await openpgp.encrypt({ message: await openpgp.createMessage({ text: 'Live BYP-003 Body' }), encryptionKeys: encKeys, format: 'armored', config: v6Cfg }),
+      );
+      const { seipdv2BodySha256: bodySha } = parseOpenPgpV6EncryptedMessage(bodyArmored);
+
+      // 4. Stale recipientSetVersion rejected with 409
+      const staleRes = await request(app.getHttpServer())
+        .post('/api/reports/submit')
+        .set('X-Forwarded-For', '198.51.100.210')
+        .send({
+          organizationId: ORG_A,
+          programId: prog.id,
+          submissionSessionToken: sessionToken,
+          recipientSetVersion: prog.recipientSetVersion + 99,
+          guestPublicKey: guestKp.publicKey,
+          operationalLabel: 'INJECTION_VULNERABILITY',
+          assetScope: 'https://api.runtime-a.test',
+          titleCiphertext: titleArmored,
+          encryptedPayload: bodyArmored,
+          payloadBodySha256: bodySha,
+        });
+      expect(staleRes.status).toBe(409);
+
+      // 5. Conflict-of-Interest: authenticated ORG_A owner cannot submit to own org (403)
+      const login = await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .set('X-Forwarded-For', '198.51.100.211')
+        .send({ email: 'runtime-a@tenant.test', password: PASSWORD });
+      const coiRes = await request(app.getHttpServer())
+        .post('/api/reports/submit')
+        .set('Authorization', `Bearer ${login.body.token}`)
+        .set('X-Forwarded-For', '198.51.100.211')
+        .send({
+          organizationId: ORG_A,
+          programId: prog.id,
+          submissionSessionToken: sessionToken,
+          recipientSetVersion: prog.recipientSetVersion,
+          guestPublicKey: guestKp.publicKey,
+          operationalLabel: 'INJECTION_VULNERABILITY',
+          assetScope: 'https://api.runtime-a.test',
+          titleCiphertext: titleArmored,
+          encryptedPayload: bodyArmored,
+          payloadBodySha256: bodySha,
+        });
+      expect(coiRes.status).toBe(403);
+
+      // 6. Valid encrypted guest submission succeeds (201), stores only SHA-256 token hash, and writes audit row
+      const okRes = await request(app.getHttpServer())
+        .post('/api/reports/submit')
+        .set('X-Forwarded-For', '198.51.100.210')
+        .send({
+          organizationId: ORG_A,
+          programId: prog.id,
+          submissionSessionToken: sessionToken,
+          recipientSetVersion: prog.recipientSetVersion,
+          guestPublicKey: guestKp.publicKey,
+          operationalLabel: 'INJECTION_VULNERABILITY',
+          assetScope: 'https://api.runtime-a.test',
+          titleCiphertext: titleArmored,
+          encryptedPayload: bodyArmored,
+          payloadBodySha256: bodySha,
+        });
+      expect(okRes.status).toBe(201);
+      expect(okRes.body.encryptedGuestCredentialsArmored).toContain('-----BEGIN PGP MESSAGE-----');
+      expect(okRes.body.access_token).toBeUndefined();
+      expect(okRes.body.accessToken).toBeUndefined();
+
+      const storedReport = await superDb.report.findUnique({ where: { id: okRes.body.report?.id ?? okRes.body.id } });
+      expect(storedReport?.guestTokenHash).toMatch(/^[0-9a-f]{64}$/);
+
+      // 7. Replaying consumed session with a different payload returns 409
+      const replayRes = await request(app.getHttpServer())
+        .post('/api/reports/submit')
+        .set('X-Forwarded-For', '198.51.100.210')
+        .send({
+          organizationId: ORG_A,
+          programId: prog.id,
+          submissionSessionToken: sessionToken,
+          recipientSetVersion: prog.recipientSetVersion,
+          guestPublicKey: guestKp.publicKey,
+          operationalLabel: 'INJECTION_VULNERABILITY',
+          assetScope: 'https://different.runtime-a.test',
+          titleCiphertext: titleArmored,
+          encryptedPayload: bodyArmored,
+          payloadBodySha256: bodySha,
+        });
+      expect(replayRes.status).toBe(409);
+    } finally {
+      fetchSpy.mockRestore();
+      delete process.env.TURNSTILE_SECRET_KEY;
+    }
   });
 
   it('FR-8.3: shares rate-limit counters in PostgreSQL across independent PgThrottlerStorage instances under bbt_app_runtime', async () => {
@@ -219,5 +491,197 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       await runtimeA.$disconnect();
       await runtimeB.$disconnect();
     }
+  });
+
+  it('Audit #113 F1 (FR-6.3) & FR-5.3–5.5/7.5: configHash plaintext trust boundary, duplicate linking, capacity pause, SLA sweeps, and outbox dispatch under bbt_app_runtime', async () => {
+    const loginRes = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', '198.51.100.205')
+      .send({ email: 'runtime-a@tenant.test', password: PASSWORD })
+      .expect(200);
+    const token = loginRes.body.token as string;
+    expect(token).toBeTruthy();
+
+    // Seed a program + two reports in ORG_A for FR-6.3, FR-5.3, FR-5.5, FR-7.5 testing
+    const prog = await superDb.program.create({
+      data: {
+        organizationId: ORG_A,
+        name: 'SLA & Config Program',
+        slug: 'sla-config-prog',
+        visibility: 'PUBLIC',
+        recoveryPublicKey: '-----BEGIN PGP PUBLIC KEY BLOCK-----\nrecovery\n-----END PGP PUBLIC KEY BLOCK-----',
+        policyMarkdown: '# Safe Harbor Policy\nScope: api.runtime-a.test',
+      },
+    });
+    const programId = prog.id;
+
+    const repPrimary = await superDb.report.create({
+      data: {
+        organizationId: ORG_A,
+        programId,
+        displayId: 'BBT-SLA-1',
+        state: 'ACCEPTED',
+        operationalLabel: 'CONFIGURATION_INTEGRITY',
+        assetScope: 'api.runtime-a.test',
+        titleCiphertext: '-----BEGIN PGP MESSAGE-----\nprimary\n-----END PGP MESSAGE-----',
+        encryptedPayload: '-----BEGIN PGP MESSAGE-----\nprimary-body\n-----END PGP MESSAGE-----',
+        payloadBodySha256: '1'.repeat(64),
+        slaRemediationDue: new Date(Date.now() + 86_400_000),
+      },
+    });
+
+    const repDup = await superDb.report.create({
+      data: {
+        organizationId: ORG_A,
+        programId,
+        displayId: 'BBT-SLA-2',
+        state: 'TRIAGING',
+        operationalLabel: 'CONFIGURATION_INTEGRITY',
+        assetScope: 'api.runtime-a.test',
+        titleCiphertext: '-----BEGIN PGP MESSAGE-----\ndup\n-----END PGP MESSAGE-----',
+        encryptedPayload: '-----BEGIN PGP MESSAGE-----\ndup-body\n-----END PGP MESSAGE-----',
+        payloadBodySha256: '2'.repeat(64),
+      },
+    });
+
+    // --- Audit #113 F1 (FR-6.3): Zero-knowledge plaintext configHash trust boundary ---
+    const plaintextConfig = 'server { listen 443 ssl; ssl_protocols TLSv1.3; }';
+    const plaintextHash = crypto.createHash('sha256').update(plaintextConfig, 'utf8').digest('hex');
+    const keypair = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'Live Defender', email: 'runtime-a@tenant.test' }],
+      config: { v6Keys: true },
+    });
+    const publicKey = await openpgp.readKey({ armoredKey: keypair.publicKey });
+    const encryptedConfig = (await openpgp.encrypt({
+      message: await openpgp.createMessage({ text: plaintextConfig }),
+      encryptionKeys: [publicKey],
+      config: { preferredCompressionAlgorithm: openpgp.enums.compression.uncompressed },
+    })) as string;
+    const ciphertextHash = crypto.createHash('sha256').update(encryptedConfig.trim(), 'utf8').digest('hex');
+
+    // (a) Raw plaintext artifact must be rejected (400)
+    await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repPrimary.id}/remediation`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({
+        evidenceType: 'CONFIG_INFRASTRUCTURE',
+        configHash: plaintextHash,
+        configArtifactCiphertext: plaintextConfig,
+      })
+      .expect(400);
+
+    // (b) Submitting configHash === sha256(ciphertext) must be rejected (400)
+    await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repPrimary.id}/remediation`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({
+        evidenceType: 'CONFIG_INFRASTRUCTURE',
+        configHash: ciphertextHash,
+        configArtifactCiphertext: encryptedConfig,
+      })
+      .expect(400);
+
+    // (c) Browser-style plaintext configHash + OpenPGP v6 ciphertext succeeds (201)
+    const validRemRes = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repPrimary.id}/remediation`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({
+        evidenceType: 'CONFIG_INFRASTRUCTURE',
+        configHash: plaintextHash,
+        configArtifactCiphertext: encryptedConfig,
+      })
+      .expect(201);
+    expect(validRemRes.body.remediation?.configHash ?? validRemRes.body.configHash).toBe(plaintextHash);
+
+    // --- FR-5.3: Duplicate report linking ---
+    await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repDup.id}/duplicate`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ duplicateOfReportId: repDup.id })
+      .expect(400);
+
+    const dupRes = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repDup.id}/duplicate`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ duplicateOfReportId: repPrimary.id })
+      .expect(200);
+    expect(dupRes.body.report.state).toBe('DUPLICATE');
+    expect(dupRes.body.report.duplicateOfReportId).toBe(repPrimary.id);
+    expect(dupRes.body.notificationOutbox.eventType).toBe('REPORT_DUPLICATE');
+
+    // --- FR-5.5: Capacity pause & resume deadline shift ---
+    const pauseRes = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repPrimary.id}/capacity-pause`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ paused: true })
+      .expect(200);
+    expect(pauseRes.body.capacityDeadlinePaused).toBe(true);
+
+    const resumeRes = await request(app.getHttpServer())
+      .post(`/api/v1/reports/${repPrimary.id}/capacity-pause`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ paused: false })
+      .expect(200);
+    expect(resumeRes.body.capacityDeadlinePaused).toBe(false);
+    expect(resumeRes.body.shiftedMs).toBeGreaterThanOrEqual(0);
+
+    // --- FR-7.5: Scheduled SLA timeout sweeps (NEED_MORE_INFO & RETEST_PENDING) ---
+    const pastDue = new Date(Date.now() - 60_000);
+    const expiredInfo = await superDb.report.create({
+      data: {
+        organizationId: ORG_A,
+        programId,
+        displayId: 'BBT-EXP-INFO',
+        state: 'NEED_MORE_INFO',
+        operationalLabel: 'INJECTION_VULNERABILITY',
+        assetScope: 'api.runtime-a.test',
+        titleCiphertext: '-----BEGIN PGP MESSAGE-----\nexp-info\n-----END PGP MESSAGE-----',
+        encryptedPayload: '-----BEGIN PGP MESSAGE-----\nexp-info-body\n-----END PGP MESSAGE-----',
+        payloadBodySha256: '3'.repeat(64),
+        infoTimeoutDue: pastDue,
+      },
+    });
+    const expiredRetest = await superDb.report.create({
+      data: {
+        organizationId: ORG_A,
+        programId,
+        displayId: 'BBT-EXP-RETEST',
+        state: 'RETEST_PENDING',
+        operationalLabel: 'INJECTION_VULNERABILITY',
+        assetScope: 'api.runtime-a.test',
+        titleCiphertext: '-----BEGIN PGP MESSAGE-----\nexp-retest\n-----END PGP MESSAGE-----',
+        encryptedPayload: '-----BEGIN PGP MESSAGE-----\nexp-retest-body\n-----END PGP MESSAGE-----',
+        payloadBodySha256: '4'.repeat(64),
+        retestTimeoutDue: pastDue,
+      },
+    });
+
+    const sweepRes = await request(app.getHttpServer())
+      .post('/api/v1/sla/run-sweeps')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({})
+      .expect(200);
+    expect(sweepRes.body.closedIncompleteIds).toContain(expiredInfo.id);
+    expect(sweepRes.body.closedUnverifiedTimeoutIds).toContain(expiredRetest.id);
+
+    // --- FR-5.4: Dispatch pending Class A NotificationOutbox rows ---
+    const dispatchRes = await request(app.getHttpServer())
+      .post('/api/v1/notifications/dispatch')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ limit: 50 })
+      .expect(200);
+    expect(dispatchRes.body.processed).toBeGreaterThanOrEqual(3);
+    expect(dispatchRes.body.sent).toBe(dispatchRes.body.processed);
+    expect(dispatchRes.body.failed).toBe(0);
   });
 });

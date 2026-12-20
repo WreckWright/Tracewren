@@ -303,6 +303,7 @@ export class ReportsService {
           id: true,
           organizationId: true,
           programId: true,
+          guestPublicKey: true,
           guestActorId: true,
           state: true,
           operationalLabel: true,
@@ -535,6 +536,14 @@ export class ReportsService {
         updateData.capacityPausedAt = null;
       }
       if (dto.targetState === ReportState.RETEST_PENDING) {
+        const deployedAttempt = await tx.remediationRecord.findFirst({
+          where: { reportId: report.id, status: 'DEPLOYED' },
+          orderBy: { attemptNo: 'desc' },
+          select: { id: true, deployedAt: true },
+        });
+        if (!deployedAttempt?.deployedAt || (dto.remediationRecordId && dto.remediationRecordId !== deployedAttempt.id)) {
+          throw new BadRequestException('A deployed remediation attempt is required before requesting researcher retest.');
+        }
         updateData.retestTimeoutDue = new Date(now.getTime() + FOURTEEN_DAYS_MS);
       }
       if (dto.targetState === ReportState.REJECTED_INVALID) {

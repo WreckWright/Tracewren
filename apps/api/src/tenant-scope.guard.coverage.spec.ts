@@ -37,7 +37,7 @@ describe('TenantScopeGuard (full branch & P0 security coverage)', () => {
   });
 
   it('handles report routes (missing id, missing report, cross-tenant header mismatch, UUID lookup, happy path)', async () => {
-    const prisma = {
+    const prisma: any = {
       report: {
         findFirst: vi
           .fn()
@@ -48,7 +48,8 @@ describe('TenantScopeGuard (full branch & P0 security coverage)', () => {
       organization: {
         findUnique: vi.fn().mockResolvedValue({ id: orgAUuid, slug: 'acme' }),
       },
-    } as any;
+    };
+    prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
     const guard = new TenantScopeGuard(prisma, { getAllAndOverride: () => false } as any);
 
     await expect(
@@ -100,7 +101,7 @@ describe('TenantScopeGuard (full branch & P0 security coverage)', () => {
   });
 
   it('handles defender routes (non-UUID rejected, missing, cross-tenant, non-admin DELETE blocked, admin DELETE allowed)', async () => {
-    const prisma = {
+    const prisma: any = {
       programDefender: {
         findUnique: vi
           .fn()
@@ -112,7 +113,8 @@ describe('TenantScopeGuard (full branch & P0 security coverage)', () => {
       organization: {
         findUnique: vi.fn().mockResolvedValue({ id: orgAUuid }),
       },
-    } as any;
+    };
+    prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
     const guard = new TenantScopeGuard(prisma, { getAllAndOverride: () => false } as any);
 
     await expect(
@@ -177,24 +179,23 @@ describe('TenantScopeGuard (full branch & P0 security coverage)', () => {
   });
 
   it('blocks ORG_READONLY writes, blocks non-admin GET/POST github, resolves header slug, and checks missing org record', async () => {
-    const prisma = {
+    const prisma: any = {
       organization: {
         findUnique: vi
           .fn()
-          .mockResolvedValueOnce({ id: orgAUuid }) // slug header lookup
           .mockResolvedValueOnce({ id: orgAUuid, slug: 'acme' }) // req.organization
-          .mockResolvedValueOnce(null) // unknown orgSlug
           .mockResolvedValueOnce({ id: orgAUuid }) // github POST allowed
           .mockResolvedValueOnce(null), // missing org record check
       },
-    } as any;
+    };
+    prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
     const guard = new TenantScopeGuard(prisma, { getAllAndOverride: () => false } as any);
 
-    // Slug in x-organization-id header resolved
+    // Slug in x-organization-id header resolved from hydrated active membership (RLS-safe)
     expect(
       await guard.canActivate(
         makeContext({
-          user: { id: 'u-1', memberships: [{ organizationId: orgAUuid, status: 'ACTIVE', role: 'ORG_READONLY' }] },
+          user: { id: 'u-1', memberships: [{ organizationId: orgAUuid, status: 'ACTIVE', role: 'ORG_READONLY', organization: { slug: 'acme' } }] },
           route: { path: '/v1/programs' },
           method: 'GET',
           headers: { 'x-organization-id': 'acme' },

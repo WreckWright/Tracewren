@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { randomBytes, createHash, randomUUID } from 'crypto';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
@@ -22,15 +22,11 @@ export interface EmailDispatchRecord {
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private readonly inMemoryOutbox: EmailDispatchRecord[] = [];
 
   constructor(private readonly prisma: PrismaService) {}
 
   private async runWithTenant<T>(organizationId: string, fn: (tx: PrismaService) => Promise<T>): Promise<T> {
-    if (typeof this.prisma.withTenantContext === 'function') {
-      return this.prisma.withTenantContext(organizationId, (tx) => fn(tx as unknown as PrismaService));
-    }
-    return fn(this.prisma);
+    return this.prisma.withTenantContext(organizationId, (tx) => fn(tx as unknown as PrismaService));
   }
 
   /**
@@ -267,18 +263,7 @@ export class EmailService {
       }
     }
 
-    // 6. In-memory record
-    const record: EmailDispatchRecord = {
-      id: outboxId,
-      organizationId: orgId,
-      recipientEmail: dto.email,
-      eventType: 'PROGRAM_INVITATION',
-      subject: emailSubject,
-      payload,
-      status: outboxStatus,
-      sentAt,
-    };
-    this.inMemoryOutbox.unshift(record);
+    // Outbox is persisted strictly in PostgreSQL NotificationOutbox (no in-memory fallback)
 
     const message = directAccepted
       ? `User ${dto.email} is an existing defender on this site and was instantly assigned to "${dto.programName}" as ${dto.role}!`
@@ -313,32 +298,28 @@ export class EmailService {
     );
     if (!membership) throw new ForbiddenException('Active organization administrator membership is required.');
     try {
-      if (this.prisma.notificationOutbox) {
-        const dbRecords = await this.runWithTenant(organizationId, (tx) =>
-          tx.notificationOutbox.findMany({
-            where: { organizationId },
-            take: limit,
-            orderBy: { createdAt: 'desc' },
-          }),
-        );
+      const dbRecords = await this.runWithTenant(organizationId, (tx) =>
+        tx.notificationOutbox.findMany({
+          where: { organizationId },
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+        }),
+      );
 
-        if (dbRecords && dbRecords.length > 0) {
-          return dbRecords.map((r) => ({
-            id: r.id,
-            recipientEmail: r.recipientEmail,
-            eventType: r.eventType,
-            subject: `[Notification] ${r.eventType}`,
-            payload: JSON.parse(r.payloadJson || '{}'),
-            status: r.status as any,
-            sentAt: r.sentAt ? r.sentAt.toISOString() : r.createdAt.toISOString(),
-          }));
-        }
-      }
-    } catch {
-      // Fallback to in-memory
+      return (dbRecords ?? []).map((r) => ({
+        id: r.id,
+        recipientEmail: r.recipientEmail,
+        eventType: r.eventType,
+        subject: `[Notification] ${r.eventType}`,
+        payload: JSON.parse(r.payloadJson || '{}'),
+        status: r.status as any,
+        sentAt: r.sentAt ? r.sentAt.toISOString() : r.createdAt.toISOString(),
+      }));
+    } catch (err: unknown) {
+      if (err instanceof ForbiddenException) throw err;
+      this.logger.warn(`Failed to load notification outbox: ${err instanceof Error ? err.message : String(err)}`);
+      throw new InternalServerErrorException('Failed to load notification outbox.');
     }
-
-    return this.inMemoryOutbox.filter((record) => record.organizationId === organizationId).slice(0, limit);
   }
 
   /**

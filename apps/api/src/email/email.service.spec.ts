@@ -10,7 +10,7 @@ describe('EmailService & EmailController', () => {
   let controller: EmailController;
   const originalEnv = { ...process.env };
 
-  const mockPrismaService = {
+  const mockPrismaService: any = {
     userMembership: { findFirst: vi.fn().mockResolvedValue({ role: 'ORG_OWNER', status: 'ACTIVE' }) },
     program: { findFirst: vi.fn().mockResolvedValue({ id: 'program-id', organizationId: 'org-test-uuid', name: 'Acme Core Security', slug: 'acme-core' }) },
     organization: {
@@ -21,6 +21,9 @@ describe('EmailService & EmailController', () => {
       findMany: vi.fn().mockResolvedValue([]),
     },
   };
+  mockPrismaService.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) =>
+    fn(mockPrismaService),
+  );
 
   beforeEach(async () => {
     delete process.env.EMAIL_HOST;
@@ -66,11 +69,17 @@ describe('EmailService & EmailController', () => {
   });
 
   it('should retrieve outbox messages', async () => {
-    await controller.sendInvitation('owner-id', 'org-test-uuid', {
-      email: 'elena@audit.example',
-      role: 'REVIEWER',
-      programName: 'Acme Core Security',
-    });
+    mockPrismaService.notificationOutbox.findMany.mockResolvedValueOnce([
+      {
+        id: 'ob-test-1',
+        recipientEmail: 'elena@audit.example',
+        eventType: 'PROGRAM_INVITATION',
+        payloadJson: JSON.stringify({ programName: 'Acme Core Security' }),
+        status: 'SENT',
+        sentAt: new Date(),
+        createdAt: new Date(),
+      },
+    ]);
 
     const outbox = await controller.getOutbox('owner-id', 'org-test-uuid', '10');
     expect(outbox.length).toBeGreaterThan(0);

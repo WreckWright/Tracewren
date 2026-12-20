@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, InternalServerErrorException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import nodemailer from 'nodemailer';
@@ -34,7 +34,7 @@ describe('Email service, controller & DTO full line coverage', () => {
   });
 
   it('covers sendProgramInvitation directAccepted flow, all defender roles, error catches, and rejection paths', async () => {
-    const prisma = {
+    const prisma: any = {
       userMembership: {
         findFirst: vi.fn().mockResolvedValue({ userId: 'u-admin', role: 'ORG_OWNER', status: 'ACTIVE' }),
         upsert: vi.fn().mockResolvedValue({}),
@@ -54,7 +54,8 @@ describe('Email service, controller & DTO full line coverage', () => {
       notificationOutbox: {
         create: vi.fn().mockResolvedValue({}),
       },
-    } as any;
+    };
+    prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
 
     delete process.env.EMAIL_HOST;
     delete process.env.SMTP_HOST;
@@ -164,6 +165,7 @@ describe('Email service, controller & DTO full line coverage', () => {
           .mockRejectedValueOnce(new Error('db read fail')),
       },
     } as any;
+    prisma.withTenantContext = vi.fn(async (_orgId: string, fn: (tx: any) => Promise<any>) => fn(prisma));
 
     const service = new EmailService(prisma);
 
@@ -176,8 +178,7 @@ describe('Email service, controller & DTO full line coverage', () => {
     expect(dbMsgs[0].payload).toEqual({ ok: true });
     expect(dbMsgs[1].payload).toEqual({});
 
-    const fallbackMsgs = await service.getOutboxMessages(10, 'u-admin', 'org-1');
-    expect(fallbackMsgs).toEqual([]);
+    await expect(service.getOutboxMessages(10, 'u-admin', 'org-1')).rejects.toThrow(InternalServerErrorException);
 
     // Missing template error
     expect(() => service.resolveTemplatePath('does-not-exist-template')).toThrow(
