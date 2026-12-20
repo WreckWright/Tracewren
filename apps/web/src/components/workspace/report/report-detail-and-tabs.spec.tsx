@@ -95,8 +95,9 @@ describe("ReportDetailView & all 6 report tabs DOM coverage", () => {
     const t1b = renderWithMantine(<Phase1IntakeAuditTab showRawOpenPgpArmor onToggleShowRawOpenPgpArmor={vi.fn()} />);
     t1b.unmount();
 
-    const t2 = renderWithMantine(<ReportActivityTab report={INITIAL_REPORTS[0]} />);
-    expect(t2.container.textContent).toContain(INITIAL_REPORTS[0].version);
+    // Without a server id there is no ledger to read; nothing is invented.
+    const t2 = renderWithMantine(<ReportActivityTab report={{ ...INITIAL_REPORTS[0], uuid: undefined }} />);
+    expect(t2.container.textContent).toContain("has no activity yet");
     t2.unmount();
 
     const t3 = renderWithMantine(
@@ -210,5 +211,31 @@ describe("ReportDetailView & all 6 report tabs DOM coverage", () => {
       rv.container.querySelectorAll("button").forEach((b) => fireEvent.click(b));
       rv.unmount();
     }
+  });
+});
+
+describe("ReportActivityTab (real audit ledger)", () => {
+  it("lists the report's audit events from the server and shows errors plainly", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify([
+          { id: "e2", reportId: "r-1", tenantSeqNo: "7", actorType: "DEFENDER", action: "REMEDIATION_DEPLOYED", eventDigest: "a".repeat(64), timestamp: "2026-12-20T10:00:00.000Z" },
+          { id: "e1", reportId: "r-1", tenantSeqNo: "3", actorType: "GUEST", action: "SOME_NEW_ACTION", eventDigest: "b".repeat(64), timestamp: "2026-12-19T10:00:00.000Z" },
+        ]),
+        { status: 200 },
+      ),
+    );
+    const view = renderWithMantine(<ReportActivityTab report={{ ...INITIAL_REPORTS[0], uuid: "r-1" }} />);
+    await waitFor(() => expect(view.container.textContent).toContain("Fix deployment recorded"));
+    expect(view.container.textContent).toContain("Some new action");
+    expect(view.container.textContent).toContain("#7");
+    expect(fetchSpy).toHaveBeenCalledWith("/api/v1/audit/events?reportId=r-1&limit=100", { credentials: "include" });
+    view.unmount();
+
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ message: "no" }), { status: 403 }));
+    const failed = renderWithMantine(<ReportActivityTab report={{ ...INITIAL_REPORTS[0], uuid: "r-2" }} />);
+    await waitFor(() => expect(failed.container.textContent).toContain("HTTP 403"));
+    failed.unmount();
+    fetchSpy.mockRestore();
   });
 });

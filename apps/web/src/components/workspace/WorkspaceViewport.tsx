@@ -1,5 +1,6 @@
 "use client";
 
+import type { RemediationPanelState } from "./report/remediation-state";
 import React from "react";
 import { Box } from "@mantine/core";
 import type {
@@ -73,13 +74,12 @@ export interface WorkspaceViewportProps {
     remediationFeedback: string | null;
     onClearRemediationFeedback: () => void;
     remediationAttempt: number;
-    remediationState: "FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED";
+    remediationState: RemediationPanelState;
+    retestTimeoutDue?: string | null;
     deploymentEnv: string;
     onDeploymentEnvChange: (v: string) => void;
     deployedVersion: string;
     onDeployedVersionChange: (v: string) => void;
-    deployedAt: string;
-    onDeployedAtChange: (v: string) => void;
     repoName: string;
     onRepoNameChange: (v: string) => void;
     commitSha: string;

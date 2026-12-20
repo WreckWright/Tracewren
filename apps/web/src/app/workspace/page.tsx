@@ -34,6 +34,7 @@ import {
   fetchDiscussionEncryptionTargets,
   postServerDiscussion,
   fetchServerRemediation,
+  fetchServerReportState,
   postServerRemediation,
   transitionServerReportState,
   revokeServerDefender,
@@ -52,6 +53,7 @@ import { encryptForRecipients, parseProgramKeyringArmor } from "@/lib/openpgp-v6
 // Workspace Navigation Shell & Viewport
 import { WorkspaceHeader } from "@/components/workspace/WorkspaceHeader";
 import { GitHubCommitData } from "@/components/workspace/report/tabs/ReportRemediationTab";
+import { remediationPanelStateFor, type RemediationPanelState } from "@/components/workspace/report/remediation-state";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
 import { WorkspaceViewport } from "@/components/workspace/WorkspaceViewport";
 
@@ -112,11 +114,12 @@ export default function WorkspacePage() {
   const [threadLocked, setThreadLocked] = useState(false), [broadcastMode, setBroadcastMode] = useState(false), [newDiscussionText, setNewDiscussionText] = useState("");
 
   // FR-6 Git-Linked & Config-Snapshot Remediation Verification State
-  const [remediationAttempt, setRemediationAttempt] = useState<number>(1);
-  const [remediationState, setRemediationState] = useState<"FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED">("FIX_PROPOSED");
+  // remediationAttempt is the server's latest attempt number (0 = none yet); the state mirrors the report.
+  const [remediationAttempt, setRemediationAttempt] = useState<number>(0);
+  const [remediationState, setRemediationState] = useState<RemediationPanelState>("NOT_READY");
   const [repoName, setRepoName] = useState<string>(""), [commitSha, setCommitSha] = useState<string>("");
   const [targetBranch, setTargetBranch] = useState<string>("main"), [deploymentEnv, setDeploymentEnv] = useState<string>("Production");
-  const [deployedVersion, setDeployedVersion] = useState<string>(""), [deployedAt, setDeployedAt] = useState<string>("");
+  const [deployedVersion, setDeployedVersion] = useState<string>("");
   const [verifyingCommit, setVerifyingCommit] = useState<boolean>(false), [commitVerified, setCommitVerified] = useState<boolean>(false), [verifiedCommitData, setVerifiedCommitData] = useState<GitHubCommitData | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null), [remediationFeedback, setRemediationFeedback] = useState<string | null>(null);
 
@@ -334,17 +337,13 @@ export default function WorkspacePage() {
           });
         }
       });
+      fetchServerReportState(apiReportId).then((report) => {
+        if (!cancelled && report) setRemediationState(remediationPanelStateFor(report.state));
+      });
       fetchServerRemediation(apiReportId).then((rem) => {
         if (cancelled) return;
         if (rem) {
           if (typeof rem.attemptNo === "number") setRemediationAttempt(rem.attemptNo);
-          if (typeof rem.status === "string") {
-            setRemediationState(
-              rem.status === "DEPLOYED" ? "RETEST_PENDING" :
-              rem.status === "VERIFIED" ? "VERIFIED_RESEARCHER" :
-              rem.status === "PROPOSED" ? "FIX_PROPOSED" : "ACCEPTED"
-            );
-          }
           if (typeof rem.commitSha === "string") setCommitSha(rem.commitSha);
           if (typeof rem.targetBranch === "string") setTargetBranch(rem.targetBranch);
           if (typeof rem.deploymentEnv === "string") setDeploymentEnv(rem.deploymentEnv);
@@ -578,45 +577,71 @@ export default function WorkspacePage() {
     }
   };
 
+  const apiIdForActive = () => activeReport?.uuid || selectedReportId;
+  const applyTransition = (apiReportId: string, transitioned: Record<string, unknown>) => {
+    if (typeof transitioned.state === "string") setRemediationState(remediationPanelStateFor(transitioned.state));
+    if (typeof transitioned.stateVersion === "number") {
+      setReportsList((prev) => prev.map((report) => report.uuid === apiReportId ? { ...report, stateVersion: transitioned.stateVersion as number } : report));
+    }
+  };
+
+  /** FR-6.1a: create the next numbered attempt on the ACCEPTED report, then move it to FIX_PROPOSED. */
+  const proposeFix = async (evidence: Record<string, unknown>) => {
+    const apiReportId = apiIdForActive();
+    const saved = await postServerRemediation(apiReportId, evidence);
+    if (typeof saved.attemptNo === "number") setRemediationAttempt(saved.attemptNo);
+    const transitioned = await transitionServerReportState(apiReportId, "FIX_PROPOSED");
+    setRemediationState("FIX_PROPOSED");
+    applyTransition(apiReportId, transitioned);
+    return saved;
+  };
+
+  const handleProposeNewFix = async () => {
+    try {
+      const sha = commitSha.trim();
+      const saved = await proposeFix(sha ? { commitSha: sha, targetBranch: targetBranch.trim() || undefined } : {});
+      setCommitVerified(false);
+      setRemediationFeedback(`Fix attempt #${String(saved.attemptNo ?? "")} proposed. Attach a verified commit or configuration snapshot, then record where it is deployed.`);
+    } catch (error) {
+      setRemediationFeedback(`Could not propose a fix: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /** FR-6.1b + 6.1c: record the active attempt's deployment, then request the researcher retest for exactly it. */
   const handleRequestRetest = async () => {
-    if (!deploymentEnv || !deployedAt) {
-      setRemediationFeedback("Deployment environment and timestamp are required before requesting retest per FR-6.1c.");
+    if (!deploymentEnv || !deployedVersion.trim()) {
+      setRemediationFeedback("Choose the deployment environment and enter the deployed version before requesting a retest (FR-6.1b).");
       return;
     }
-    const apiReportId = activeReport?.uuid || selectedReportId;
+    const apiReportId = apiIdForActive();
     try {
+      const sha = commitSha.trim();
       const saved = await postServerRemediation(apiReportId, {
-        attemptNo: remediationAttempt,
         status: "DEPLOYED",
-        commitSha,
-        targetBranch,
+        ...(sha ? { commitSha: sha, targetBranch: targetBranch.trim() || undefined } : {}),
         deploymentEnv,
-        deployedVersion,
+        deployedVersion: deployedVersion.trim(),
       });
-      if (!saved) throw new Error("The deployment record was not saved by the server.");
       const transitioned = await transitionServerReportState(apiReportId, "RETEST_PENDING", {
         remediationRecordId: String(saved.id || ""),
       });
       setRemediationState("RETEST_PENDING");
-      setRemediationFeedback("Retest requested and recorded by the server. The researcher must respond from the guest tracking page.");
-      if (typeof transitioned.stateVersion === "number") {
-        setReportsList((prev) => prev.map((report) => report.uuid === apiReportId ? { ...report, stateVersion: transitioned.stateVersion as number } : report));
-      }
+      applyTransition(apiReportId, transitioned);
+      setRemediationFeedback("Deployment recorded and retest requested. The researcher responds from their tracking page.");
     } catch (error) {
       setRemediationFeedback(`Could not request retest: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
+  /** Cancelling returns the report to ACCEPTED; the server supersedes the open attempt in the same transaction. */
   const handleCancelProposedFix = async () => {
-    const apiReportId = activeReport?.uuid || selectedReportId;
-    const next = remediationAttempt + 1;
+    const apiReportId = apiIdForActive();
     try {
-      await postServerRemediation(apiReportId, { attemptNo: next, status: "SUPERSEDED" });
-      await transitionServerReportState(apiReportId, "ACCEPTED");
+      const transitioned = await transitionServerReportState(apiReportId, "ACCEPTED");
       setRemediationState("ACCEPTED");
-      setRemediationAttempt(next);
+      applyTransition(apiReportId, transitioned);
       setCommitVerified(false);
-      setRemediationFeedback(`Proposed fix superseded by the audited server transition. Next attempt: #${next}.`);
+      setRemediationFeedback(`Proposed fix #${remediationAttempt} cancelled. The next proposal will be attempt #${remediationAttempt + 1}.`);
     } catch (error) {
       setRemediationFeedback(`Could not cancel proposed fix: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -665,8 +690,7 @@ export default function WorkspacePage() {
       verificationNotesCiphertext: encrypted.armored,
       ...(pass ? { verifierAuthoredFix: att.verifierAuthoredFix } : {}),
     });
-    setRemediationState(pass ? "VERIFIED_RESEARCHER" : "ACCEPTED");
-    if (!pass) setRemediationAttempt((n) => n + 1);
+    setRemediationState(pass ? "VERIFIED" : "ACCEPTED");
     setRemediationFeedback(
       pass
         ? "Internal verification recorded by the server. The report is closed as verified internally."
@@ -817,12 +841,11 @@ export default function WorkspacePage() {
             onClearRemediationFeedback: () => setRemediationFeedback(null),
             remediationAttempt,
             remediationState,
+            retestTimeoutDue: activeReport?.retestTimeoutDue ?? null,
             deploymentEnv,
             onDeploymentEnvChange: setDeploymentEnv,
             deployedVersion,
             onDeployedVersionChange: setDeployedVersion,
-            deployedAt,
-            onDeployedAtChange: setDeployedAt,
             repoName,
             onRepoNameChange: setRepoName,
             commitSha,
@@ -840,17 +863,14 @@ export default function WorkspacePage() {
             onVerifyGitHubCommit: handleVerifyGitHubCommit,
             onRequestRetest: handleRequestRetest,
             onCancelProposedFix: handleCancelProposedFix,
-            onProposeNewFix: () => {
-              setRemediationState("FIX_PROPOSED");
-              setRemediationFeedback(`Created new Remediation Record for Attempt #${remediationAttempt}. Propose candidate commit or configuration snapshot.`);
-            },
+            onProposeNewFix: handleProposeNewFix,
             onSaveConfigSnapshot: async ({ configHash, configArtifactCiphertext, remediationNotesCiphertext }) => {
-              const targetReportId = activeReport?.uuid || selectedReportId;
-              if (!targetReportId) return;
-              const saved = await postServerRemediation(targetReportId, { attemptNo: remediationAttempt, status: "PROPOSED", evidenceType: "CONFIG_INFRASTRUCTURE", configHash, configArtifactCiphertext, remediationNotesCiphertext, deploymentEnv, deployedVersion: deployedVersion || "config-patch" });
-              if (!saved) throw new Error("Server rejected or failed to persist configuration snapshot.");
-              setRemediationState("FIX_PROPOSED");
-              setRemediationFeedback(`Saved FR-6.3 Configuration Snapshot (SHA-256 ${configHash.slice(0, 12)}…) for Attempt #${remediationAttempt}.`);
+              const evidence = { evidenceType: "CONFIG_INFRASTRUCTURE", configHash, configArtifactCiphertext, remediationNotesCiphertext };
+              // In ACCEPTED the snapshot is the proposal itself; in FIX_PROPOSED it updates the active attempt.
+              const saved = remediationState === "ACCEPTED"
+                ? await proposeFix(evidence)
+                : await postServerRemediation(apiIdForActive(), { status: "PROPOSED", ...evidence });
+              setRemediationFeedback(`Configuration snapshot (SHA-256 ${configHash.slice(0, 12)}) saved for attempt #${String(saved.attemptNo ?? remediationAttempt)}.`);
             },
           }}
         />

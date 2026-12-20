@@ -386,22 +386,34 @@ export async function fetchServerRemediation(reportId: string): Promise<Record<s
 export async function postServerRemediation(
   reportId: string,
   data: Record<string, unknown>
-): Promise<Record<string, unknown> | null> {
-  try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(data),
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { remediation?: Record<string, unknown> };
-      return json?.remediation || null;
-    }
-  } catch {
-    // Offline fallback
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(data),
+  });
+  const json = (await res.json().catch(() => null)) as { remediation?: Record<string, unknown>; message?: unknown } | null;
+  if (!res.ok || !json?.remediation) {
+    // Surface the server's FR-6.1 reason (wrong state, missing environment, ...) instead of a generic failure.
+    const message = Array.isArray(json?.message) ? json?.message.join(" ") : json?.message;
+    throw new Error(typeof message === "string" && message ? message : `The remediation record was not saved (HTTP ${res.status}).`);
   }
-  return null;
+  return json.remediation;
+}
+
+/** The report's authoritative lifecycle state and version (GET /api/v1/reports/:id). */
+export async function fetchServerReportState(reportId: string): Promise<{ state: string; stateVersion: number } | null> {
+  try {
+    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}`, { credentials: "include" });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { state?: unknown; stateVersion?: unknown };
+    return typeof body.state === "string" && typeof body.stateVersion === "number"
+      ? { state: body.state, stateVersion: body.stateVersion }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function transitionServerReportState(

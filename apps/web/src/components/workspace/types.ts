@@ -61,9 +61,21 @@ export interface ReportItem {
   severity: "Critical" | "High" | "Medium" | "Low";
   cvss: number;
   status: "Retest pending" | "Triaged" | "Resolved" | "Under review";
-  bounty: string;
-  environment: string;
-  version: string;
+  /** Server lifecycle state (SRS state machine), e.g. ACCEPTED, FIX_PROPOSED, RETEST_PENDING. */
+  state?: string;
+  remediationAttemptNo?: number;
+  retestTimeoutDue?: string | null;
+  latestRemediation?: {
+    id: string;
+    attemptNo: number;
+    status: string;
+    deploymentEnv: string | null;
+    deployedVersion: string | null;
+    commitSha: string | null;
+  } | null;
+  /** Where the latest remediation attempt is deployed; null until a deployment is recorded. */
+  environment: string | null;
+  version: string | null;
   assignedDefender: string;
   assignedDefenderId?: string;
   assignedDefenderEmail?: string;

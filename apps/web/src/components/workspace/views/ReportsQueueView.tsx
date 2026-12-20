@@ -320,7 +320,7 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                   <Table.Td>
                     <Box style={{ maxWidth: 360 }}>
                       <Text size="xs" fw={600} truncate style={{ color: "var(--text-primary)" }}>{r.title}</Text>
-                      <Text size="11px" c="dimmed">Reported by {r.reporter} · {r.environment} ({r.version})</Text>
+                      <Text size="11px" c="dimmed">Reported by {r.reporter}{r.environment ? ` · deployed to ${r.environment}${r.version ? ` (${r.version})` : ""}` : ""}</Text>
                     </Box>
                   </Table.Td>
                   <Table.Td>

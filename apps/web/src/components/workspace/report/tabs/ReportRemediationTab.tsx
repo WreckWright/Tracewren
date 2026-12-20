@@ -28,6 +28,29 @@ import {
   fetchServerGithubConfig,
   saveServerGithubConfig,
 } from "../../storage";
+import { REMEDIATION_PANEL_LABEL, type RemediationPanelState } from "../remediation-state";
+
+function StepMarker({ n, done, active }: { n: number; done: boolean; active?: boolean }) {
+  return (
+    <Box
+      aria-hidden
+      style={{
+        width: 22,
+        height: 22,
+        borderRadius: "50%",
+        backgroundColor: done ? "var(--color-primary)" : active ? "var(--accent-apricot)" : "var(--border-contrast)",
+        color: "var(--color-primary-contrast)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: "11px",
+        fontWeight: 700,
+      }}
+    >
+      {n}
+    </Box>
+  );
+}
 
 export interface GitHubCommitData {
   sha: string;
@@ -56,13 +79,13 @@ export interface ReportRemediationTabProps {
   remediationFeedback: string | null;
   onClearRemediationFeedback: () => void;
   remediationAttempt: number;
-  remediationState: "FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED";
+  remediationState: RemediationPanelState;
+  /** When the researcher's 14-day retest window closes (FR-6.1c); null when unknown. */
+  retestTimeoutDue?: string | null;
   deploymentEnv: string;
   onDeploymentEnvChange: (v: string) => void;
   deployedVersion: string;
   onDeployedVersionChange: (v: string) => void;
-  deployedAt: string;
-  onDeployedAtChange: (v: string) => void;
   repoName: string;
   onRepoNameChange: (v: string) => void;
   commitSha: string;
@@ -92,12 +115,11 @@ export function ReportRemediationTab({
   onClearRemediationFeedback,
   remediationAttempt,
   remediationState,
+  retestTimeoutDue,
   deploymentEnv,
   onDeploymentEnvChange,
   deployedVersion,
   onDeployedVersionChange,
-  deployedAt,
-  onDeployedAtChange,
   repoName,
   onRepoNameChange,
   commitSha,
@@ -259,13 +281,13 @@ export function ReportRemediationTab({
           <Box>
             <Group gap="xs" align="center" mb={4}>
               <Text size="md" fw={700} style={{ color: "var(--text-primary)" }}>
-                Remediation Lifecycle (Attempt #{remediationAttempt})
+                Remediation{remediationAttempt > 0 ? ` (attempt #${remediationAttempt})` : ""}
               </Text>
               <Badge
                 size="sm"
                 variant="filled"
                 color={
-                  remediationState === "VERIFIED_RESEARCHER"
+                  remediationState === "VERIFIED"
                     ? "teal"
                     : remediationState === "RETEST_PENDING"
                     ? "orange"
@@ -274,55 +296,49 @@ export function ReportRemediationTab({
                     : "gray"
                 }
               >
-                {remediationState.replace(/_/g, " ")}
+                {REMEDIATION_PANEL_LABEL[remediationState]}
               </Badge>
             </Group>
             <Text size="xs" c="dimmed">
-              Governed by IEEE/ISO 29147 remediation state machine &amp; FR-6 cryptographic commit proofs.
+              Propose a fix, record where it is deployed, then ask the researcher to retest that exact attempt.
             </Text>
           </Box>
 
           {remediationState === "RETEST_PENDING" && (
             <Badge size="sm" variant="outline" color="orange" leftSection={<LockIcon size={12} />}>
-              14-Day SLA Retest Window Active (11 Days Remaining)
+              {retestTimeoutDue
+                ? `Retest window closes ${new Date(retestTimeoutDue).toLocaleDateString()}`
+                : "14-day retest window open"}
             </Badge>
           )}
         </Group>
 
-        {/* 3-Step Visual Progress Indicator */}
+        {/* FR-6.1 three steps, driven by the server state */}
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
-            <Group gap="xs">
-              <Box style={{ width: 22, height: 22, borderRadius: "50%", backgroundColor: "#16654C", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700 }}>
-                1
-              </Box>
+            <Group gap="xs" wrap="nowrap">
+              <StepMarker n={1} done={["FIX_PROPOSED", "RETEST_PENDING", "VERIFIED"].includes(remediationState)} active={remediationState === "ACCEPTED"} />
               <Box>
-                <Text size="xs" fw={700}>Step 1: Propose Fix</Text>
-                <Text size="11px" c="dimmed">Git commit &amp; evidence linked</Text>
+                <Text size="xs" fw={700}>Propose fix</Text>
+                <Text size="11px" c="dimmed">Commit or configuration snapshot</Text>
               </Box>
             </Group>
           </Card>
-
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
-            <Group gap="xs">
-              <Box style={{ width: 22, height: 22, borderRadius: "50%", backgroundColor: deploymentEnv ? "#16654C" : "#9E9E9E", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700 }}>
-                2
-              </Box>
+            <Group gap="xs" wrap="nowrap">
+              <StepMarker n={2} done={["RETEST_PENDING", "VERIFIED"].includes(remediationState)} active={remediationState === "FIX_PROPOSED"} />
               <Box>
-                <Text size="xs" fw={700}>Step 2: Deployment Live</Text>
-                <Text size="11px" c="dimmed">{deploymentEnv} ({deployedVersion})</Text>
+                <Text size="xs" fw={700}>Record deployment</Text>
+                <Text size="11px" c="dimmed">Environment and version</Text>
               </Box>
             </Group>
           </Card>
-
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
-            <Group gap="xs">
-              <Box style={{ width: 22, height: 22, borderRadius: "50%", backgroundColor: remediationState === "VERIFIED_RESEARCHER" ? "#16654C" : remediationState === "RETEST_PENDING" ? "#F57C00" : "#9E9E9E", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700 }}>
-                3
-              </Box>
+            <Group gap="xs" wrap="nowrap">
+              <StepMarker n={3} done={remediationState === "VERIFIED"} active={remediationState === "RETEST_PENDING"} />
               <Box>
-                <Text size="xs" fw={700}>Step 3: Attested Retest</Text>
-                <Text size="11px" c="dimmed">{remediationState === "VERIFIED_RESEARCHER" ? "Verified Passed" : "Pending researcher check"}</Text>
+                <Text size="xs" fw={700}>Retest</Text>
+                <Text size="11px" c="dimmed">{remediationState === "VERIFIED" ? "Fix verified" : "Researcher or internal check"}</Text>
               </Box>
             </Group>
           </Card>
@@ -464,11 +480,11 @@ export function ReportRemediationTab({
                         ? verifiedCommitData.gpgVerified
                           ? "GPG Signature Verified: commit.verification.verified = true"
                           : `Signature Status: ${verifiedCommitData.gpgReason}`
-                        : "GPG Signature Verified: commit.verification.verified = true"}
+                        : "Signature status not available"}
                     </Badge>
                   </Group>
                   <Text size="11px" c="dimmed">
-                    Verified at {verifiedCommitData?.verifiedAt ? new Date(verifiedCommitData.verifiedAt).toLocaleTimeString() : deployedAt}
+                    {verifiedCommitData?.verifiedAt ? `Checked at ${new Date(verifiedCommitData.verifiedAt).toLocaleTimeString()}` : ""}
                   </Text>
                 </Group>
 
@@ -476,7 +492,7 @@ export function ReportRemediationTab({
                   <Box>
                     <Text size="11px" c="dimmed">Commit Author &amp; Committer:</Text>
                     <Text size="xs" fw={600}>
-                      {verifiedCommitData?.authorName || "Verified Committer"}{verifiedCommitData?.authorEmail ? ` <${verifiedCommitData.authorEmail}>` : ""}
+                      {verifiedCommitData?.authorName || "Author not reported"}{verifiedCommitData?.authorEmail ? ` <${verifiedCommitData.authorEmail}>` : ""}
                     </Text>
                     <Text size="10px" ff="monospace" c="dimmed">
                       SHA: {verifiedCommitData?.sha || commitSha}
@@ -543,10 +559,13 @@ export function ReportRemediationTab({
       <Paper p="lg" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
         <Stack gap="md">
           <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
-            Deployment Environment Verification (FR-6.1b)
+            Deployment (FR-6.1b)
+          </Text>
+          <Text size="xs" c="dimmed">
+            Recorded on the active attempt when you request the retest. The server stamps the deployment time.
           </Text>
 
-          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
             <Select
               label="Deployment Target"
               data={["Production", "Pre-Production", "Staging"]}
@@ -554,14 +573,10 @@ export function ReportRemediationTab({
               onChange={(v) => onDeploymentEnvChange(v || "Production")}
             />
             <TextInput
-              label="Deployed Version / Tag"
+              label="Deployed version or tag"
+              required
               value={deployedVersion}
               onChange={(e) => onDeployedVersionChange(e.currentTarget.value)}
-            />
-            <TextInput
-              label="Deployment Timestamp"
-              value={deployedAt}
-              onChange={(e) => onDeployedAtChange(e.currentTarget.value)}
             />
           </SimpleGrid>
         </Stack>
@@ -573,13 +588,12 @@ export function ReportRemediationTab({
           <Group justify="space-between" align="center" wrap="wrap">
             <Box>
               <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
-                State Machine Governance &amp; Retest Operations (FR-7)
+                Next step
               </Text>
               <Text size="xs" c="dimmed">
-                Transition report through verified remediation closure states bound to active remediation_record_id.
+                Every action below is an audited server transition bound to the active attempt.
               </Text>
             </Box>
-            <Badge size="xs" variant="light" color="teal">FR-7.1 &amp; FR-7.2 Compliant</Badge>
           </Group>
 
           <Group gap="xs" wrap="wrap" mt="xs">
@@ -589,9 +603,9 @@ export function ReportRemediationTab({
                   color="teal"
                   size="xs"
                   onClick={onRequestRetest}
-                  disabled={!commitVerified && !configSaved}
+                  disabled={!deployedVersion.trim()}
                 >
-                  Request Retest (FIX_PROPOSED &rarr; RETEST_PENDING)
+                  Record deployment and request retest
                 </Button>
                 <Button
                   variant="outline"
@@ -599,7 +613,7 @@ export function ReportRemediationTab({
                   size="xs"
                   onClick={onCancelProposedFix}
                 >
-                  Cancel Proposed Fix (FIX_PROPOSED &rarr; ACCEPTED)
+                  Cancel proposed fix
                 </Button>
               </>
             )}
@@ -608,10 +622,18 @@ export function ReportRemediationTab({
               <Text size="sm" c="dimmed">Waiting for the researcher to submit a signed retest from the guest tracking page.</Text>
             )}
 
-            {remediationState === "VERIFIED_RESEARCHER" && (
-              <Badge size="md" variant="filled" color="teal" leftSection={<CheckIcon size={14} color="#FFF" />}>
-                Vulnerability Resolved &amp; Verified by Submitter
+            {remediationState === "VERIFIED" && (
+              <Badge size="md" variant="filled" color="teal" leftSection={<CheckIcon size={14} color="var(--color-primary-contrast)" />}>
+                Fix verified
               </Badge>
+            )}
+
+            {remediationState === "NOT_READY" && (
+              <Text size="sm" c="dimmed">Accept the report in triage before proposing a fix.</Text>
+            )}
+
+            {remediationState === "CLOSED" && (
+              <Text size="sm" c="dimmed">This report is closed; no further remediation can be recorded.</Text>
             )}
 
             {remediationState === "ACCEPTED" && (
@@ -620,7 +642,7 @@ export function ReportRemediationTab({
                 size="xs"
                 onClick={onProposeNewFix}
               >
-                Propose New Fix (Attempt #{remediationAttempt})
+                Propose fix (attempt #{remediationAttempt + 1})
               </Button>
             )}
           </Group>

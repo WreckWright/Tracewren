@@ -26,6 +26,7 @@ function buildFetchMock(opts?: {
   const orgId = opts?.orgId ?? realOrgId;
   const orgSlug = opts?.orgSlug ?? "real-corp";
 
+  let serverReportState = "FIX_PROPOSED"; // the mock server remembers transitions, like the real one
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input.toString();
     const method = (init?.method || "GET").toUpperCase();
@@ -197,7 +198,7 @@ function buildFetchMock(opts?: {
     }
 
     if (url.includes("/remediation") && method === "POST") {
-      return new Response(JSON.stringify({ success: true, remediation: { id: "remediation-1" } }), { status: 201 });
+      return new Response(JSON.stringify({ success: true, remediation: { id: "remediation-1", attemptNo: 3 } }), { status: 201 });
     }
 
     if (url.includes("/assign") && method === "PATCH") {
@@ -208,11 +209,13 @@ function buildFetchMock(opts?: {
     }
 
     if (/\/api\/v1\/reports\/[^/]+$/.test(url) && method === "GET") {
-      return new Response(JSON.stringify({ id: "uuid-srv-1", state: "FIX_PROPOSED", stateVersion: 1 }), { status: 200 });
+      return new Response(JSON.stringify({ id: "uuid-srv-1", state: serverReportState, stateVersion: 1 }), { status: 200 });
     }
 
     if (url.endsWith("/state") && method === "PATCH") {
-      return new Response(JSON.stringify({ success: true, state: "ACCEPTED", stateVersion: 2 }), { status: 200 });
+      const target = JSON.parse(String(init?.body || "{}")).targetState || "ACCEPTED";
+      serverReportState = target;
+      return new Response(JSON.stringify({ success: true, state: target, stateVersion: 2 }), { status: 200 });
     }
 
     if (url.includes("/api/v1/reports") && method === "GET") {
@@ -715,25 +718,30 @@ describe("WorkspacePage full integration DOM coverage", () => {
         await waitFor(() => expect(container.textContent).toContain("Live GitHub Verification"));
       }
 
-      // Test empty deployedAt guard on handleRequestRetest (lines 618-619)
-      const deployedAtInp = container.querySelector<HTMLInputElement>('input[value*="UTC"], input[placeholder*="UTC"]');
-      if (deployedAtInp) {
-        fireEvent.change(deployedAtInp, { target: { value: "" } });
-        const reqRetestEmpty = Array.from(container.querySelectorAll("button")).find((b) =>
-          b.textContent?.includes("Request Retest"),
-        );
-        if (reqRetestEmpty) fireEvent.click(reqRetestEmpty);
-        fireEvent.change(deployedAtInp, { target: { value: "19 Oct 2026, 14:00 UTC" } });
-      }
+      const findButton = (re: RegExp) => Array.from(container.querySelectorAll("button")).find((b) => re.test(b.textContent || ""));
 
-      // Cancel Proposed Fix uses the server's state transition endpoint.
-      const cancelFixBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-        b.textContent?.match(/Cancel Proposed|Supersede/i),
-      );
-      if (cancelFixBtn) {
-        fireEvent.click(cancelFixBtn);
-        await waitFor(() => expect(container.textContent).toContain("Proposed fix superseded by the audited server transition."));
-      }
+      // FR-6.1: the panel follows the server state (FIX_PROPOSED here). Cancelling returns to ACCEPTED; the server
+      // supersedes the attempt, so the next proposal is attempt #3.
+      await waitFor(() => expect(findButton(/Cancel proposed fix/)).toBeTruthy());
+      fireEvent.click(findButton(/Cancel proposed fix/)!);
+      await waitFor(() => expect(container.textContent).toContain("Proposed fix #2 cancelled. The next proposal will be attempt #3."));
+      expect(fetchSpy.mock.calls.some(([u, i]) => String(u).includes("/remediation") && i?.method === "POST")).toBe(false);
+
+      // Proposing creates the attempt on the server and then moves the report to FIX_PROPOSED.
+      await waitFor(() => expect(findButton(/Propose fix \(attempt #3\)/)).toBeTruthy());
+      fireEvent.click(findButton(/Propose fix \(attempt #3\)/)!);
+      await waitFor(() => expect(container.textContent).toContain("Fix attempt #3 proposed."));
+
+      // Recording the deployment and requesting the retest sends the environment and version, then the transition.
+      await waitFor(() => expect(findButton(/Record deployment and request retest/)).toBeTruthy());
+      fireEvent.click(findButton(/Record deployment and request retest/)!);
+      await waitFor(() => expect(container.textContent).toContain("Deployment recorded and retest requested."));
+      const deployPost = fetchSpy.mock.calls
+        .filter(([u, i]) => String(u).includes("/remediation") && i?.method === "POST")
+        .map(([, i]) => JSON.parse(String(i?.body)))
+        .find((b) => b.status === "DEPLOYED");
+      expect(deployPost).toMatchObject({ status: "DEPLOYED", deploymentEnv: "Production", deployedVersion: "v1.2.0" });
+      expect(deployPost.attemptNo).toBeUndefined();
       expect(container.textContent).not.toMatch(/Record Retest Pass|Record Retest Failure|Researcher Alex Rivera attested/i);
     }
 

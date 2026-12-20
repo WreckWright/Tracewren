@@ -34,9 +34,6 @@ import {
   verifyGitHubCommitApi,
   executeGitHubCommitVerification,
   assignReportDefenderApi,
-  buildRetestInvitationMessage,
-  buildSimulatedResearcherReply,
-  createFallbackIngestedReport,
 } from './workspace-actions';
 
 describe('Workspace storage, actions, types & mock-data complete line coverage', () => {
@@ -224,7 +221,12 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ remediation: { id: 'rem-1' } }), { status: 200 }));
     expect((await postServerRemediation('REP-1', {})).id).toBe('rem-1');
     fetchSpy.mockRejectedValueOnce(new Error('err'));
-    expect(await postServerRemediation('REP-1', {})).toBeNull();
+    await expect(postServerRemediation('REP-1', {})).rejects.toThrow('err');
+    // The server's FR-6.1 reason reaches the user instead of a generic failure.
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Propose the fix first.' }), { status: 409 }));
+    await expect(postServerRemediation('REP-1', { status: 'DEPLOYED' })).rejects.toThrow('Propose the fix first.');
+    fetchSpy.mockResolvedValueOnce(new Response('not json', { status: 500 }));
+    await expect(postServerRemediation('REP-1', {})).rejects.toThrow('HTTP 500');
 
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
     expect(await revokeServerDefender('d1')).toBe(true);
@@ -337,65 +339,6 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
     expect(await assignReportDefenderApi('REP-1', { defenderId: 'u1' })).toEqual({ success: true });
 
-    const inviteMsg = buildRetestInvitationMessage({
-      reportId: 'REP-1',
-      reportTitle: 'Bug',
-      deploymentEnv: 'Prod',
-      deployedVersion: 'v1.0',
-      attemptNo: 2,
-    });
-    expect(inviteMsg.content).toContain('Attempt #2');
 
-    const simReply = buildSimulatedResearcherReply({
-      reportId: 'REP-1',
-      reportTitle: 'Bug',
-      deployedVersion: 'v1.0',
-    });
-    expect(simReply.senderActorType).toBe('HUNTER');
-
-    expect(
-      createFallbackIngestedReport({
-        programSlug: 'portal-disclosure',
-        title: 'T',
-        summary: '',
-        severity: 'Critical',
-        cvss: 9.8,
-        targetAsset: 'a',
-        reporter: 'R',
-      }).bounty,
-    ).toBe('$3,000');
-    expect(
-      createFallbackIngestedReport({
-        programSlug: 'taha',
-        title: 'T',
-        summary: 'S',
-        severity: 'High',
-        cvss: 7.5,
-        targetAsset: 'a',
-        reporter: 'R',
-      }).id,
-    ).toBe('TH-01');
-    expect(
-      createFallbackIngestedReport({
-        programSlug: 'web',
-        title: 'T',
-        summary: 'S',
-        severity: 'Medium',
-        cvss: 5.0,
-        targetAsset: 'a',
-        reporter: 'R',
-      }).bounty,
-    ).toBe('$1,000');
-    expect(
-      createFallbackIngestedReport({
-        programSlug: '',
-        title: 'T',
-        summary: 'S',
-        severity: 'Low',
-        cvss: 2.0,
-        targetAsset: 'a',
-        reporter: 'R',
-      }).bounty,
-    ).toBe('$400');
   });
 });

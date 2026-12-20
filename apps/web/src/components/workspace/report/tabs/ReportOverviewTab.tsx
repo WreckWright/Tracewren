@@ -219,7 +219,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   Version
                 </Text>
                 <Text size="xs" fw={700}>
-                  {report.version}
+                  {report.version ?? "Not deployed"}
                 </Text>
               </Box>
               <Box>
@@ -227,7 +227,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   Deployed to
                 </Text>
                 <Text size="xs" fw={700}>
-                  {report.environment}
+                  {report.environment ?? "Not deployed"}
                 </Text>
               </Box>
               <Box>

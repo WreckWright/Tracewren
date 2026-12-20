@@ -183,7 +183,9 @@ export function ReportDetailView({
           </Badge>
           <Text size="11px" c="dimmed">·</Text>
           <Text size="11px" c="dimmed">
-            Environment: {activeReport.environment} ({activeReport.version})
+            {activeReport.environment
+              ? `Fix deployed to ${activeReport.environment}${activeReport.version ? ` (${activeReport.version})` : ""}`
+              : "No fix deployed yet"}
           </Text>
         </Group>
 
@@ -324,7 +326,10 @@ export function ReportDetailView({
               i
             </Box>
             <Text size="xs" fw={500} style={{ color: "var(--surface-banner-text, #1E4034)" }}>
-              Fix deployed to {activeReport.environment} ({activeReport.version}). Assigned defender:{" "}
+              {activeReport.environment
+                ? `Fix deployed to ${activeReport.environment}${activeReport.version ? ` (${activeReport.version})` : ""}. `
+                : "No fix deployed yet. "}
+              Assigned defender:{" "}
               <strong>{activeReport.assignedDefender}</strong>
             </Text>
           </Group>
