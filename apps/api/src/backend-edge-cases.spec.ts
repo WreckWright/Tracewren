@@ -350,16 +350,12 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
   });
 
   describe('4. RFC 9116 security.txt CRLF & Path-Traversal Sanitization', () => {
-    it('neutralizes CRLF injection in contact query and path traversal in program slug', () => {
+    it('neutralizes CRLF injection in the platform security.txt contact query', () => {
       const controller = new AppController({} as any);
       const injected = controller.getWellKnownSecurityTxt('evil@x.com\r\nPolicy: https://evil.test');
       expect(injected).toContain('Contact: mailto:security@caulvyn.com');
       expect(injected).not.toContain('evil.test');
-
-      const traversed = controller.getProgramSecurityTxt('../../etc/passwd', 'sec@acme.com');
-      expect(traversed).toContain('Policy: https://caulvyn.com/programs/program/policy');
-      expect(traversed).toContain('Contact: mailto:sec@acme.com');
-      expect(traversed).not.toContain('..');
+      // Program manifests moved to SecurityTxtController (signed, slug-validated): see security-txt.spec.ts.
     });
   });
 

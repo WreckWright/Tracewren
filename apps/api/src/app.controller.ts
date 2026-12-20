@@ -18,17 +18,12 @@ import {
 } from './app-mutations.dto.js';
 
 const SAFE_EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-const SAFE_SLUG_REGEX = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 
 function sanitizeSecurityContact(contact?: string): string {
   const trimmed = typeof contact === 'string' ? contact.trim() : '';
   return SAFE_EMAIL_REGEX.test(trimmed) ? trimmed : 'security@caulvyn.com';
 }
 
-function sanitizeProgramSlug(slug: string): string {
-  const trimmed = typeof slug === 'string' ? slug.trim() : '';
-  return SAFE_SLUG_REGEX.test(trimmed) ? trimmed : 'program';
-}
 
 @Controller()
 @UseGuards(SessionAuthGuard, TenantScopeGuard)
@@ -161,27 +156,6 @@ Policy: https://caulvyn.com/disclosure-policy
 Preferred-Languages: en
 Canonical: https://caulvyn.com/.well-known/security.txt
 Hiring: https://caulvyn.com/careers
-`;
-  }
-
-  @Get('v1/programs/:slug/security.txt')
-  @Public()
-  @Header('Content-Type', 'text/plain; charset=utf-8')
-  getProgramSecurityTxt(
-    @Param('slug') slug: string,
-    @Query('contact') contact?: string,
-  ): string {
-    const safeSlug = sanitizeProgramSlug(slug);
-    const contactEmail = sanitizeSecurityContact(contact);
-    return `# RFC 9116 Security Policy for ${safeSlug}
-Contact: mailto:${contactEmail}
-Contact: https://caulvyn.com/workspace
-Expires: 2027-12-31T23:59:59.000Z
-Encryption: https://caulvyn.com/api/v1/programs/${safeSlug}/pgp-key.asc
-Acknowledgments: https://caulvyn.com/programs/${safeSlug}/hall-of-fame
-Policy: https://caulvyn.com/programs/${safeSlug}/policy
-Preferred-Languages: en
-Canonical: https://caulvyn.com/api/v1/programs/${safeSlug}/security.txt
 `;
   }
 }

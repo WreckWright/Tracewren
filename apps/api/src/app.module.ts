@@ -13,6 +13,7 @@ import { CvssModule } from './cvss/cvss.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { EmailModule } from './email/email.module.js';
 import { KeysModule } from './keys/keys.module.js';
+import { SecurityTxtModule } from './security-txt/security-txt.module.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
 
 @Module({
@@ -38,6 +39,7 @@ import { TenantScopeGuard } from './tenant-scope.guard.js';
     ReportsModule,
     EmailModule,
     KeysModule,
+    SecurityTxtModule,
   ],
   controllers: [AppController],
   providers: [

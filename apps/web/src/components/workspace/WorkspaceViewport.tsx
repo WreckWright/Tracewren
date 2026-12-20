@@ -153,6 +153,8 @@ export function WorkspaceViewport(props: WorkspaceViewportProps) {
           setCreateProgOpen={setCreateProgOpen}
           setViewMode={setViewMode}
           onSelectProgramReports={(slug) => { setSelectedProgramSlug(slug); setIntakeProgramSlug(slug); setViewMode("reports"); }}
+          currentOrgId={currentOrgId}
+          currentRole={activeOrg?.role}
         />
       )}
 

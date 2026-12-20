@@ -45,17 +45,5 @@ describe('AppController', () => {
       expect(injected).toContain('Contact: mailto:security@caulvyn.com');
       expect(injected).not.toContain('evil.example');
     });
-
-    it('should return program-scoped security.txt with specified or default contact email and sanitize slug', () => {
-      const defaultProg = appController.getProgramSecurityTxt('acme-cyber');
-      expect(defaultProg).toContain('Contact: mailto:security@caulvyn.com');
-      expect(defaultProg).toContain('# RFC 9116 Security Policy for acme-cyber');
-
-      const customProg = appController.getProgramSecurityTxt('my-org', 'lead@my-org.com');
-      expect(customProg).toContain('Contact: mailto:lead@my-org.com');
-
-      const badSlug = appController.getProgramSecurityTxt('../evil\nPolicy: bad');
-      expect(badSlug).toContain('# RFC 9116 Security Policy for program');
-    });
   });
 });
