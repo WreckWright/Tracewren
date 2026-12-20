@@ -323,7 +323,11 @@ export class SlaAndNotificationsService {
     if (!actorRole || !ADMIN_ROLES.has(actorRole)) {
       throw new ForbiddenException('Only ORG_OWNER or ORG_ADMIN can dispatch notification outbox (FR-5.4).');
     }
+    return this.deliverPendingOutbox(organizationId, limit);
+  }
 
+  /** Delivers one tenant's PENDING outbox rows in its own RLS context; used by admins and the hourly cron. */
+  async deliverPendingOutbox(organizationId: string, limit = 25) {
     const boundedLimit = Math.min(Math.max(1, limit), 100);
     const smtpHost = process.env.EMAIL_HOST?.trim();
     const useLiveSmtp = Boolean(smtpHost) && process.env.NODE_ENV !== 'test';

@@ -163,7 +163,7 @@ describe('applyTenantDeadlines', () => {
 
 type Phase1 = Record<string, unknown>;
 
-function cronService(phase1Results: Phase1[], opts: { phase3Fails?: boolean; tenantFails?: boolean; resumeFails?: boolean; resumed?: number } = {}) {
+function cronService(phase1Results: Phase1[], opts: { phase3Fails?: boolean; tenantFails?: boolean; resumeFails?: boolean; resumed?: number; outboxTenants?: string[]; notifications?: unknown } = {}) {
   const calls: string[] = [];
   let p1 = 0;
   const tx = {
@@ -174,6 +174,9 @@ function cronService(phase1Results: Phase1[], opts: { phase3Fails?: boolean; ten
       if (sql.includes('fn_cron_evaluate_overdue_deadlines')) {
         calls.push('phase1');
         return [{ result: phase1Results[p1++] ?? { locked: true } }];
+      }
+      if (sql.includes('fn_cron_outbox_tenants')) {
+        return (opts.outboxTenants ?? []).map((id) => ({ id }));
       }
       if (sql.includes('fn_cron_resume_capacity_pauses')) {
         calls.push('resume');
@@ -196,7 +199,7 @@ function cronService(phase1Results: Phase1[], opts: { phase3Fails?: boolean; ten
     notificationOutbox: { create: vi.fn() },
   };
   const prisma = { $transaction: vi.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)) };
-  const service = new LifecycleCronService(prisma as never, { appendEvent: vi.fn() } as never);
+  const service = new LifecycleCronService(prisma as never, { appendEvent: vi.fn() } as never, opts.notifications as never);
   return { service, calls, tx };
 }
 
@@ -289,5 +292,21 @@ describe('LifecycleCronService.run', () => {
     const after = await failing.service.run({ fetchImpl: fetch204 });
     expect(after.capacity_pauses_resumed).toBe(0);
     expect(failing.calls).toContain('phase1');
+  });
+
+  it('FR-5.4: delivers pending notifications per tenant after the deadline work, counting failures without stopping', async () => {
+    const OTHER = '33333333-3333-4333-8333-333333333333';
+    const deliverPendingOutbox = vi
+      .fn()
+      .mockResolvedValueOnce({ processed: 2, sent: 2, failed: 0 })
+      .mockRejectedValueOnce(new Error('smtp down'));
+    const { service } = cronService([{ locked: true }], {
+      outboxTenants: [ORG, 'not-a-uuid', OTHER],
+      notifications: { deliverPendingOutbox },
+    });
+    const summary = await service.run({ fetchImpl: fetch204 });
+    expect(deliverPendingOutbox.mock.calls.map((c) => c[0])).toEqual([ORG, OTHER]);
+    expect(summary.notifications_sent).toBe(2);
+    expect(summary.notifications_failed).toBe(1);
   });
 });

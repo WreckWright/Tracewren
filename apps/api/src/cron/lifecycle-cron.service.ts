@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { SlaAndNotificationsService } from '../notifications/sla-and-notifications.service.js';
 import { applyTenantDeadlines } from './deadline-processor.js';
 import { deleteClaimedObjects, type FetchLike, type R2Claim, type R2DeletionResult } from './r2-deletion.js';
 
@@ -43,6 +44,8 @@ export interface LifecycleRunSummary {
   deadlines_applied: number;
   deadline_tenant_failures: number;
   capacity_pauses_resumed: number;
+  notifications_sent: number;
+  notifications_failed: number;
   r2_deleted: number;
   r2_failed: number;
   r2_finalize_failures: number;
@@ -59,6 +62,7 @@ export class LifecycleCronService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly notifications?: SlaAndNotificationsService,
   ) {}
 
   async run(options: { now?: () => Date; clock?: () => number; fetchImpl?: FetchLike } = {}): Promise<LifecycleRunSummary> {
@@ -76,6 +80,8 @@ export class LifecycleCronService {
       deadlines_applied: 0,
       deadline_tenant_failures: 0,
       capacity_pauses_resumed: 0,
+      notifications_sent: 0,
+      notifications_failed: 0,
       r2_deleted: 0,
       r2_failed: 0,
       r2_finalize_failures: 0,
@@ -130,9 +136,39 @@ export class LifecycleCronService {
       // Only fresh Phase 1 backlog justifies another batch now; retrying failures waits for the next run.
       backlog = deadlineMore || r2More || summary.has_more_purge_backlog;
     }
+    // FR-5.4: deliver pending notifications (including the alerts queued above) with the time left.
+    if (!summary.skipped_concurrent_run && elapsedMs() <= BATCH_START_BUDGET_MS) {
+      await this.deliverOutbox(elapsedMs, summary);
+    }
     summary.has_more_backlog =
       summary.has_more_deadline_backlog || summary.has_more_r2_backlog || summary.has_more_purge_backlog;
     return summary;
+  }
+
+  private async deliverOutbox(elapsedMs: () => number, summary: LifecycleRunSummary): Promise<void> {
+    if (!this.notifications) return;
+    let tenants: string[];
+    try {
+      const rows = await this.prisma.$transaction(async (tx) => {
+        await this.setLocalTimeouts(tx);
+        return tx.$queryRaw<Array<{ id: string }>>`SELECT bbt_core.fn_cron_outbox_tenants(20) AS id`;
+      }, TX_OPTIONS);
+      tenants = rows.map((r) => r.id).filter((id) => UUID_REGEX.test(id));
+    } catch (err) {
+      this.logger.warn(`Outbox tenant listing failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    for (const organizationId of tenants) {
+      if (elapsedMs() > BATCH_START_BUDGET_MS) break;
+      try {
+        const result = await this.notifications.deliverPendingOutbox(organizationId, 25);
+        summary.notifications_sent += result.sent;
+        summary.notifications_failed += result.failed;
+      } catch (err) {
+        summary.notifications_failed += 1;
+        this.logger.warn(`Outbox delivery failed for a tenant: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
   }
 
   private async resumeCapacityPauses(now: Date): Promise<number> {

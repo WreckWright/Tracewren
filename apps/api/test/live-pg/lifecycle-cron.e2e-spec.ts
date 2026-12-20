@@ -269,6 +269,9 @@ describe('Live lifecycle scheduler as the runtime role (FORCE RLS)', () => {
     expect(events.every((e) => e.checkpointSignature && e.checkpointSignature.length > 0)).toBe(true);
     const outbox = await superDb.notificationOutbox.findMany({ where: { reportId: id(10) } });
     expect(outbox.map((o) => [o.eventType, o.recipientEmail])).toEqual([['INFO_TIMEOUT_CLOSED', 'hunter@cron.test']]);
+    // FR-5.4: the same run delivered it (dry-run transport: no SMTP host in the harness).
+    expect(outbox.map((o) => o.status)).toEqual(['SENT']);
+    expect(summary.notifications_sent).toBeGreaterThanOrEqual(1);
 
     // 30 (new, expired) and 21 (left DELETE_FAILED by the previous test) are both retried and deleted.
     const retried = await superDb.uploadReservation.findMany({ where: { id: { in: [id(21), id(30)] } }, orderBy: { id: 'asc' } });

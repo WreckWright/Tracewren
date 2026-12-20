@@ -727,15 +727,16 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       [expiredRetest.id]: 'CLOSED_UNVERIFIED_TIMEOUT',
     });
 
-    // --- FR-5.4: Dispatch pending Class A NotificationOutbox rows ---
+    // --- FR-5.4: the same cron run delivered the queued Class A notifications ---
+    expect(cronRes.body.notifications_sent).toBeGreaterThanOrEqual(3);
+    expect(await superDb.notificationOutbox.count({ where: { organizationId: ORG_A, status: 'PENDING' } })).toBe(0);
+    // The admin dispatch route still works and finds nothing left to send.
     const dispatchRes = await request(app.getHttpServer())
       .post('/api/v1/notifications/dispatch')
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
       .send({ limit: 50 })
       .expect(200);
-    expect(dispatchRes.body.processed).toBeGreaterThanOrEqual(3);
-    expect(dispatchRes.body.sent).toBe(dispatchRes.body.processed);
-    expect(dispatchRes.body.failed).toBe(0);
+    expect(dispatchRes.body).toMatchObject({ processed: 0, sent: 0, failed: 0 });
   });
 });
