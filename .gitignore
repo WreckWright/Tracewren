@@ -65,3 +65,6 @@ venv/
 
 # Internal multi-agent state snapshots (never committed)
 **/BRAIN_STATE.md
+
+# Internal agent reports (local only, never committed)
+/reports/
