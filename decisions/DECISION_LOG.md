@@ -3,7 +3,7 @@
 **Project**: BugBountyTrack — Vulnerability Disclosure Platform with Remediation Tracking  
 **Classification**: Fifth-Semester Project Proposal (Evaluated Prototype) & Commercial Launch Baseline  
 **Current Phase**: SDLC Phase 2/3 Transition — SRS Revision 2.8 (`5f46e62`) Frozen as Implementation Baseline (`PENDING_LIVE_INTERVIEWS` tracked)  
-**Last Updated**: 2026-10-12  
+**Last Updated**: 2026-12-20  
 **Governing Standard**: IEEE Std 830-1998 / ISO/IEC/IEEE 29148:2018 & Architecture Decision Record (ADR) Governance
 
 ---
@@ -89,6 +89,18 @@
   - Freezes `requirements/SRS.md` (`Revision 2.8`, commit `5f46e62`) as the authoritative engineering baseline and closes specification-level editing unless contradicted by empirical test or interview findings.
   - Enforces client-owned outer transactions with nested PL/pgSQL `BEGIN ... EXCEPTION WHEN SQLSTATE 'P0001'` subtransaction deadline pausing (`bbt_core.fn_process_researcher_response_or_pause`) under held `organizations -> reports FOR UPDATE` locks, universal 6-table canonical lock ordering (`1. cluster_storage_state -> 2. organizations -> 3. programs -> 4. user_memberships/program_defenders -> 5. reports/report_recipients -> 6. organization_audit_heads`), and sequential per-batch R2 cleanup finalization with `lock_timeout = '250ms'` and `statement_timeout = '800ms'`.
   - Tracks live stakeholder interviews explicitly as `PENDING_LIVE_INTERVIEWS` (`0` of `4` completed in `requirements/DISCOVERY_INTERVIEW_LOG.md`) and advances the project to **Stage 2: Working End-to-End Implementation & Executable Verification**.
+
+- **DEC-027 (ADR-015)**: **As-Built Stack: Next.js Web App + Separate NestJS API** *(confirmed by Taha Asadullah, 2026-12-20; amends DEC-002)*:
+  - **What changed**: DEC-002 named a single Next.js 14 app serving both UI and API routes, styled with Tailwind CSS, on Prisma 5. The implemented system is two applications in one npm-workspaces monorepo:
+    - `apps/web`: Next.js 16.4 (App Router), React 19.3, **Mantine 9.8** (replaces Tailwind CSS), OpenPGP.js 6.3. It forwards `/api/*` to the API through a Next.js rewrite (`API_URL`, default `http://127.0.0.1:3001`).
+    - `apps/api`: **NestJS 12** on Node.js 22 LTS, **Prisma 6.19** against PostgreSQL 16, `@nestjs/throttler` 6.7, argon2, nodemailer, OpenPGP.js 6.3.
+  - **Unchanged from DEC-002**: Node.js 22 LTS, PostgreSQL 16 with `FORCE ROW LEVEL SECURITY`, client-side OpenPGP.js v6 cryptography, TypeScript throughout.
+  - **Why**: The workload needs guards, dependency injection, request validation pipes and long transactional services (canonical lock order, audit append in the same transaction). A dedicated NestJS service keeps that boundary explicit and testable, and leaves the web app as a pure client of a versioned `/api/v1` contract. Mantine provides accessible form and overlay components out of the box. The frozen SRS (DEC-026) specifies behaviour, not frameworks, so the functional and security requirements are unaffected.
+  - **Consequences**:
+    - The session cookie is currently named `caulvyn_session` (HttpOnly, SameSite=Lax, Secure in production). The SRS names `__Host-bbt-session`; the rename is deliberately deferred (it would sign out every session) and is tracked as a known deviation.
+    - Hosting is not finalized: CI builds a Docker image (`deploy.yml`, GHCR), Neon and Cloudflare R2 are still the intended managed services, and all database verification so far runs on a disposable local PostgreSQL 16 (`apps/api/test/live-pg/run-live-pg.sh`).
+    - CI currently skips the test step (`deploy.yml`: "Skip tests (no tests configured)") although 329 API and 43 web tests exist locally; wiring them into CI is open work.
+    - `architecture/HIGH_LEVEL_ARCHITECTURE.md` Revision 1.3 and `requirements/WBS.md` statuses are updated to this as-built state.
 
 ---
 
