@@ -50,17 +50,23 @@ describe('Live core loop: triage -> fix -> retest failed -> second fix -> verifi
     });
   }
 
+  const remediation = (body: Record<string, unknown>) => authed(api().post(`/api/v1/reports/${REPORT}/remediation`)).send(body);
+
+  /** FR-6.1a: propose attempt N on the ACCEPTED report, then move it to FIX_PROPOSED. */
+  async function propose(attemptNo: number) {
+    const res = await remediation({ attemptNo, commitSha: String(attemptNo).repeat(40), targetBranch: 'main', remediationNotesCiphertext: notes });
+    expect(res.status).toBe(201);
+    expect((await transition('FIX_PROPOSED')).status).toBe(200);
+    return res.body.remediation.id as string;
+  }
+
+  /** FR-6.1b: record where the active attempt is deployed. */
   async function deploy(attemptNo: number) {
-    const res = await authed(api().post(`/api/v1/reports/${REPORT}/remediation`)).send({
-      attemptNo,
-      status: 'DEPLOYED',
-      commitSha: String(attemptNo).repeat(40),
-      targetBranch: 'main',
-      deploymentEnv: 'staging',
-      deployedVersion: `1.0.${attemptNo}`,
-    });
+    const res = await remediation({ attemptNo, status: 'DEPLOYED', commitSha: String(attemptNo).repeat(40), deploymentEnv: 'Staging', deployedVersion: `1.0.${attemptNo}` });
     expect(res.status).toBe(201);
     const rem = await superDb.remediationRecord.findFirstOrThrow({ where: { reportId: REPORT, attemptNo } });
+    expect(rem.status).toBe('DEPLOYED');
+    expect(rem.deployedAt).not.toBeNull();
     return rem.id;
   }
 
@@ -142,9 +148,22 @@ describe('Live core loop: triage -> fix -> retest failed -> second fix -> verifi
     const accepted = await superDb.report.findUniqueOrThrow({ where: { id: REPORT } });
     expect(accepted.slaRemediationDue).not.toBeNull(); // CVSS 9.1 -> Critical 14-day fix target
 
-    // Attempt 1: propose, deploy, request retest.
-    expect((await transition('FIX_PROPOSED')).status).toBe(200);
-    const rem1 = await deploy(1);
+    // FR-6.1a: no FIX_PROPOSED without a numbered proposal, and no deployment before the proposal.
+    expect((await transition('FIX_PROPOSED')).status).toBe(400);
+    expect((await remediation({ status: 'DEPLOYED', deploymentEnv: 'Staging', deployedVersion: '1' })).status).toBe(409);
+    expect((await remediation({ status: 'VERIFIED' })).status).toBe(400);
+
+    // A proposal that is cancelled is superseded; the next proposal is attempt 2.
+    const cancelled = await propose(1);
+    expect((await transition('ACCEPTED')).status).toBe(200);
+    expect((await superDb.remediationRecord.findUniqueOrThrow({ where: { id: cancelled } })).status).toBe('SUPERSEDED');
+
+    // Attempt 2: propose, deploy (environment and version required), request retest for exactly that attempt.
+    await propose(2);
+    expect((await remediation({ status: 'DEPLOYED', deploymentEnv: 'moon', deployedVersion: '1' })).status).toBe(400);
+    expect((await transition('RETEST_PENDING')).status).toBe(400); // not deployed, and no attempt named
+    const rem1 = await deploy(2);
+    expect((await transition('RETEST_PENDING', { remediationRecordId: cancelled })).status).toBe(400);
     expect((await transition('RETEST_PENDING', { remediationRecordId: rem1 })).status).toBe(200);
 
     // Retest fails: plaintext notes and a wrong attempt are refused, then the real failure loops back.
@@ -154,8 +173,8 @@ describe('Live core loop: triage -> fix -> retest failed -> second fix -> verifi
     expect((await superDb.remediationRecord.findUniqueOrThrow({ where: { id: rem1 } })).status).toBe('FAILED');
 
     // Attempt 2: the failed attempt can no longer be used to close the report.
-    expect((await transition('FIX_PROPOSED')).status).toBe(200);
-    const rem2 = await deploy(2);
+    await propose(3);
+    const rem2 = await deploy(3);
     expect((await transition('RETEST_PENDING', { remediationRecordId: rem2 })).status).toBe(200);
     expect(
       (await transition('VERIFIED_INTERNAL', { remediationRecordId: rem1, verificationNotesCiphertext: notes, verifierAuthoredFix: false })).status,
@@ -169,15 +188,24 @@ describe('Live core loop: triage -> fix -> retest failed -> second fix -> verifi
     expect((await superDb.remediationRecord.findUniqueOrThrow({ where: { id: rem2 } })).status).toBe('VERIFIED');
     const evidence = await superDb.retestEvidence.findMany({ where: { reportId: REPORT }, orderBy: { retestDate: 'asc' } });
     expect(evidence.map((e) => [e.attemptNo, e.fixConfirmed, e.verifierAuthoredFix, e.verifierActorType])).toEqual([
-      [1, false, false, 'DEFENDER'],
-      [2, true, true, 'DEFENDER'],
+      [2, false, false, 'DEFENDER'],
+      [3, true, true, 'DEFENDER'],
     ]);
     expect(evidence.every((e) => e.verificationNotesCiphertext?.startsWith('-----BEGIN PGP MESSAGE-----'))).toBe(true);
 
     const events = await superDb.auditEvent.findMany({ where: { organizationId: ORG, reportId: REPORT }, orderBy: { tenantSeqNo: 'asc' } });
     expect(events.map((e) => e.action)).toEqual(
-      expect.arrayContaining(['RETEST_FAILED', 'VERIFIED_INTERNAL']),
+      expect.arrayContaining(['REMEDIATION_PROPOSED', 'REMEDIATION_DEPLOYED', 'RETEST_FAILED', 'VERIFIED_INTERNAL']),
     );
+    expect(events.filter((e) => e.action === 'REMEDIATION_PROPOSED')).toHaveLength(3);
+    expect(events.filter((e) => e.action === 'REMEDIATION_DEPLOYED')).toHaveLength(2);
+
+    // The report's own activity feed (workspace Activity tab) lists exactly this report's events.
+    const feed = await authed(api().get(`/api/v1/audit/events?reportId=${REPORT}&limit=100`));
+    expect(feed.status).toBe(200);
+    expect(feed.body.length).toBe(events.length);
+    expect(feed.body.every((e: { reportId: string }) => e.reportId === REPORT)).toBe(true);
+    expect((await authed(api().get('/api/v1/audit/events?reportId=not-a-uuid'))).status).toBe(400);
 
     const audit = app.get(AuditService);
     const chain = await audit.verifyOrganizationChain(ORG, 'core-loop');

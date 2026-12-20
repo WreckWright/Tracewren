@@ -43,6 +43,8 @@ function createMockPrisma() {
       findFirst: vi.fn(),
       upsert: vi.fn(),
       create: vi.fn(),
+      findUnique: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       update: vi.fn().mockResolvedValue({}),
     },
     retestEvidence: {
@@ -396,7 +398,8 @@ describe('AppService (complete line coverage)', () => {
         'Under review',
         'Retest pending',
       ]);
-      expect(list.map((r) => r.bounty)).toEqual(['$3,000', '$2,000', '$1,000', '$400', '$1,000']);
+      // No invented payout, environment or version: those come only from real remediation records.
+      expect(list.every((r) => r.bounty === undefined && r.environment === null && r.version === null)).toBe(true);
       expect(list[1].reporter).toBe('Hunter One');
       expect(list[2].reporter).toBe('h2@x.com');
       expect(list[3].reporter).toBe('Anonymous Researcher');
@@ -454,7 +457,8 @@ describe('AppService (complete line coverage)', () => {
       });
       expect(res1.success).toBe(true);
       expect(res1.report.id).toBe('CORE-02');
-      expect(res1.report.bounty).toBe('$3,000');
+      expect(res1.report).toMatchObject({ environment: null, version: null, remediationAttemptNo: 0 });
+      expect(res1.report.bounty).toBeUndefined();
 
       // High severity + lead defender fallback + hunterId + no assignedDefender
       prisma.program.findFirst.mockResolvedValueOnce({ id: 'p-1', name: null, slug: 'core' });
@@ -478,7 +482,6 @@ describe('AppService (complete line coverage)', () => {
         hunterId: 'h-1',
         targetAsset: 'custom',
       });
-      expect(res2.report.bounty).toBe('$2,000');
       expect(res2.report.assignedDefender).toBe('Unassigned');
 
       // Non-UUID organizationId is rejected
@@ -502,7 +505,6 @@ describe('AppService (complete line coverage)', () => {
         createdAt: now,
       });
       const res3 = await service.createReport({ organizationId: orgId, severity: 'Medium' });
-      expect(res3.report.bounty).toBe('$1,000');
       expect(res3.report.assignedDefender).toBe('e@x.com');
 
       prisma.report.create.mockResolvedValueOnce({
@@ -516,7 +518,6 @@ describe('AppService (complete line coverage)', () => {
         createdAt: now,
       });
       const res4 = await service.createReport({ organizationId: orgId, severity: 'Low' });
-      expect(res4.report.bounty).toBe('$400');
     });
   });
 
@@ -726,103 +727,114 @@ describe('AppService (complete line coverage)', () => {
       await expect(service.getRemediation('COR-01', orgId)).rejects.toThrow(InternalServerErrorException);
     });
 
-    it('upserts remediation for PROPOSED and DEPLOYED statuses and throws 500 on DB errors', async () => {
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 0 });
-      prisma.remediationRecord.upsert.mockResolvedValueOnce({ id: 'rem-1', status: 'DEPLOYED' });
-      prisma.report.update.mockResolvedValueOnce({});
-      const r1 = await service.postRemediation('COR-01', { status: 'DEPLOYED', commitSha: 'deadbeef' }, orgId);
-      expect(r1.success).toBe(true);
-      expect(prisma.report.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ remediationAttemptNo: 1 }) }),
-      );
+    const org = { slug: 'org' };
+    const CFG = '-----BEGIN PGP MESSAGE-----\nCFG\n-----END PGP MESSAGE-----';
 
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 1 });
-      prisma.remediationRecord.upsert.mockResolvedValueOnce({ id: 'rem-2', status: 'PROPOSED' });
-      prisma.report.update.mockResolvedValueOnce({});
-      await service.postRemediation('COR-01', { attemptNo: 2 }, orgId);
-      expect(prisma.report.update).toHaveBeenLastCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ remediationAttemptNo: 2 }) }),
+    it('FR-6.1a: proposes attempt N+1 on an ACCEPTED report, supersedes open attempts and audits it', async () => {
+      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 1, organization: org });
+      prisma.remediationRecord.create.mockResolvedValueOnce({ id: 'rem-2', attemptNo: 2, status: 'PROPOSED', evidenceType: 'CODE_COMMIT' });
+      const r = await service.postRemediation('COR-01', { commitSha: 'deadbeef' }, orgId, userId);
+      expect(r.success).toBe(true);
+      expect(prisma.remediationRecord.updateMany).toHaveBeenCalledWith({
+        where: { reportId: reportUuid, status: { in: ['PROPOSED', 'DEPLOYED'] } },
+        data: { status: 'SUPERSEDED' },
+      });
+      expect(prisma.remediationRecord.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ attemptNo: 2, status: 'PROPOSED', commitSha: 'deadbeef' }) }),
       );
-
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, remediationAttemptNo: 1 });
-      prisma.remediationRecord.upsert.mockRejectedValueOnce(new Error('upsert fail'));
-      await expect(service.postRemediation('COR-01', { status: 'PROPOSED' }, orgId)).rejects.toThrow(
-        InternalServerErrorException,
+      expect(prisma.report.update).toHaveBeenCalledWith(expect.objectContaining({ data: { remediationAttemptNo: 2 } }));
+      expect(auditService.appendEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'REMEDIATION_PROPOSED', actorUserId: userId, remediationRecordId: 'rem-2', remediationAttemptNo: 2 }),
+        expect.anything(),
       );
     });
 
-    it('FR-6.3: persists CONFIG_INFRASTRUCTURE remediation with SHA-256 configHash and rejects >256 KiB or invalid hashes', async () => {
-      prisma.report.findFirst.mockResolvedValue({ id: reportUuid, remediationAttemptNo: 1 });
-      prisma.remediationRecord.upsert.mockResolvedValueOnce({
-        id: 'rem-cfg-1',
-        evidenceType: 'CONFIG_INFRASTRUCTURE',
-        configHash: 'a'.repeat(64),
-        status: 'DEPLOYED',
-      });
-      prisma.report.update.mockResolvedValueOnce({});
+    it('FR-6.1: refuses wrong states, statuses, attempt numbers and deployments before a proposal', async () => {
+      const at = (state: string, n = 1) =>
+        prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, state, remediationAttemptNo: n, organization: org });
+      at('TRIAGING');
+      await expect(service.postRemediation('COR-01', {}, orgId)).rejects.toThrow(ConflictException);
+      at('ACCEPTED');
+      await expect(service.postRemediation('COR-01', { status: 'DEPLOYED', deploymentEnv: 'Production', deployedVersion: 'v1' }, orgId)).rejects.toThrow(ConflictException);
+      at('ACCEPTED');
+      await expect(service.postRemediation('COR-01', { attemptNo: 7 }, orgId)).rejects.toThrow(ConflictException);
+      at('FIX_PROPOSED');
+      await expect(service.postRemediation('COR-01', { status: 'VERIFIED' }, orgId)).rejects.toThrow(BadRequestException);
+      at('ACCEPTED');
+      await expect(service.postRemediation('COR-01', { commitSha: 'not-a-sha; rm' }, orgId)).rejects.toThrow(BadRequestException);
+      expect(prisma.remediationRecord.create).not.toHaveBeenCalled();
+      expect(auditService.appendEvent).not.toHaveBeenCalled();
+    });
 
-      const ok = await service.postRemediation(
-        'COR-01',
-        {
-          evidenceType: 'CONFIG_INFRASTRUCTURE',
-          status: 'DEPLOYED',
-          configHash: 'a'.repeat(64),
-          configArtifactCiphertext: '-----BEGIN PGP MESSAGE-----\nCFG\n-----END PGP MESSAGE-----',
-          deploymentEnv: 'Production',
-        },
-        orgId,
-      );
-      expect(ok.success).toBe(true);
-      expect(prisma.remediationRecord.upsert).toHaveBeenCalledWith(
+    it('FR-6.1b: records the deployment of the active attempt with a valid environment and version', async () => {
+      const fixProposed = () =>
+        prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, state: 'FIX_PROPOSED', remediationAttemptNo: 2, organization: org });
+      fixProposed();
+      prisma.remediationRecord.findUnique.mockResolvedValueOnce({ id: 'rem-2', status: 'PROPOSED', evidenceType: 'CODE_COMMIT', commitSha: 'deadbeef' });
+      prisma.remediationRecord.update.mockResolvedValueOnce({ id: 'rem-2', attemptNo: 2, status: 'DEPLOYED', deploymentEnv: 'Staging', deployedVersion: 'v1.2' });
+      await service.postRemediation('COR-01', { status: 'DEPLOYED', deploymentEnv: 'Staging', deployedVersion: 'v1.2' }, orgId, userId);
+      expect(prisma.remediationRecord.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          create: expect.objectContaining({
-            evidenceType: 'CONFIG_INFRASTRUCTURE',
-            commitSha: null,
-            configHash: 'a'.repeat(64),
-          }),
+          where: { id: 'rem-2' },
+          data: expect.objectContaining({ status: 'DEPLOYED', deploymentEnv: 'Staging', deployedVersion: 'v1.2', deployedAt: expect.any(Date), commitSha: 'deadbeef' }),
+        }),
+      );
+      expect(auditService.appendEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'REMEDIATION_DEPLOYED', deploymentEnv: 'Staging', deployedVersion: 'v1.2' }),
+        expect.anything(),
+      );
+
+      // Deploying a config-snapshot attempt without restating the evidence keeps the snapshot.
+      fixProposed();
+      prisma.remediationRecord.findUnique.mockResolvedValueOnce({
+        id: 'rem-2', status: 'PROPOSED', evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'c'.repeat(64), configArtifactCiphertext: CFG,
+      });
+      prisma.remediationRecord.update.mockResolvedValueOnce({ id: 'rem-2', attemptNo: 2, status: 'DEPLOYED' });
+      await service.postRemediation('COR-01', { status: 'DEPLOYED', deploymentEnv: 'Production', deployedVersion: 'cfg-7' }, orgId);
+      expect(prisma.remediationRecord.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'c'.repeat(64), configArtifactCiphertext: CFG, commitSha: null }),
         }),
       );
 
-      // Oversized > 256 KiB artifact rejected
-      await expect(
-        service.postRemediation(
-          'COR-01',
-          {
-            evidenceType: 'CONFIG_INFRASTRUCTURE',
-            configHash: 'a'.repeat(64),
-            configArtifactCiphertext: `-----BEGIN PGP MESSAGE-----\n${'x'.repeat(262_145)}\n-----END PGP MESSAGE-----`,
-          },
-          orgId,
-        ),
-      ).rejects.toThrow(BadRequestException);
+      fixProposed();
+      prisma.remediationRecord.findUnique.mockResolvedValueOnce({ id: 'rem-2', status: 'PROPOSED' });
+      await expect(service.postRemediation('COR-01', { status: 'DEPLOYED', deploymentEnv: 'Moon', deployedVersion: 'v1' }, orgId)).rejects.toThrow(BadRequestException);
+      fixProposed();
+      prisma.remediationRecord.findUnique.mockResolvedValueOnce({ id: 'rem-2', status: 'PROPOSED' });
+      await expect(service.postRemediation('COR-01', { status: 'DEPLOYED', deploymentEnv: 'Production' }, orgId)).rejects.toThrow(BadRequestException);
+      fixProposed();
+      prisma.remediationRecord.findUnique.mockResolvedValueOnce({ id: 'rem-2', status: 'FAILED' });
+      await expect(service.postRemediation('COR-01', { status: 'DEPLOYED', deploymentEnv: 'Production', deployedVersion: 'v' }, orgId)).rejects.toThrow(ConflictException);
+      fixProposed();
+      prisma.remediationRecord.findUnique.mockResolvedValueOnce({ id: 'rem-2', status: 'DEPLOYED' });
+      await expect(service.postRemediation('COR-01', { status: 'PROPOSED' }, orgId)).rejects.toThrow(ConflictException);
+      fixProposed();
+      await expect(service.postRemediation('COR-01', { attemptNo: 1, status: 'DEPLOYED' }, orgId)).rejects.toThrow(ConflictException);
 
-      // Raw plaintext rejected (FR-6.3)
-      await expect(
-        service.postRemediation(
-          'COR-01',
-          { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: 'allow_origins = *' },
-          orgId,
-        ),
-      ).rejects.toThrow(BadRequestException);
-
-      // Missing plaintext configHash rejected (FR-6.3)
-      await expect(
-        service.postRemediation(
-          'COR-01',
-          {
-            evidenceType: 'CONFIG_INFRASTRUCTURE',
-            configArtifactCiphertext: '-----BEGIN PGP MESSAGE-----\nCFG\n-----END PGP MESSAGE-----',
-          },
-          orgId,
-        ),
-      ).rejects.toThrow(BadRequestException);
-
-      // Missing artifact with arbitrary hash rejected
-      await expect(
-        service.postRemediation('COR-01', { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64) }, orgId),
-      ).rejects.toThrow(BadRequestException);
+      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 0, organization: org });
+      prisma.remediationRecord.create.mockRejectedValueOnce(new Error('db down'));
+      await expect(service.postRemediation('COR-01', {}, orgId)).rejects.toThrow(InternalServerErrorException);
     });
 
+    it('FR-6.3: persists CONFIG_INFRASTRUCTURE evidence with the plaintext SHA-256 and rejects bad artifacts', async () => {
+      prisma.report.findFirst.mockResolvedValue({ id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 0, organization: org });
+      prisma.remediationRecord.create.mockResolvedValueOnce({ id: 'rem-cfg-1', attemptNo: 1, evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64) });
+      const ok = await service.postRemediation('COR-01', { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: CFG }, orgId);
+      expect(ok.success).toBe(true);
+      expect(prisma.remediationRecord.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ evidenceType: 'CONFIG_INFRASTRUCTURE', commitSha: null, configHash: 'a'.repeat(64) }) }),
+      );
+      const bad = [
+        { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: `-----BEGIN PGP MESSAGE-----\n${'x'.repeat(262_145)}\n-----END PGP MESSAGE-----` },
+        { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: 'allow_origins = *' },
+        { evidenceType: 'CONFIG_INFRASTRUCTURE', configArtifactCiphertext: CFG },
+        { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64) },
+      ];
+      for (const body of bad) {
+        await expect(service.postRemediation('COR-01', body, orgId)).rejects.toThrow(BadRequestException);
+      }
+    });
   });
 
   describe('getOrgGithub & saveOrgGithub', () => {

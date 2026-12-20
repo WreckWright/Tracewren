@@ -292,11 +292,11 @@ export class AuditService {
   }
 
   /** Lists tenant-scoped audit events (omits internal commitmentSaltsJson) inside RLS tenant context. */
-  async listAuditEvents(organizationId: string, limit = 50) {
+  async listAuditEvents(organizationId: string, limit = 50, reportId?: string) {
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const rows = await this.runWithTenant(organizationId, (tx) =>
       tx.auditEvent.findMany({
-        where: { organizationId },
+        where: { organizationId, ...(reportId ? { reportId } : {}) },
         orderBy: { tenantSeqNo: 'desc' },
         take: safeLimit,
         select: {

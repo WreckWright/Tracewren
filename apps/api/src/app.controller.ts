@@ -112,8 +112,13 @@ export class AppController {
   }
 
   @Post('v1/reports/:id/remediation')
-  async postRemediation(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: PostRemediationDto) {
-    return this.appService.postRemediation(id, body, orgId);
+  async postRemediation(
+    @Param('id') id: string,
+    @CurrentOrganization('id') orgId: string,
+    @CurrentUser('id') userId: string,
+    @Body() body: PostRemediationDto,
+  ) {
+    return this.appService.postRemediation(id, body, orgId, userId);
   }
 
   @Get('v1/organizations/:id/github')

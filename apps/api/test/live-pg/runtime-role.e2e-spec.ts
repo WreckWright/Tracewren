@@ -211,29 +211,15 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(msgs.status).toBe(200);
     expect(msgs.body).toHaveLength(1);
 
-    // Remediation (CODE_COMMIT + FR-6.3 CONFIG_SNAPSHOT) & retest under RLS
+    // FR-6.1: remediation can only be recorded once the report is ACCEPTED (this one is still new). The full
+    // propose -> deploy -> retest loop runs in test/live-pg/core-loop.e2e-spec.ts; FR-6.3 config evidence below.
     const rem = await request(app.getHttpServer())
       .post(`/api/v1/reports/${reportUuid}/remediation`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
-      .send({ status: 'DEPLOYED', commitSha: 'a'.repeat(40), targetBranch: 'main' });
-    expect(rem.status).toBe(201);
-
-    const cfgRem = await request(app.getHttpServer())
-      .post(`/api/v1/reports/${reportUuid}/remediation`)
-      .set('Authorization', `Bearer ${token}`)
-      .set('x-organization-id', ORG_A)
-      .send({
-        attemptNo: 2,
-        status: 'DEPLOYED',
-        evidenceType: 'CONFIG_INFRASTRUCTURE',
-        configHash: 'a'.repeat(64),
-        configArtifactCiphertext: '-----BEGIN PGP MESSAGE-----\nWAF_POLICY\n-----END PGP MESSAGE-----',
-        deploymentEnv: 'Production',
-      });
-    expect(cfgRem.status).toBe(201);
-    expect(cfgRem.body.remediation.evidenceType).toBe('CONFIG_INFRASTRUCTURE');
-    expect(cfgRem.body.remediation.configHash).toBe('a'.repeat(64));
+      .send({ status: 'DEPLOYED', commitSha: 'a'.repeat(40), targetBranch: 'main', deploymentEnv: 'Production', deployedVersion: 'v1' });
+    expect(rem.status).toBe(409);
+    expect(await superDb.remediationRecord.count({ where: { reportId: reportUuid } })).toBe(0);
 
     // The legacy unaudited retest route is gone; closures go through PATCH /reports/:id/state
     // (covered end to end in test/live-pg/core-loop.e2e-spec.ts).

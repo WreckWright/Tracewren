@@ -563,14 +563,36 @@ export class ReportsService {
         // FR-5.4: the fix clock starts at acceptance and is not restarted by later re-acceptance.
         updateData.slaRemediationDue = slaRemediationDueFor(report.cvssScore ?? report.cvssSuggested, now);
       }
-      if (dto.targetState === ReportState.RETEST_PENDING) {
-        const deployedAttempt = await tx.remediationRecord.findFirst({
-          where: { reportId: report.id, status: 'DEPLOYED' },
-          orderBy: { attemptNo: 'desc' },
-          select: { id: true, deployedAt: true },
+      // FR-6.1a/c: the lifecycle is bound to the active numbered attempt.
+      if (report.state === ReportState.ACCEPTED && dto.targetState === ReportState.FIX_PROPOSED) {
+        const proposed = await tx.remediationRecord.findFirst({
+          where: { reportId: report.id, attemptNo: report.remediationAttemptNo, status: 'PROPOSED' },
+          select: { id: true },
         });
-        if (!deployedAttempt?.deployedAt || (dto.remediationRecordId && dto.remediationRecordId !== deployedAttempt.id)) {
-          throw new BadRequestException('A deployed remediation attempt is required before requesting researcher retest.');
+        if (!proposed) throw new BadRequestException('Propose a numbered remediation attempt before moving to FIX_PROPOSED.');
+      }
+      if (report.state === ReportState.FIX_PROPOSED && dto.targetState === ReportState.ACCEPTED) {
+        // Cancelling the proposal retires the open attempt; the next proposal is attempt N+1.
+        await tx.remediationRecord.updateMany({
+          where: { reportId: report.id, status: { in: ['PROPOSED', 'DEPLOYED'] } },
+          data: { status: 'SUPERSEDED' },
+        });
+      }
+      if (dto.targetState === ReportState.RETEST_PENDING) {
+        const deployedAttempt = dto.remediationRecordId
+          ? await tx.remediationRecord.findFirst({
+              where: { id: dto.remediationRecordId, reportId: report.id },
+              select: { id: true, attemptNo: true, status: true, deployedAt: true, deploymentEnv: true },
+            })
+          : null;
+        if (
+          !deployedAttempt ||
+          deployedAttempt.status !== 'DEPLOYED' ||
+          deployedAttempt.attemptNo !== report.remediationAttemptNo ||
+          !deployedAttempt.deployedAt ||
+          !deployedAttempt.deploymentEnv
+        ) {
+          throw new BadRequestException('Retest must be requested for the active attempt after its deployment is recorded (FR-6.1c).');
         }
         updateData.retestTimeoutDue = new Date(now.getTime() + FOURTEEN_DAYS_MS);
       }

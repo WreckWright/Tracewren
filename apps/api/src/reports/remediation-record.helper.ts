@@ -1,0 +1,162 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { ActorType, Prisma, RemediationStatus, ReportState } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import type { AuditService } from '../audit/audit.service.js';
+import { validateRemediationEvidence } from '../remediation.helper.js';
+
+/** FR-6.1b deployment environments. */
+export const DEPLOYMENT_ENVIRONMENTS = ['Staging', 'Pre-Production', 'Production'] as const;
+const OPEN_STATUSES: RemediationStatus[] = [RemediationStatus.PROPOSED, RemediationStatus.DEPLOYED];
+
+export interface RemediationWriteInput {
+  attemptNo?: number;
+  status?: string;
+  evidenceType?: string;
+  commitSha?: string;
+  targetBranch?: string;
+  configHash?: string;
+  configArtifactCiphertext?: string;
+  remediationNotesCiphertext?: string;
+  deploymentEnv?: string;
+  deployedVersion?: string;
+}
+
+interface ReportForRemediation {
+  id: string;
+  state: ReportState | string;
+  remediationAttemptNo: number;
+  organization: { slug: string };
+}
+
+/**
+ * FR-6.1 numbered remediation attempts, written and audited in the caller's tenant transaction.
+ *  - Step 1 (report ACCEPTED): creates attempt N+1 as PROPOSED; any earlier open attempt is SUPERSEDED.
+ *  - Step 2 (report FIX_PROPOSED): updates the active attempt's evidence, or records its deployment
+ *    (environment, version, deployed_at) as DEPLOYED.
+ * VERIFIED and FAILED come only from the audited retest closures, SUPERSEDED only from a new attempt or a
+ * cancelled proposal; finished attempts are never rewritten.
+ */
+export async function saveRemediationRecord(
+  tx: Prisma.TransactionClient,
+  audit: AuditService,
+  args: { report: ReportForRemediation; organizationId: string; actorUserId: string | null; body: RemediationWriteInput },
+) {
+  const { report, organizationId, actorUserId, body } = args;
+  const status = body.status ?? RemediationStatus.PROPOSED;
+  if (status !== RemediationStatus.PROPOSED && status !== RemediationStatus.DEPLOYED) {
+    throw new BadRequestException('Remediation status can only be PROPOSED or DEPLOYED; retests set VERIFIED or FAILED.');
+  }
+  const { evidenceType, configHash, configArtifactCiphertext } = validateRemediationEvidence(body);
+  const isCode = evidenceType === 'CODE_COMMIT';
+  const commitSha = isCode ? body.commitSha?.trim() || null : null;
+  if (commitSha && !/^[0-9a-f]{7,40}$/i.test(commitSha)) {
+    throw new BadRequestException('commitSha must be a 7 to 40 character hexadecimal git commit id.');
+  }
+
+  let attemptNo: number;
+  let action: string;
+  let record;
+  if (report.state === ReportState.ACCEPTED) {
+    if (status !== RemediationStatus.PROPOSED) {
+      throw new ConflictException('Propose the fix first; a deployment is recorded once the report is FIX_PROPOSED.');
+    }
+    attemptNo = report.remediationAttemptNo + 1;
+    if (body.attemptNo !== undefined && body.attemptNo !== attemptNo) {
+      throw new ConflictException(`The next remediation attempt is #${attemptNo}.`);
+    }
+    await tx.remediationRecord.updateMany({
+      where: { reportId: report.id, status: { in: OPEN_STATUSES } },
+      data: { status: RemediationStatus.SUPERSEDED },
+    });
+    record = await tx.remediationRecord.create({
+      data: {
+        reportId: report.id,
+        attemptNo,
+        status: RemediationStatus.PROPOSED,
+        evidenceType,
+        commitSha,
+        targetBranch: isCode ? body.targetBranch?.trim() || null : null,
+        configHash,
+        configArtifactCiphertext,
+        remediationNotesCiphertext: body.remediationNotesCiphertext || null,
+      },
+    });
+    await tx.report.update({ where: { id: report.id }, data: { remediationAttemptNo: attemptNo } });
+    action = 'REMEDIATION_PROPOSED';
+  } else if (report.state === ReportState.FIX_PROPOSED) {
+    attemptNo = report.remediationAttemptNo;
+    if (body.attemptNo !== undefined && body.attemptNo !== attemptNo) {
+      throw new ConflictException(`Only the active remediation attempt #${attemptNo} can be updated.`);
+    }
+    const active = await tx.remediationRecord.findUnique({ where: { reportId_attemptNo: { reportId: report.id, attemptNo } } });
+    if (!active || !OPEN_STATUSES.includes(active.status)) {
+      throw new ConflictException('The active remediation attempt is not open for changes.');
+    }
+    if (active.status === RemediationStatus.DEPLOYED && status === RemediationStatus.PROPOSED) {
+      throw new ConflictException('This attempt is already deployed; record the deployment again to change it.');
+    }
+    const deploying = status === RemediationStatus.DEPLOYED;
+    const deploymentEnv = body.deploymentEnv?.trim();
+    const deployedVersion = body.deployedVersion?.trim();
+    if (deploying) {
+      if (!deploymentEnv || !(DEPLOYMENT_ENVIRONMENTS as readonly string[]).includes(deploymentEnv)) {
+        throw new BadRequestException(`deploymentEnv must be one of ${DEPLOYMENT_ENVIRONMENTS.join(', ')} (FR-6.1b).`);
+      }
+      if (!deployedVersion) {
+        throw new BadRequestException('deployedVersion is required to record a deployment (FR-6.1b).');
+      }
+    }
+    // Omitting evidenceType keeps the attempt's existing evidence (e.g. recording the deployment of a config
+    // snapshot); naming it replaces the evidence, validated as above.
+    const evidence =
+      body.evidenceType === undefined && active.evidenceType !== 'CODE_COMMIT'
+        ? {
+            evidenceType: active.evidenceType,
+            commitSha: null,
+            targetBranch: null,
+            configHash: active.configHash,
+            configArtifactCiphertext: active.configArtifactCiphertext,
+          }
+        : {
+            evidenceType,
+            commitSha: isCode ? (commitSha ?? active.commitSha) : null,
+            targetBranch: isCode ? body.targetBranch?.trim() || active.targetBranch : null,
+            configHash: isCode ? null : configHash,
+            configArtifactCiphertext: isCode ? null : configArtifactCiphertext,
+          };
+    record = await tx.remediationRecord.update({
+      where: { id: active.id },
+      data: {
+        status,
+        ...evidence,
+        remediationNotesCiphertext: body.remediationNotesCiphertext || active.remediationNotesCiphertext,
+        ...(deploying ? { deploymentEnv, deployedVersion, deployedAt: new Date() } : {}),
+      },
+    });
+    action = deploying ? 'REMEDIATION_DEPLOYED' : 'REMEDIATION_UPDATED';
+  } else {
+    throw new ConflictException('Remediation can only be recorded while a report is ACCEPTED or FIX_PROPOSED (FR-6.1).');
+  }
+
+  await audit.appendEvent(
+    {
+      organizationId,
+      organizationSlug: report.organization.slug,
+      reportId: report.id,
+      actorType: ActorType.DEFENDER,
+      actorUserId,
+      action,
+      targetEntityType: 'REMEDIATION_RECORD',
+      targetEntityId: record.id,
+      remediationRecordId: record.id,
+      remediationAttemptNo: record.attemptNo,
+      deploymentEnv: record.deploymentEnv,
+      deployedVersion: record.deployedVersion,
+      evidencePayloadSha256: createHash('sha256')
+        .update(JSON.stringify({ evidenceType: record.evidenceType, commitSha: record.commitSha, configHash: record.configHash }))
+        .digest('hex'),
+    },
+    tx,
+  );
+  return record;
+}

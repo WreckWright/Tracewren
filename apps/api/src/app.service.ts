@@ -13,7 +13,7 @@ import { markQuotaPriority0, quotaCodeFromError } from './database/quota-errors.
 import { OperationalLabel, Prisma, ReportState } from '@prisma/client';
 import * as crypto from 'crypto';
 import { fetchPublicPrograms, fetchPublicProgramBySlug } from './public-programs.helper.js';
-import { validateRemediationEvidence } from './remediation.helper.js';
+import { saveRemediationRecord } from './reports/remediation-record.helper.js';
 import { extractOpenPgpV6KeyFingerprintsFromArmor, parseOpenPgpV6EncryptedMessage } from './crypto/openpgp-envelope.helper.js';
 import { AuditService } from './audit/audit.service.js';
 import { VerifyGithubCommitInput } from './crypto/github-verify.helper.js';
@@ -297,6 +297,11 @@ export class AppService {
             program: { select: { id: true, name: true, slug: true } },
             assignedDefender: { select: { id: true, fullName: true, email: true } },
             hunter: { select: { id: true, fullName: true, email: true } },
+            remediations: {
+              orderBy: { attemptNo: 'desc' },
+              take: 1,
+              select: { id: true, attemptNo: true, status: true, deploymentEnv: true, deployedVersion: true, commitSha: true },
+            },
           },
           orderBy: { createdAt: 'desc' },
         });
@@ -354,13 +359,16 @@ export class AppService {
             cvss: cvssNum,
             status,
             state: r.state,
-            bounty: severity === 'Critical' ? '$3,000' : severity === 'High' ? '$2,000' : severity === 'Medium' ? '$1,000' : '$400',
-            environment: 'Production',
-            version: 'v0.8.4',
+            stateVersion: r.stateVersion,
+            remediationAttemptNo: r.remediationAttemptNo,
+            retestTimeoutDue: r.retestTimeoutDue?.toISOString() ?? null,
+            latestRemediation: r.remediations?.[0] ?? null,
+            environment: r.remediations?.[0]?.deploymentEnv ?? null,
+            version: r.remediations?.[0]?.deployedVersion ?? null,
             assignedDefender: assignedName,
             assignedDefenderId: r.assignedDefenderId,
             assignedDefenderEmail: r.assignedDefender?.email,
-            targetAsset: r.assetScope || 'api.bugbountytracker.local',
+            targetAsset: r.assetScope,
             programSlug: r.program?.slug || 'security',
             reporter: r.reporterLabel
               ? r.reporterLabel
@@ -497,9 +505,12 @@ export class AppService {
             cvss: cvssVal,
             status: 'Under review',
             state: created.state,
-            bounty: body.severity === 'Critical' ? '$3,000' : body.severity === 'High' ? '$2,000' : body.severity === 'Medium' ? '$1,000' : '$400',
-            environment: 'Production',
-            version: 'v0.8.4',
+            stateVersion: created.stateVersion,
+            remediationAttemptNo: 0,
+            retestTimeoutDue: null,
+            latestRemediation: null,
+            environment: null,
+            version: null,
             assignedDefender: assignedName,
             assignedDefenderId: created.assignedDefenderId,
             assignedDefenderEmail: created.assignedDefender?.email,
@@ -892,56 +903,20 @@ export class AppService {
     }
   }
 
+  /** FR-6.1 remediation attempt write (propose, update evidence, record deployment), audited in the same tx. */
   async postRemediation(
     reportId: string,
     body: any,
     organizationId: string,
+    actorUserId: string | null = null,
   ): Promise<{ success: boolean; remediation: any }> {
     try {
       return await this.runWithTenant(organizationId, async (tx) => {
         const report = await this.findReportInTx(tx, reportId, organizationId);
-        if (!report) {
-          throw new NotFoundException(`Report ${reportId} not found.`);
-        }
-        const attemptNo = body.attemptNo || report.remediationAttemptNo + 1;
-        const { evidenceType, configHash, configArtifactCiphertext } = validateRemediationEvidence(body);
-        const record = await tx.remediationRecord.upsert({
-          where: { reportId_attemptNo: { reportId: report.id, attemptNo } },
-          create: {
-            reportId: report.id,
-            attemptNo,
-            status: body.status || 'PROPOSED',
-            evidenceType,
-            commitSha: evidenceType === 'CODE_COMMIT' ? (body.commitSha || null) : null,
-            targetBranch: evidenceType === 'CODE_COMMIT' ? (body.targetBranch || 'main') : null,
-            configHash,
-            configArtifactCiphertext,
-            remediationNotesCiphertext: body.remediationNotesCiphertext || null,
-            deploymentEnv: body.deploymentEnv || 'Production',
-            deployedVersion: body.deployedVersion || 'v0.8.4',
-            deployedAt: body.status === 'DEPLOYED' ? new Date() : null,
-          },
-          update: {
-            status: body.status || 'PROPOSED',
-            evidenceType,
-            commitSha: evidenceType === 'CODE_COMMIT' ? (body.commitSha || undefined) : null,
-            targetBranch: evidenceType === 'CODE_COMMIT' ? (body.targetBranch || undefined) : null,
-            configHash: evidenceType === 'CONFIG_INFRASTRUCTURE' ? configHash : undefined,
-            configArtifactCiphertext: evidenceType === 'CONFIG_INFRASTRUCTURE' ? configArtifactCiphertext : undefined,
-            remediationNotesCiphertext: body.remediationNotesCiphertext || undefined,
-            deploymentEnv: body.deploymentEnv || undefined,
-            deployedVersion: body.deployedVersion || undefined,
-            deployedAt: body.status === 'DEPLOYED' ? new Date() : undefined,
-          },
+        if (!report) throw new NotFoundException(`Report ${reportId} not found.`);
+        const record = await saveRemediationRecord(tx as unknown as Prisma.TransactionClient, this.auditService, {
+          report, organizationId, actorUserId, body,
         });
-
-        await tx.report.update({
-          where: { id: report.id },
-          data: {
-            remediationAttemptNo: attemptNo,
-          },
-        });
-
         return { success: true, remediation: record };
       });
     } catch (err: unknown) {

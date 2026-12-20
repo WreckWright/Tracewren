@@ -88,8 +88,9 @@ describe('AppController (all route delegations)', () => {
     await controller.getRemediation('rep-1', 'org-1');
     expect(appService.getRemediation).toHaveBeenCalledWith('rep-1', 'org-1');
 
-    await controller.postRemediation('rep-1', 'org-1', { status: 'DEPLOYED' });
-    expect(appService.postRemediation).toHaveBeenCalledWith('rep-1', { status: 'DEPLOYED' }, 'org-1');
+    await controller.postRemediation('rep-1', 'org-1', 'user-1', { status: 'DEPLOYED' });
+    // The acting user comes from the session for the audit row, never from the body.
+    expect(appService.postRemediation).toHaveBeenCalledWith('rep-1', { status: 'DEPLOYED' }, 'org-1', 'user-1');
 
     await controller.getOrgGithub('org-1', 'user-1');
     expect(appService.getOrgGithub).toHaveBeenCalledWith('org-1', 'user-1');

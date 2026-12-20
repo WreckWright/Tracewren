@@ -144,8 +144,9 @@ export class PostRemediationDto {
   @IsNumber()
   attemptNo?: number;
 
+  // FR-6.1: VERIFIED / FAILED come only from audited retest closures, SUPERSEDED only from the lifecycle.
   @IsOptional()
-  @IsString()
+  @IsIn(['PROPOSED', 'DEPLOYED'])
   status?: string;
 
   @IsOptional()

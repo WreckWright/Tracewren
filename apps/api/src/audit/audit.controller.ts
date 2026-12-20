@@ -1,4 +1,4 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { AuditService } from './audit.service.js';
 import { Public } from '../auth/decorators/public.decorator.js';
 import { SessionAuthGuard } from '../auth/guards/session-auth.guard.js';
@@ -22,10 +22,15 @@ export class AuditController {
   async listEvents(
     @CurrentOrganization('id') orgId: string,
     @Query('limit') limit?: string,
+    @Query('reportId') reportId?: string,
   ) {
     const parsed = limit ? parseInt(limit, 10) : 50;
     const clamped = Number.isNaN(parsed) ? 50 : Math.min(Math.max(parsed, 1), 100);
-    return this.auditService.listAuditEvents(orgId, clamped);
+    if (reportId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reportId)) {
+      throw new BadRequestException('reportId must be a report UUID.');
+    }
+    // The organization filter stays: another tenant's report id simply returns no rows (FORCE RLS as well).
+    return this.auditService.listAuditEvents(orgId, clamped, reportId);
   }
 
   /** Authenticated Tenant Endpoint (SCR-12): Verifies hash-chain continuity and Ed25519 signatures. */
