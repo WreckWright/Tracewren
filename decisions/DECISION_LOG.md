@@ -110,6 +110,18 @@
     - The cron route is exempt from the PostgreSQL-backed throttler, because Section 2.6 requires the HMAC check before any database work.
   - **Consequences**: A tenant transaction that fails (lock timeout, crash) leaves its reports untouched and they are listed again on the next run; `has_more_deadline_backlog` stays true so the workflow chains a follow-up. Deadline work adds per-tenant transactions inside the 8-second batch window; the 11 s R2 cutoff and 4 s Phase 3 headroom are unchanged.
 
+- **DEC-029 [CONFIRMED-PENDING-AUDIT] SRS closure slice (worktree #25, 2026-12-21): mechanisms and recorded deviations**
+  - **Context**: Report 09 (2026-12-20) listed open items for the core loop, quotas, CSP, sanitizer, scheduling and traceability. These choices were made while closing them; each still needs cross-CLI audit and Taha's approval.
+  - **CSP (NFR-05)**: per-request nonce CSP from `apps/web/src/proxy.ts` (`lib/csp.ts` builds the SRS policy). A nonce requires dynamic rendering, so `cacheComponents` / partial prefetching are switched off. Trade-off: no static page cache.
+  - **Route contract**: the browser calls `/api/v1/reports/:id` and `PATCH /api/v1/reports/:id/state`; the API previously served only `/api/reports/...`, so every workspace transition returned 404. `reports-v1.controller.ts` adds the v1 routes with the same guards.
+  - **Quotas (FR-8.4 / NFR-06)**: DB usage is metered in PostgreSQL by an AFTER-row trigger (`fn_enforce_tenant_db_quota`), with an intake bucket (95% new-intake cap, 100% intake cap) and a security-reserve bucket (Priority-0 only above quota minus 300 KiB, read-only lock at quota). R2 usage is charged at upload reservation (cluster ceiling, then tenant quota). Errors are prefixed `BBT_QUOTA:` and mapped to 413/507/503.
+  - **Capacity pause (deviation in mechanism, not behaviour)**: `fn_process_researcher_response_or_pause` is implemented in Node as a SAVEPOINT around the researcher write; on a quota refusal it rolls back to the savepoint and sets the pause columns under the `CAPACITY_DEADLINE_PAUSE` exemption. Resumption is `fn_cron_resume_capacity_pauses` in the hourly cron.
+  - **Outbox delivery**: the hourly cron delivers pending notification outbox rows per tenant after the deadline batches; the manual dispatch route stays role-gated.
+  - **Remediation lifecycle (FR-6.1)**: remediation writes are state-bound and audited (`REMEDIATION_PROPOSED/UPDATED/DEPLOYED`). VERIFIED/FAILED come only from retest closures and SUPERSEDED only from a new proposal or cancellation. The server stamps `deployed_at`; the browser no longer submits a timestamp.
+  - **Removed, not in the SRS**: OAuth buttons (no OAuth routes exist); invented bounty amounts, environment/version placeholders and a fixed activity feed in the workspace. The activity tab reads the report's audit events (`GET /api/v1/audit/events?reportId=`).
+  - **Re-wrap (FR-3.8)**: re-wrap must replace every ciphertext the report holds (including rejection reason, risk rationale and retest evidence notes) or nothing is written.
+  - **Still open, not decided here**: the browser flow that performs a re-wrap after offboarding (the endpoint and helper exist; no UI calls them), the manual `POST v1/reports/:id/capacity-pause` toggle, the hunter discussion path outside the pause wrapper, physical `disk_full` (53100) mapping, and the "no CVSS uses Low band" assumption from DEC-028.
+
 ---
 
 ## 2. Proposed Decisions (`[PROPOSED]`)
