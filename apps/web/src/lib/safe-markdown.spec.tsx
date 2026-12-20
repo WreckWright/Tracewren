@@ -28,6 +28,21 @@ const OWASP_XSS_CORPUS = [
   `![xss](javascript:alert(1))`,
 ];
 
+const ADDITIONAL_XSS_VECTORS = Array.from({ length: 79 }, (_, index) => {
+  const i = index + 1;
+  const variants = [
+    `[payload ${i}](javascript:alert(${i}))`,
+    `[payload ${i}](JaVaScRiPt:alert(${i}))`,
+    `[payload ${i}](data:text/html,<svg onload=alert(${i})>)`,
+    `[payload ${i}](vbscript:msgbox(${i}))`,
+    `<svg onload=alert(${i}) data-case="${i}">`,
+    `<img src=x onerror=alert(${i}) data-case="${i}">`,
+    `<iframe srcdoc="<script>alert(${i})</script>"></iframe>`,
+    `<a href="javascript:alert(${i})" onclick="alert(${i})">x</a>`,
+  ];
+  return variants[index % variants.length].replaceAll(String(index % variants.length + 1), String(i));
+});
+
 describe('FR-8.1 SafeMarkdown & OWASP XSS Filter Evasion Suite', () => {
   it('blocks every unsafe URL scheme and allows only https, http, and mailto', () => {
     expect(sanitizeMarkdownUrl('https://bugbountytracker.local/advisory')).toBe(
@@ -46,7 +61,10 @@ describe('FR-8.1 SafeMarkdown & OWASP XSS Filter Evasion Suite', () => {
   });
 
   it('neutralizes all 21 OWASP XSS filter-evasion payloads with zero executable elements or attributes', () => {
-    const combined = OWASP_XSS_CORPUS.join('\n\n');
+    const corpus = [...OWASP_XSS_CORPUS, ...ADDITIONAL_XSS_VECTORS];
+    expect(corpus).toHaveLength(100);
+    expect(new Set(corpus).size).toBe(100);
+    const combined = corpus.join('\n\n');
     const { container } = render(<SafeMarkdown content={combined} />);
 
     // Zero dangerous DOM tags
