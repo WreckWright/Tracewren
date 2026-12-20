@@ -420,6 +420,7 @@ model UploadReservation {
   status               UploadReservationStatus @default(RESERVED)
   claimId              String?                 @map("claim_id") @db.Uuid // 2-min lease for 3-phase cron
   claimExpiresAt       DateTime?               @map("claim_expires_at") @db.Timestamptz(3)
+  deletedAt            DateTime?               @map("deleted_at") @db.Timestamptz(3) // FR-5.4 Phase 3
   expiresAt            DateTime                @map("expires_at") @db.Timestamptz(3)
   createdAt            DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
 
@@ -498,14 +499,16 @@ model Report {
   remediationAttemptNo      Int            @default(0) @map("remediation_attempt_no")
 
   // Concurrency, SLA & Capacity Pause
-  capacityDeadlinePaused Boolean   @default(false) @map("capacity_deadline_paused")
-  capacityPausedAt       DateTime? @map("capacity_paused_at") @db.Timestamptz(3)
-  slaTriageDue           DateTime? @map("sla_triage_due") @db.Timestamptz(3)
-  slaRemediationDue      DateTime? @map("sla_remediation_due") @db.Timestamptz(3)
-  infoTimeoutDue         DateTime? @map("info_timeout_due") @db.Timestamptz(3)
-  retestTimeoutDue       DateTime? @map("retest_timeout_due") @db.Timestamptz(3)
-  lastAuditSeqNo         BigInt    @default(1) @map("last_audit_seq_no")
-  lastReportChainHash    String?   @map("last_report_chain_hash")
+  capacityDeadlinePaused  Boolean   @default(false) @map("capacity_deadline_paused")
+  capacityPausedAt        DateTime? @map("capacity_paused_at") @db.Timestamptz(3)
+  slaTriageDue            DateTime? @map("sla_triage_due") @db.Timestamptz(3)
+  slaRemediationDue       DateTime? @map("sla_remediation_due") @db.Timestamptz(3)
+  infoTimeoutDue          DateTime? @map("info_timeout_due") @db.Timestamptz(3)
+  retestTimeoutDue        DateTime? @map("retest_timeout_due") @db.Timestamptz(3)
+  slaTriageAlertedAt      DateTime? @map("sla_triage_alerted_at") @db.Timestamptz(3) // FR-5.4: alert once per breach
+  slaRemediationAlertedAt DateTime? @map("sla_remediation_alerted_at") @db.Timestamptz(3)
+  lastAuditSeqNo          BigInt    @default(1) @map("last_audit_seq_no")
+  lastReportChainHash     String?   @map("last_report_chain_hash")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
