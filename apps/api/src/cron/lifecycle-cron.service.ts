@@ -42,6 +42,7 @@ export interface LifecycleRunSummary {
   purged_nonces: number;
   deadlines_applied: number;
   deadline_tenant_failures: number;
+  capacity_pauses_resumed: number;
   r2_deleted: number;
   r2_failed: number;
   r2_finalize_failures: number;
@@ -74,6 +75,7 @@ export class LifecycleCronService {
       purged_nonces: 0,
       deadlines_applied: 0,
       deadline_tenant_failures: 0,
+      capacity_pauses_resumed: 0,
       r2_deleted: 0,
       r2_failed: 0,
       r2_finalize_failures: 0,
@@ -82,6 +84,9 @@ export class LifecycleCronService {
       has_more_r2_backlog: false,
       has_more_purge_backlog: false,
     };
+
+    // FR-8.4: resume capacity-paused deadlines for tenants that have room again, before evaluating deadlines.
+    summary.capacity_pauses_resumed = await this.resumeCapacityPauses(nowFn());
 
     // Failure-driven backlog is sticky across batches: rows a failed batch left behind (still overdue,
     // or DELETING under an unexpired lease) are invisible to the next batch's Phase 1 but still pending.
@@ -128,6 +133,21 @@ export class LifecycleCronService {
     summary.has_more_backlog =
       summary.has_more_deadline_backlog || summary.has_more_r2_backlog || summary.has_more_purge_backlog;
     return summary;
+  }
+
+  private async resumeCapacityPauses(now: Date): Promise<number> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await this.setLocalTimeouts(tx);
+        const rows = await tx.$queryRaw<Array<{ resumed: number }>>`
+          SELECT bbt_core.fn_cron_resume_capacity_pauses(${now}::timestamptz, ${PURGE_LIMIT}::int) AS resumed`;
+        return Number(rows[0]?.resumed ?? 0);
+      }, TX_OPTIONS);
+    } catch (err) {
+      // Non-fatal: paused reports stay paused (the safe direction) and the next run retries.
+      this.logger.warn(`Capacity pause resume failed: ${err instanceof Error ? err.message : String(err)}`);
+      return 0;
+    }
   }
 
   private async phase1(now: Date): Promise<Phase1Result> {

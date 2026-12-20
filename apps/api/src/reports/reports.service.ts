@@ -11,6 +11,7 @@ import {
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../database/prisma.service.js';
 import { markQuotaPriority0 } from '../database/quota-errors.js';
+import { CapacityDeadlinePausedException, runResearcherResponseOrPause } from '../database/capacity-pause.js';
 import { CvssService } from '../cvss/cvss.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { SubmitReportDto } from './dto/submit-report.dto.js';
@@ -483,7 +484,7 @@ export class ReportsService {
     dto: TransitionReportStateDto,
   ) {
     this.requireAudit();
-    return this.runWithTenant(organizationId, async (tx) => {
+    const outcome = await this.runWithTenant(organizationId, async (tx) => {
       const report = await tx.report.findFirst({
         where: { id: reportId, organizationId },
         include: { recipients: { where: { userId: actor.userId } } },
@@ -509,6 +510,11 @@ export class ReportsService {
           `Report stateVersion mismatch: expected ${dto.expectedStateVersion}, current is ${report.stateVersion}.`,
         );
       }
+
+      // FR-8.4: when the submitting researcher answers a report that is waiting on them and a quota refuses
+      // the write, the deadline is paused (and committed) instead of the response being silently lost.
+      const pauseState = report.hunterId === actor.userId ? report.state : 'NOT_WAITING_ON_RESEARCHER';
+      return runResearcherResponseOrPause(tx, { organizationId, reportId: report.id, reportState: pauseState }, async () => {
 
       const now = new Date();
       const { action } = validateReportTransition({
@@ -684,7 +690,10 @@ export class ReportsService {
         stateVersion: nextVersion,
         action,
       };
+      });
     });
+    if (outcome.paused) throw new CapacityDeadlinePausedException(outcome.code);
+    return outcome.value;
   }
 
   /**

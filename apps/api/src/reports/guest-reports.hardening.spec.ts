@@ -70,6 +70,12 @@ describe('GuestReportsService hardening (FR-1.6f lock order, active remediation,
         }
         throw new Error(`unexpected tx SQL: ${sql}`);
       }),
+      // FR-8.4: Priority-0 marker and the researcher-response savepoint (not part of the lock order).
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join('');
+        if (sql.includes('SAVEPOINT')) order.push(sql.trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase());
+        return 1;
+      }),
       guestMutationNonce: { findUnique: rec('nonce:check', null), create: rec('nonce:insert', {}) },
       report: {
         findFirst: rec('report:read', {
@@ -143,11 +149,14 @@ describe('GuestReportsService hardening (FR-1.6f lock order, active remediation,
       'lock:reports',
       'nonce:check',
       'report:read',
+      // FR-8.4: the retest write runs in a savepoint so a quota refusal can pause the deadline instead.
+      'savepoint bbt_researcher_response',
       'remediation:read',
       'evidence:insert',
       'report:update',
       'audit:append',
       'nonce:insert',
+      'release savepoint',
     ]);
     // The only root-client query is the non-locking SECURITY DEFINER context lookup.
     expect(h.root.$queryRaw).toHaveBeenCalledTimes(1);

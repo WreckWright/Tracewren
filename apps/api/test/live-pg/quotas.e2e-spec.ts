@@ -10,6 +10,7 @@ import request from 'supertest';
 import * as argon2 from 'argon2';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module.js';
+import { runResearcherResponseOrPause } from '../../src/database/capacity-pause.js';
 
 const APP_URL = process.env.LIVE_PG_APP_URL || '';
 const SUPER_URL = process.env.LIVE_PG_SUPER_URL || '';
@@ -206,5 +207,39 @@ describe('Live FR-8.4 tenant and cluster quotas (runtime role, FORCE RLS)', () =
     expect(intakeFull.body.error_code).toBe('NEW_REPORT_INTAKE_QUOTA_EXCEEDED');
     expect((await usage()).r2UsedBytes).toBe(0n);
     await setUsage({ dbIntakeBytesUsed: 0n });
+  });
+
+  it('pauses the deadline instead of losing it when a waiting researcher is over quota, then the cron resumes it', async () => {
+    const due = new Date(Date.now() + 2 * 3_600_000); // 2 hours left on the clarification clock
+    await superDb.report.update({ where: { id: REPORT }, data: { state: 'NEED_MORE_INFO', infoTimeoutDue: due, capacityDeadlinePaused: false, capacityPausedAt: null } });
+    const { dbIntakeQuotaBytes } = await usage();
+    await setUsage({ dbIntakeBytesUsed: dbIntakeQuotaBytes - 10n, dbReserveBytesUsed: 0n });
+    const repliesBefore = await superDb.discussionMessage.count({ where: { reportId: REPORT } });
+
+    const outcome = await asTenant((tx) =>
+      runResearcherResponseOrPause(tx, { organizationId: ORG, reportId: REPORT, reportState: 'NEED_MORE_INFO' }, () => researcherReply(tx)),
+    );
+    expect(outcome).toEqual({ paused: true, code: 'TENANT_INTAKE_QUOTA_EXCEEDED' });
+    const paused = await superDb.report.findUniqueOrThrow({ where: { id: REPORT } });
+    expect(paused.capacityDeadlinePaused).toBe(true); // committed with the outer transaction
+    expect(paused.capacityPausedAt).not.toBeNull();
+    expect(await superDb.discussionMessage.count({ where: { reportId: REPORT } })).toBe(repliesBefore); // reply rolled back
+
+    // A report not waiting on the researcher is refused normally, without a pause.
+    await expect(
+      asTenant((tx) => runResearcherResponseOrPause(tx, { organizationId: ORG, reportId: REPORT, reportState: 'TRIAGING' }, () => researcherReply(tx))),
+    ).rejects.toThrow(/TENANT_INTAKE_QUOTA_EXCEEDED/);
+
+    // Still full: the cron leaves it paused. Below 95%: it resumes with at least 7 days on the clock.
+    const resume = () =>
+      runtimeDb.$queryRaw<Array<{ n: number }>>`SELECT bbt_core.fn_cron_resume_capacity_pauses(now(), 200) AS n`;
+    await resume();
+    expect((await superDb.report.findUniqueOrThrow({ where: { id: REPORT } })).capacityDeadlinePaused).toBe(true);
+    await setUsage({ dbIntakeBytesUsed: 0n });
+    expect(Number((await resume())[0].n)).toBeGreaterThanOrEqual(1);
+    const resumed = await superDb.report.findUniqueOrThrow({ where: { id: REPORT } });
+    expect(resumed.capacityDeadlinePaused).toBe(false);
+    expect(resumed.capacityPausedAt).toBeNull();
+    expect(resumed.infoTimeoutDue!.getTime()).toBeGreaterThanOrEqual(Date.now() + 7 * 86_400_000 - 60_000);
   });
 });

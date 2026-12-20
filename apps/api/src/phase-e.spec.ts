@@ -169,7 +169,7 @@ describe('Phase E — Guest Post-Submission Actions (FR-1.2b, FR-1.6e–f) & 7 C
     // Valid POST_COMMENT succeeds, appends atomic audit event, and stores nonce
     const res1 = await svc.mutateGuestReport(REPORT_ID, RAW_TOKEN, validSig, commentDto);
     expect(res1.success).toBe(true);
-    expect(res1.message.id).toBe('msg-1');
+    expect((res1.message as { id: string }).id).toBe('msg-1');
     expect(auditSpy.appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'GUEST_COMMENT_POSTED', reportId: REPORT_ID }),
       prisma,

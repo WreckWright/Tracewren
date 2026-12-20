@@ -11,6 +11,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ActorType, Prisma, ReportState } from '@prisma/client';
 import { PrismaService } from '../database/prisma.service.js';
 import { markQuotaPriority0 } from '../database/quota-errors.js';
+import { CapacityDeadlinePausedException, runResearcherResponseOrPause, type ResearcherResponseOutcome } from '../database/capacity-pause.js';
 import { AuditService } from '../audit/audit.service.js';
 import {
   encryptGuestCredentialsToPublicKey,
@@ -233,7 +234,7 @@ export class GuestReportsService {
 
     // 3. Atomic tenant-scoped canonical lock order (organizations -> reports), nonce idempotency, mutation & audit
     this.requireAudit();
-    return this.runWithTenant(ctx.organization_id, async (tx) => {
+    const outcome = await this.runWithTenant(ctx.organization_id, async (tx): Promise<ResearcherResponseOutcome<Record<string, unknown>>> => {
       const locked = await this.acquireCanonicalReportLocks(tx, ctx.organization_id, reportId);
       // Re-check the bearer token against the LOCKED row, before the nonce replay check: a rotation that
       // committed while this request waited for the lock has revoked the token checked earlier (audit 107 F1).
@@ -250,7 +251,7 @@ export class GuestReportsService {
           existingNonce.requestDigestSha256 === verified.requestSha256 &&
           existingNonce.responseBodyJson
         ) {
-          return JSON.parse(existingNonce.responseBodyJson);
+          return { paused: false, value: JSON.parse(existingNonce.responseBodyJson) as Record<string, unknown> };
         }
         throw new ConflictException('GUEST_NONCE_REPLAY_MISMATCH: Nonce has already been consumed.');
       }
@@ -263,6 +264,13 @@ export class GuestReportsService {
         throw new ConflictException(`Stale stateVersion: expected ${report.stateVersion}, got ${dto.stateVersion}.`);
       }
 
+      // SRS Section 2.6 Priority-0 allowlist: clarification replies, withdrawals and retest attestations.
+      if (dto.action !== 'POST_COMMENT' || report.state === ReportState.NEED_MORE_INFO) {
+        await markQuotaPriority0(tx);
+      }
+
+      // FR-8.4: a quota rejection while the report waits on the researcher pauses its deadline instead.
+      return runResearcherResponseOrPause(tx, { organizationId: ctx.organization_id, reportId, reportState: report.state }, async () => {
       let responsePayload: Record<string, unknown>;
       let auditAction: string;
       let fromState: string | null = report.state;
@@ -383,7 +391,10 @@ export class GuestReportsService {
       });
 
       return responsePayload;
+      });
     });
+    if (outcome.paused) throw new CapacityDeadlinePausedException(outcome.code);
+    return outcome.value;
   }
 
   /**
