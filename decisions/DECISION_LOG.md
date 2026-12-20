@@ -101,6 +101,14 @@
     - Hosting is not finalized: CI builds a Docker image (`deploy.yml`, GHCR), Neon and Cloudflare R2 are still the intended managed services, and all database verification so far runs on a disposable local PostgreSQL 16 (`apps/api/test/live-pg/run-live-pg.sh`).
     - CI currently skips the test step (`deploy.yml`: "Skip tests (no tests configured)") although 329 API and 43 web tests exist locally; wiring them into CI is open work.
     - `architecture/HIGH_LEVEL_ARCHITECTURE.md` Revision 1.3 and `requirements/WBS.md` statuses are updated to this as-built state.
+- **DEC-028 (ADR-016)**: **Lifecycle Scheduler Closes Overdue Reports in the API, Not in SQL** *(confirmed by Taha Asadullah, 2026-12-20; amends SRS FR-5.4 Phase 1 and Section 2.6)*:
+  - **Conflict**: FR-5.4 has `fn_cron_evaluate_overdue_deadlines` transition overdue reports itself. Every report state change must commit with its audit row in the same transaction (FR-8.5), and each audit row carries an Ed25519 checkpoint signature from a key that exists only in the API process (`AUDIT_CHECKPOINT_*`). SQL cannot produce that signature, so a database-side transition would either skip the audit row or write it later and non-atomically.
+  - **Decision**: Phase 1 keeps the advisory lock (`889001`), the bounded session/nonce purges and the reservation claim-lease exactly as specified, but only **lists** overdue reports (`deadlines: [{report_id, organization_id}]`, at most 50, plus `has_more_deadline_backlog`). The API then runs one transaction per organization that locks `organizations -> reports (ORDER BY id)`, re-checks each condition under the lock and applies the change together with its signed audit row and outbox entry. Phase 2 and Phase 3 are unchanged.
+  - **Also decided in this slice**:
+    - SLA breach alerts fire once per target: new columns `reports.sla_triage_alerted_at` / `sla_remediation_alerted_at`. `sla_triage_due` is set at submission and `sla_remediation_due` at first acceptance from the FR-5.4 targets; a report without a usable CVSS score uses the Low band (longest window). That fallback is an assumption for Taha to confirm.
+    - The human-triggered `POST /api/v1/sla/run-sweeps` route is removed: Table 2.2 permits deadline evaluation to the cron only.
+    - The cron route is exempt from the PostgreSQL-backed throttler, because Section 2.6 requires the HMAC check before any database work.
+  - **Consequences**: A tenant transaction that fails (lock timeout, crash) leaves its reports untouched and they are listed again on the next run; `has_more_deadline_backlog` stays true so the workflow chains a follow-up. Deadline work adds per-tenant transactions inside the 8-second batch window; the 11 s R2 cutoff and 4 s Phase 3 headroom are unchanged.
 
 ---
 

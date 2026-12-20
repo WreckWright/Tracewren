@@ -48,7 +48,7 @@ Revision 1.2 described the target design. This section records what the codebase
 | Rate limiting | Shared PostgreSQL store | `@nestjs/throttler` with a PostgreSQL-backed storage (`PgThrottlerStorage`, migration `20261220060000`); limits match FR-8.3 |
 | Attachments | Cloudflare R2 presigned PUT/GET | Not built (FR-3.5b) |
 | Mail | Resend API | nodemailer; only invitation mail goes through the outbox |
-| Scheduled jobs | Hourly HMAC cron worker | Not built (FR-5.4) |
+| Scheduled jobs | Hourly HMAC cron worker | Built, awaiting audit: `POST /api/cron/lifecycle-evaluate` (HMAC, 3-phase claim-lease) triggered by `lifecycle-cron.yml`; overdue reports are closed in the API, not SQL (DEC-028) |
 | CI / hosting | Vercel + GitHub Actions | GitHub Actions builds a Docker image (GHCR); the test step is currently skipped; hosting not finalized |
 
 ### 0.2 As-built topology
@@ -84,7 +84,8 @@ PostgreSQL 16, schema bbt_core
 | Defender triage desk, threads, fix/retest UI (FR-5.1, 5.2, 6.1, 6.2) | Workspace reads the API and decrypts reports in the browser (awaiting audit) | `ReportDecryptPanel`; end-to-end smoke test of fix/retest still pending |
 | Markdown sanitization (FR-8.1), CSP (NFR-05) | Sanitizer implemented (`SafeMarkdown`, awaiting audit); CSP not built | |
 | security.txt signing/verification (FR-2.1, 2.2, 2.3) | Implemented, awaiting audit: owner signs in the browser, API verifies against the registered key and serves only valid manifests; researchers verify in their own browser | `src/security-txt/`, `lib/security-txt.ts`; live suite `test/live-pg/security-txt.e2e-spec.ts`. Acknowledgments points to `/programs/<slug>#acknowledgments`; researcher credits are not recorded yet |
-| Attachments (FR-3.5b/c), offboarding and key re-wrap (FR-3.8), SLA jobs (FR-5.4) | Not built | Assigned as next slices |
+| Hourly lifecycle scheduler (FR-5.4, FR-7.5 timeouts) | Implemented, awaiting audit | `src/cron/`, migration `20261220090000`, live suite `test/live-pg/lifecycle-cron.e2e-spec.ts`. Notification outbox dispatch is still an admin-triggered endpoint |
+| Attachments (FR-3.5b/c), offboarding and key re-wrap (FR-3.8) | Implemented, awaiting audit (committed from handoff #117) | |
 | Quotas (FR-8.4), closure export (FR-7.7, P2) | Not built | |
 
 ### 0.4 Verification baseline
@@ -202,7 +203,7 @@ The structural relationship, protocols, and security boundaries across the three
 | **Database Queries & Pools** | Tier 2 (NestJS API; Next.js API in Rev 1.2) | Tier 3 (Neon DB) | TLS 1.3 TCP (Port 6543)| Prisma ORM 6.19 (as built; 5.x in Rev 1.2) connection via PgBouncer as unprivileged `bbt_app` role; queries execute within parameterized SQL transactions. |
 | **Commit Attestation Query** | Tier 2 (NestJS API; Next.js API in Rev 1.2) | External (GitHub API)| HTTPS (TLS 1.3) | GitHub App / PAT Bearer token; queries `GET /repos/{owner}/{repo}/compare/{branch}...{sha}` to confirm commit existence and branch ancestry. |
 | **Transactional Email Alerts**| Tier 2 (NestJS API; Next.js API in Rev 1.2) | External (Resend API)| HTTPS (TLS 1.3) | Resend API Bearer Token; dispatches JSON containing Class A metadata only (zero vulnerability body). |
-| **Hourly Cron Invocation** | External (GitHub GHA)| Tier 2 (NestJS API; Next.js API in Rev 1.2) | HTTPS (TLS 1.3) | HTTP `POST /api/v1/internal/cron/sla-check` with `X-Cron-Timestamp` and `X-Cron-Signature: sha256=<64-hex-hmac>` (`FR-5.4`). |
+| **Hourly Cron Invocation** | External (GitHub GHA)| Tier 2 (NestJS API; Next.js API in Rev 1.2) | HTTPS (TLS 1.3) | HTTP `POST /api/cron/lifecycle-evaluate` with `X-Cron-Timestamp` and `X-Cron-Signature: sha256=<64-hex-hmac>` (`FR-5.4`). |
 
 ---
 
@@ -231,7 +232,7 @@ The Level 0 Context Diagram models BugBountyTrack as a unified central process (
    - *Inflows to Storage*: Direct streaming encrypted binary ciphertext uploads (`PUT`) via presigned URLs issued to researchers.
    - *Outflows to System / Browser*: Direct streaming encrypted binary ciphertext downloads (`GET`) via presigned URLs issued to authorized defenders; attachment storage health and lease reclamation confirmations.
 6. **E6: Scheduled Job Runner (GitHub Actions Automation)**
-   - *Inflows to System*: Scheduled hourly HTTP `POST /api/v1/internal/cron/sla-check` triggers authenticated via HMAC-SHA256 request signatures (`X-Cron-Signature: sha256=<64-hex-hmac>`) initiating claim-lease cleanup, overdue clarification timeouts, and storage reclamation (`FR-5.4`).
+   - *Inflows to System*: Scheduled hourly HTTP `POST /api/cron/lifecycle-evaluate` triggers authenticated via HMAC-SHA256 request signatures (`X-Cron-Signature: sha256=<64-hex-hmac>`) initiating claim-lease cleanup, overdue clarification timeouts, and storage reclamation (`FR-5.4`).
    - *Outflows to Scheduler*: Structured JSON execution summary containing processed count, reclaimed bytes, and backlog status (`has_more_backlog`).
 
 ---
