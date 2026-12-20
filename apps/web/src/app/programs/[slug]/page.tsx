@@ -26,6 +26,7 @@ import { Footer } from "@/components/layout/Footer";
 import { ShieldIcon, CheckIcon, LockIcon } from "@/components/workspace/icons";
 import { TurnstileWidget } from "@/components/intake/TurnstileWidget";
 import { SecurityTxtVerificationCard } from "@/components/programs/SecurityTxtVerificationCard";
+import { ProgramAcknowledgments } from "@/components/programs/ProgramAcknowledgments";
 import {
   createGuestRecoveryPackage,
   decryptGuestCredentialsArmored,
@@ -401,6 +402,7 @@ function PublicProgramSubmissionContent() {
                   </Stack>
                 </Card>
                 <SecurityTxtVerificationCard slug={program.slug} />
+                <ProgramAcknowledgments organizationName={program.organization?.name || program.slug} />
               </Grid.Col>
 
               {/* Right Column: Encrypted Guest Vulnerability Intake Form */}

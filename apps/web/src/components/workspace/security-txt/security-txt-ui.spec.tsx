@@ -4,6 +4,7 @@ import { renderWithMantine } from "@/test-utils";
 import { ProgramSecurityTxtPanel } from "./ProgramSecurityTxtPanel";
 import { SecurityTxtSignModal } from "./SecurityTxtSignModal";
 import { SecurityTxtVerificationCard } from "@/components/programs/SecurityTxtVerificationCard";
+import { ProgramAcknowledgments } from "@/components/programs/ProgramAcknowledgments";
 
 const signMock = vi.fn();
 const verifyMock = vi.fn();
@@ -165,5 +166,14 @@ describe("SecurityTxtVerificationCard (public program page)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Verify in my browser/ }));
     expect(await screen.findByText("Verification failed")).toBeInTheDocument();
     expect(screen.getByText("Signed digest did not match")).toBeInTheDocument();
+  });
+});
+
+describe("ProgramAcknowledgments (security.txt Acknowledgments target)", () => {
+  it("renders the #acknowledgments anchor with an honest empty state", () => {
+    renderWithMantine(<ProgramAcknowledgments organizationName="Acme" />);
+    const section = screen.getByTestId("program-acknowledgments");
+    expect(section).toHaveAttribute("id", "acknowledgments");
+    expect(section).toHaveTextContent("No one has been listed yet.");
   });
 });

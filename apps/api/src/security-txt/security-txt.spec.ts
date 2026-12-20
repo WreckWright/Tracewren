@@ -85,6 +85,7 @@ describe('security.txt manifest builder (FR-2.1)', () => {
         'Expires: 2027-06-01T00:00:00.000Z',
         'Encryption: https://bbt.example/api/v1/programs/acme/pgp-key.asc',
         'Policy: https://bbt.example/programs/acme',
+        'Acknowledgments: https://bbt.example/programs/acme#acknowledgments',
         'Preferred-Languages: en',
         'Canonical: https://bbt.example/api/v1/programs/acme/security.txt',
         '',

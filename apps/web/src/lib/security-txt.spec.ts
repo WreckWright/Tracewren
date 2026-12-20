@@ -17,6 +17,7 @@ function manifest(expires: Date, canonical = CANONICAL): string {
     `Expires: ${expires.toISOString()}`,
     "Encryption: https://bbt.example/api/v1/programs/acme/pgp-key.asc",
     "Policy: https://bbt.example/programs/acme",
+    "Acknowledgments: https://bbt.example/programs/acme#acknowledgments",
     "Preferred-Languages: en",
     `Canonical: ${canonical}`,
     "",

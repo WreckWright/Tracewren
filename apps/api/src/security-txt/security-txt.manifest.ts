@@ -75,6 +75,7 @@ export function buildSecurityTxtManifest(params: { baseUrl: string; slug: string
     `Expires: ${params.expiresAt.toISOString()}`,
     `Encryption: ${apiUrl}/pgp-key.asc`,
     `Policy: ${programUrl}`,
+    `Acknowledgments: ${programUrl}#acknowledgments`,
     'Preferred-Languages: en',
     `Canonical: ${apiUrl}/security.txt`,
     '',

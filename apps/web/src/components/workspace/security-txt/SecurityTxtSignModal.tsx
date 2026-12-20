@@ -203,4 +203,3 @@ export function SecurityTxtSignModal({ opened, onClose, orgId, programId, progra
     </Modal>
   );
 }
-
