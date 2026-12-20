@@ -113,13 +113,28 @@ describe('AuthService (onboarding, domain verification, TOTP enrollment)', () =>
       expect(result.verified).toBe(true);
       expect(result.domain).toBe('acme-corp.com');
       expect(result.challengeHost).toBe('_bbt-challenge.acme-corp.com');
-      expect(mockPrisma.organization.update).toHaveBeenCalledWith({
+      // The write runs inside the organization's own tenant context (FORCE RLS).
+      expect(mockPrisma.withTenantContext).toHaveBeenLastCalledWith(orgId, expect.any(Function));
+      expect(mockPrisma.organization.updateMany).toHaveBeenCalledWith({
         where: { id: orgId },
-        data: {
-          domain: 'acme-corp.com',
-          domainVerified: true,
-        },
+        data: { domain: 'acme-corp.com', domainVerified: true },
       });
+    });
+
+    it('fails closed when the verified write matches no row, and reports a domain already claimed elsewhere as 409', async () => {
+      const orgId = '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d';
+      mockPrisma.userMembership.findUnique.mockResolvedValue({ userId: 'u-1', organizationId: orgId, role: 'ORG_OWNER' });
+      const token = authService.computeDomainChallengeToken(orgId, 'acme-corp.com');
+      vi.spyOn(authService as any, 'resolveDnsTxt').mockResolvedValue([[token]]);
+
+      mockPrisma.organization.updateMany.mockResolvedValueOnce({ count: 0 });
+      await expect(authService.verifyDomain('u-1', { organizationId: orgId, domain: 'acme-corp.com' })).rejects.toThrow(ForbiddenException);
+
+      const { Prisma } = await import('@prisma/client');
+      mockPrisma.organization.updateMany.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }),
+      );
+      await expect(authService.verifyDomain('u-1', { organizationId: orgId, domain: 'acme-corp.com' })).rejects.toThrow(ConflictException);
     });
 
     it('should fail closed when DNS TXT lookup fails, mismatches, or domain is invalid', async () => {
@@ -144,7 +159,7 @@ describe('AuthService (onboarding, domain verification, TOTP enrollment)', () =>
         authService.verifyDomain('u-1', { organizationId: orgId, domain: 'acme-corp.com' }),
       ).rejects.toThrow(/did not match expected token/i);
 
-      expect(mockPrisma.organization.update).not.toHaveBeenCalled();
+      expect(mockPrisma.organization.updateMany).not.toHaveBeenCalled();
     });
 
     it('should throw ForbiddenException if user is not an owner or admin', async () => {

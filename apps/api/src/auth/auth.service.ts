@@ -11,6 +11,7 @@ import {
 import * as argon2 from 'argon2';
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
+import { Prisma } from '@prisma/client';
 import { computeOpenPgpV6FingerprintFromArmor } from '../keys/keys.service.js';
 import { hydrateUserTenantsForAuth } from './auth-tenant-hydration.helper.js';
 import { loadUserTenantGraph } from './user-tenant-graph.helper.js';
@@ -901,13 +902,23 @@ All vulnerability reports must be submitted via our Caulvyn zero-knowledge encry
       );
     }
 
-    await this.prisma.organization.update({
-      where: { id: dto.organizationId },
-      data: {
-        domain: cleanDomain,
-        domainVerified: true,
-      },
-    });
+    // FORCE RLS: the organization row is only visible inside its own tenant context.
+    try {
+      const updated = await this.prisma.withTenantContext(dto.organizationId, (tx) =>
+        tx.organization.updateMany({
+          where: { id: dto.organizationId },
+          data: { domain: cleanDomain, domainVerified: true },
+        }),
+      );
+      if (updated.count !== 1) {
+        throw new ForbiddenException('Organization is not available for domain verification.');
+      }
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(`${cleanDomain} is already verified by another organization.`);
+      }
+      throw err;
+    }
 
     return {
       verified: true,

@@ -16,6 +16,7 @@ export function createAuthServiceMockPrisma(): any {
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     userMembership: {
       findUnique: vi.fn(),
