@@ -95,12 +95,18 @@ export class SlaAndNotificationsService {
     mailOptions: nodemailer.SendMailOptions,
     timeoutMs: number,
   ): Promise<void> {
+    const abortController = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const optionsWithSignal = {
+        ...mailOptions,
+        signal: abortController.signal,
+      } as nodemailer.SendMailOptions;
       await Promise.race([
-        transporter.sendMail(mailOptions),
+        transporter.sendMail(optionsWithSignal),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
+            abortController.abort();
             reject(new Error(`SMTP send exceeded hard wall-clock deadline (${timeoutMs}ms)`));
           }, timeoutMs);
         }),
