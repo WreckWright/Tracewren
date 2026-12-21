@@ -371,6 +371,14 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(publicBySlug.body.slug).toBe('runtime-core');
     expect(publicBySlug.body.organization?.slug).toBe('runtime-a');
 
+    // FR-1.3 / FR-8.2c: Registered hunter "My Reports" under bbt_app_runtime FORCE RLS
+    const myHunterReports = await request(app.getHttpServer())
+      .get('/api/v1/hunter/reports')
+      .set('Authorization', `Bearer ${token}`);
+    expect(myHunterReports.status).toBe(200);
+    expect(Array.isArray(myHunterReports.body)).toBe(true);
+    expect(myHunterReports.body.every((r: any) => r.programSlug === 'runtime-core')).toBe(true);
+
     // BYP-018: Invitation send & outbox read under bbt_app_runtime FORCE RLS
     const inviteRes = await request(app.getHttpServer())
       .post('/api/v1/invitations/send')

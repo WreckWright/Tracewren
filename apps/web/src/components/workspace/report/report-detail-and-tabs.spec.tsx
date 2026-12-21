@@ -119,8 +119,36 @@ describe("ReportDetailView & all 6 report tabs DOM coverage", () => {
     t3.unmount();
 
     const t4 = renderWithMantine(<ReportEvidenceTab />);
-    expect(t4.container.textContent).toMatch(/Evidence|request/i);
+    expect(t4.container.textContent).toMatch(/Encrypted Evidence Vault/i);
+    expect(t4.container.textContent).toContain("Select a persisted report");
     t4.unmount();
+
+    // Real persisted report attachment list (zero fake hardcoded files)
+    const fetchOrig = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify([
+          {
+            id: "att-1",
+            reportId: "rep-uuid-1",
+            fileBytes: 2048,
+            ciphertextSha256: "a".repeat(64),
+            originalFilenameCiphertext: "-----BEGIN PGP MESSAGE-----\nFN\n-----END PGP MESSAGE-----",
+            encryptedFileKeyPacket: "PKESK",
+            downloadUrl: "https://r2.example.test/att-1?X-Amz-Signature=1",
+            createdAt: "2026-12-21T10:00:00.000Z",
+          },
+        ]),
+        { status: 200 },
+      ),
+    );
+    const t4Live = renderWithMantine(
+      <ReportEvidenceTab reportId="rep-uuid-1" organizationId="org-1" programSlug="acme-web" />,
+    );
+    await waitFor(() => expect(t4Live.container.textContent).toContain("Stored Ciphertext Attachments (1)"));
+    expect(t4Live.container.textContent).toContain("2.0 KiB");
+    t4Live.unmount();
+    globalThis.fetch = fetchOrig;
 
     const t5 = renderWithMantine(<ReportOverviewTab report={INITIAL_REPORTS[0]} />);
     expect(t5.container.textContent).toContain(INITIAL_REPORTS[0].severity);

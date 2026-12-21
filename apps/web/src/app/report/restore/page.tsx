@@ -126,6 +126,7 @@ export default function GuestReportRestorePage() {
                     accept=".json,.bbt-recovery.json"
                     aria-label="Upload .bbt-recovery.json recovery file"
                     onChange={handleFileChange}
+                    style={{ maxWidth: "100%", width: "100%" }}
                   />
                 </Box>
 
@@ -174,8 +175,8 @@ export default function GuestReportRestorePage() {
                   Report ID: <code>{restored.report_id}</code>
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Your Argon2id-protected OpenPGP v6 private key has been stored in your browser&apos;s IndexedDB key vault.
-                  Your access token stays in memory and is passed via a scrubbed URL fragment — never written to sessionStorage.
+                  Your encrypted private key has been saved securely in this browser. Your access token stays only in memory
+                  for this visit and is never saved to browser storage.
                 </Text>
                 <Group>
                   <Button

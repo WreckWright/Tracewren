@@ -398,7 +398,7 @@ export function ReportDetailView({
               value="evidence"
               style={{ fontSize: "13px" }}
             >
-              Evidence (2)
+              Evidence
             </Tabs.Tab>
             <Tabs.Tab value="remediation" style={{ fontSize: "13px" }}>
               Remediation
@@ -446,7 +446,11 @@ export function ReportDetailView({
             onToggleShowRawOpenPgpArmor={onToggleShowRawOpenPgpArmor}
           />
         ) : activeTab === "evidence" ? (
-          <ReportEvidenceTab />
+          <ReportEvidenceTab
+            reportId={activeReport.uuid}
+            organizationId={organizationId}
+            programSlug={activeReport.programSlug}
+          />
         ) : activeTab === "activity" ? (
           <ReportActivityTab report={activeReport} />
         ) : (

@@ -379,7 +379,7 @@ export default function GuestReportTrackPage() {
                   placeholder="Loaded automatically from #token= or .bbt-recovery.json"
                   value={accessToken}
                   onChange={(e) => setAccessToken(e.currentTarget.value)}
-                  style={{ flex: 1, minWidth: 260 }}
+                  style={{ flex: "1 1 200px", minWidth: 0, width: "100%" }}
                 />
                 <Button color="teal" loading={loading} onClick={() => void loadReport(accessToken)}>
                   Load Report

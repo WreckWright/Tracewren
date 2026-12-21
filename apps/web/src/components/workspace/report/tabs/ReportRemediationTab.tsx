@@ -19,7 +19,12 @@ import {
   TextInput,
 } from "@mantine/core";
 import { CheckIcon, GitCommitIcon, GithubIcon, LockIcon } from "../../icons";
-import { computeUtf8Sha256Hex, encryptForRecipients, parseProgramKeyringArmor } from "@/lib/openpgp-v6";
+import {
+  computeUtf8Sha256Hex,
+  decryptAndVerifyConfigSnapshot,
+  encryptForRecipients,
+  parseProgramKeyringArmor,
+} from "@/lib/openpgp-v6";
 import { GitHubCommitPicker } from "../../github/GitHubCommitPicker";
 import { GithubConnectionState } from "../../github/types";
 import {
@@ -146,6 +151,13 @@ export function ReportRemediationTab({
   const [configError, setConfigError] = useState<string | null>(null);
   const [configSaved, setConfigSaved] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [verifyCiphertext, setVerifyCiphertext] = useState("");
+  const [verifyExpectedHash, setVerifyExpectedHash] = useState("");
+  const [verifyPrivateKey, setVerifyPrivateKey] = useState("");
+  const [verifyPassphrase, setVerifyPassphrase] = useState("");
+  const [verifyingSnapshot, setVerifyingSnapshot] = useState(false);
+  const [verifiedSnapshotPlaintext, setVerifiedSnapshotPlaintext] = useState<string | null>(null);
+  const [verifySnapshotError, setVerifySnapshotError] = useState<string | null>(null);
 
   const handleConfigArtifactChange = (value: string) => {
     setConfigArtifact(value);
@@ -216,11 +228,34 @@ export function ReportRemediationTab({
         remediationNotesCiphertext: encryptedNotes,
       });
       setConfigHash(plaintextHash);
+      setVerifyCiphertext(encryptedSnapshot.armored);
+      setVerifyExpectedHash(plaintextHash);
       setConfigSaved(true);
     } catch (err: unknown) {
       setConfigError(err instanceof Error ? err.message : "Failed to encrypt & save configuration snapshot.");
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleVerifySnapshot = async () => {
+    setVerifyingSnapshot(true);
+    setVerifySnapshotError(null);
+    setVerifiedSnapshotPlaintext(null);
+    try {
+      const res = await decryptAndVerifyConfigSnapshot({
+        armoredCiphertext: verifyCiphertext.trim(),
+        expectedConfigHash: verifyExpectedHash.trim(),
+        privateKeyArmored: verifyPrivateKey.trim(),
+        passphrase: verifyPassphrase,
+      });
+      setVerifiedSnapshotPlaintext(res.plaintext);
+    } catch (err: unknown) {
+      setVerifySnapshotError(
+        err instanceof Error ? err.message : "Configuration snapshot integrity verification failed.",
+      );
+    } finally {
+      setVerifyingSnapshot(false);
     }
   };
 
@@ -412,6 +447,60 @@ export function ReportRemediationTab({
                   onClick={() => void handleSaveSnapshot()}
                 >
                   Encrypt &amp; Save Configuration Snapshot (FR-6.3)
+                </Button>
+              </Group>
+
+              <Divider my="xs" label="Verify Saved Configuration Snapshot Locally (FR-6.3)" labelPosition="left" />
+              <Textarea
+                label="Encrypted Snapshot Ciphertext (OpenPGP v6)"
+                placeholder="-----BEGIN PGP MESSAGE-----"
+                minRows={2}
+                value={verifyCiphertext}
+                onChange={(e) => setVerifyCiphertext(e.currentTarget.value)}
+              />
+              <TextInput
+                label="Expected Plaintext SHA-256 Hash"
+                placeholder="64-character hex SHA-256 digest"
+                value={verifyExpectedHash}
+                onChange={(e) => setVerifyExpectedHash(e.currentTarget.value)}
+              />
+              <Textarea
+                label="Verifier OpenPGP v6 Private Key"
+                placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"
+                minRows={2}
+                value={verifyPrivateKey}
+                onChange={(e) => setVerifyPrivateKey(e.currentTarget.value)}
+              />
+              <TextInput
+                label="Verifier Key Passphrase"
+                type="password"
+                placeholder="Enter key passphrase to decrypt and verify hash"
+                value={verifyPassphrase}
+                onChange={(e) => setVerifyPassphrase(e.currentTarget.value)}
+              />
+              {verifySnapshotError && (
+                <Alert color="red" variant="light" title="Snapshot Verification Failed" role="alert">
+                  {verifySnapshotError}
+                </Alert>
+              )}
+              {verifiedSnapshotPlaintext !== null && (
+                <Alert color="teal" variant="light" title="Snapshot SHA-256 Verified" role="status">
+                  Plaintext digest matches <code>{verifyExpectedHash.trim()}</code>:
+                  <Box component="pre" mt={6} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12 }}>
+                    {verifiedSnapshotPlaintext}
+                  </Box>
+                </Alert>
+              )}
+              <Group justify="flex-end">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  color="teal"
+                  loading={verifyingSnapshot}
+                  disabled={!verifyCiphertext.trim() || !verifyExpectedHash.trim() || !verifyPrivateKey.trim() || !verifyPassphrase}
+                  onClick={() => void handleVerifySnapshot()}
+                >
+                  Decrypt &amp; Verify Snapshot Integrity
                 </Button>
               </Group>
             </Stack>
