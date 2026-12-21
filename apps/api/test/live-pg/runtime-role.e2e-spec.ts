@@ -727,6 +727,54 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     // --- FR-5.4: the same cron run delivered the queued Class A notifications ---
     expect(cronRes.body.notifications_sent).toBeGreaterThanOrEqual(3);
     expect(await superDb.notificationOutbox.count({ where: { organizationId: ORG_A, status: 'PENDING' } })).toBe(0);
+
+    // --- Audit #132 N5 / F8: Live PostgreSQL outbox lease prevents concurrent double-send ---
+    const leasedRow = await superDb.notificationOutbox.create({
+      data: {
+        organizationId: ORG_A,
+        reportId: repDup.id,
+        eventType: 'REPORT_DUPLICATE',
+        recipientEmail: 'lease-check@tenant.test',
+        payloadJson: '{"eventType":"REPORT_DUPLICATE"}',
+        status: 'PENDING',
+      },
+      select: { id: true },
+    });
+    await superDb.$executeRaw`
+      UPDATE bbt_core.notification_outbox
+      SET claim_expires_at = NOW() + INTERVAL '5 minutes'
+      WHERE id = ${leasedRow.id}::uuid
+    `;
+    const skippedDispatch = await request(app.getHttpServer())
+      .post('/api/v1/notifications/dispatch')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ limit: 10 })
+      .expect(200);
+    expect(skippedDispatch.body.processed).toBe(0);
+    expect(skippedDispatch.body.sent).toBe(0);
+
+    // Once the lease expires, the dispatcher claims, delivers, and clears claim_expires_at.
+    await superDb.$executeRaw`
+      UPDATE bbt_core.notification_outbox
+      SET claim_expires_at = NOW() - INTERVAL '1 second'
+      WHERE id = ${leasedRow.id}::uuid
+    `;
+    const claimedDispatch = await request(app.getHttpServer())
+      .post('/api/v1/notifications/dispatch')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ limit: 10 })
+      .expect(200);
+    expect(claimedDispatch.body.processed).toBe(1);
+    expect(claimedDispatch.body.sent).toBe(1);
+    const afterLease = await superDb.$queryRaw<Array<{ status: string; claim_expires_at: Date | null }>>`
+      SELECT status::text AS status, claim_expires_at
+      FROM bbt_core.notification_outbox
+      WHERE id = ${leasedRow.id}::uuid
+    `;
+    expect(afterLease[0]).toEqual({ status: 'SENT', claim_expires_at: null });
+
     // The admin dispatch route still works and finds nothing left to send.
     const dispatchRes = await request(app.getHttpServer())
       .post('/api/v1/notifications/dispatch')

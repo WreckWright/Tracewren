@@ -1,11 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 import { NotificationStatus, MembershipRole, ReportState } from '@prisma/client';
 import { SlaAndNotificationsService } from './sla-and-notifications.service.js';
 
 function createMocks() {
   const callOrder: string[] = [];
   const tx = {
+    $queryRaw: vi.fn(async () => [] as Array<{ id: string }>),
     $executeRaw: vi.fn(async () => {
       callOrder.push('lock');
       return 1;
@@ -100,7 +107,7 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
-    it('acquires FOR UPDATE locks BEFORE reading report state, guards stateVersion CAS, and includes fromState + real receipt', async () => {
+    it('acquires FOR UPDATE locks BEFORE reading report state, guards stateVersion CAS, and includes fromState + real receipt + authenticated portalUrl', async () => {
       const { service, tx, auditService, callOrder } = createMocks();
       tx.report.findFirst
         .mockImplementationOnce(async () => {
@@ -160,7 +167,35 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
         tenantRowHash: 'abc123',
         checkpointSignature: 'sig-ed25519',
       });
-      expect(payload.portalUrl).toBe('/report/track/rep-1');
+      expect(payload.portalUrl).toBe('http://localhost:3000/auth/login?report=rep-1');
+    });
+
+    it('fails closed outside test mode when APP_URL is unset', async () => {
+      const { service, tx } = createMocks();
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevAppUrl = process.env.APP_URL;
+      process.env.NODE_ENV = 'production';
+      delete process.env.APP_URL;
+      try {
+        tx.report.findFirst
+          .mockResolvedValueOnce({
+            id: 'rep-1',
+            displayId: 'BBT-1',
+            state: ReportState.TRIAGING,
+            stateVersion: 2,
+            hunter: { email: 'hunter@research.test' },
+          })
+          .mockResolvedValueOnce({ id: 'rep-2', displayId: 'BBT-2', state: ReportState.ACCEPTED });
+
+        await expect(
+          service.markReportDuplicate('org-1', 'rep-1', 'user-1', MembershipRole.ORG_DEFENDER, {
+            duplicateOfReportId: 'rep-2',
+          }),
+        ).rejects.toBeInstanceOf(InternalServerErrorException);
+      } finally {
+        process.env.NODE_ENV = prevNodeEnv;
+        if (prevAppUrl !== undefined) process.env.APP_URL = prevAppUrl;
+      }
     });
 
     it('throws ConflictException when stateVersion CAS update affects 0 rows', async () => {
@@ -178,9 +213,10 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
     });
   });
 
-  describe('dispatchPendingOutbox (FR-5.4)', () => {
-    it('dispatches pending rows in dry-run mode during tests and marks them SENT with PENDING CAS guard', async () => {
+  describe('dispatchPendingOutbox (FR-5.4 & Audit #132 F8 lease)', () => {
+    it('claims rows atomically via $queryRaw lease CTE and releases owned lease on SENT', async () => {
       const { service, tx } = createMocks();
+      tx.$queryRaw.mockResolvedValueOnce([{ id: 'out-1' }]);
       tx.notificationOutbox.findMany.mockResolvedValueOnce([
         {
           id: 'out-1',
@@ -201,21 +237,34 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
         failed: 0,
         deliveryMode: 'dry_run',
       });
-      expect(tx.notificationOutbox.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'out-1', organizationId: 'org-1', status: NotificationStatus.PENDING },
-          data: expect.objectContaining({ status: NotificationStatus.SENT }),
-        }),
-      );
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     });
 
-    it('fails closed outside test mode when EMAIL_HOST is unset without incrementing retryCount', async () => {
+    it('skips dispatch when $queryRaw returns 0 unclaimed rows (active lease held by another worker)', async () => {
+      const { service, tx } = createMocks();
+      tx.$queryRaw.mockResolvedValueOnce([]);
+
+      const res = await service.dispatchPendingOutbox('org-1', MembershipRole.ORG_OWNER, 10);
+
+      expect(res).toEqual({
+        processed: 0,
+        sent: 0,
+        failed: 0,
+        deliveryMode: 'dry_run',
+      });
+      expect(tx.notificationOutbox.findMany).not.toHaveBeenCalled();
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('fails closed outside test mode when EMAIL_HOST is unset without incrementing retryCount and releases lease', async () => {
       const { service, tx } = createMocks();
       const prevNodeEnv = process.env.NODE_ENV;
       const prevHost = process.env.EMAIL_HOST;
       process.env.NODE_ENV = 'production';
       delete process.env.EMAIL_HOST;
       try {
+        tx.$queryRaw.mockResolvedValueOnce([{ id: 'out-prod-1' }]);
         tx.notificationOutbox.findMany.mockResolvedValueOnce([
           {
             id: 'out-prod-1',
@@ -236,18 +285,7 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
           failed: 1,
           deliveryMode: 'unconfigured',
         });
-        expect(tx.notificationOutbox.updateMany).toHaveBeenCalledWith(
-          expect.objectContaining({
-            where: {
-              organizationId: 'org-1',
-              id: { in: ['out-prod-1'] },
-              status: NotificationStatus.PENDING,
-            },
-            data: {
-              lastError: 'SMTP delivery is not configured (EMAIL_HOST is unset).',
-            },
-          }),
-        );
+        expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       } finally {
         process.env.NODE_ENV = prevNodeEnv;
         if (prevHost !== undefined) process.env.EMAIL_HOST = prevHost;

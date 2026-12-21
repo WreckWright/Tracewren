@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -39,12 +40,36 @@ const ADMIN_ROLES: ReadonlySet<MembershipRole> = new Set<MembershipRole>([
   MembershipRole.ORG_ADMIN,
 ]);
 
+/** Max outbox rows per dispatch batch; bounded so worst-case SMTP timeouts stay well inside the 10-minute lease. */
+const MAX_OUTBOX_BATCH_SIZE = 20;
+/** Lease duration in milliseconds (10 minutes > 20 * 15s socketTimeout + connection/greeting margin). */
+const OUTBOX_LEASE_MS = 10 * 60 * 1000;
+const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
+const SMTP_GREETING_TIMEOUT_MS = 10_000;
+const SMTP_SOCKET_TIMEOUT_MS = 15_000;
+
 @Injectable()
 export class SlaAndNotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
   ) {}
+
+  private resolveAppBaseUrl(): string {
+    const raw = process.env.APP_URL?.trim().replace(/\/+$/, '');
+    if (raw) {
+      if (!/^https?:\/\/[^/\s]+/i.test(raw)) {
+        throw new InternalServerErrorException('APP_URL must be an absolute http(s) origin.');
+      }
+      return raw;
+    }
+    if (process.env.NODE_ENV === 'test') {
+      return 'http://localhost:3000';
+    }
+    throw new InternalServerErrorException(
+      'APP_URL must be configured to build notification portal links (FR-5.3).',
+    );
+  }
 
   /**
    * FR-5.3: Link a report as a DUPLICATE of another canonical report in the same organization.
@@ -163,10 +188,6 @@ export class SlaAndNotificationsService {
       // Class A metadata ONLY — zero Class B/C plaintext or ciphertext bytes (FR-5.3 / FR-5.4).
       // Never fabricate an email address for guest-submitted reports or fake a null checkpoint receipt.
       const recipientEmail = report.hunter?.email?.trim() || null;
-      const configuredAppUrl = process.env.APP_URL?.trim().replace(/\/+$/, '') || '';
-      const portalUrl = configuredAppUrl
-        ? `${configuredAppUrl}/report/track/${encodeURIComponent(report.id)}`
-        : `/report/track/${encodeURIComponent(report.id)}`;
       const realReceipt =
         auditEvent?.receipt ??
         (auditEvent?.event?.checkpointSignature
@@ -194,7 +215,7 @@ export class SlaAndNotificationsService {
                 fromState: report.state,
                 state: ReportState.DUPLICATE,
                 stateVersion: nextStateVersion,
-                portalUrl,
+                portalUrl: `${this.resolveAppBaseUrl()}/auth/login?report=${encodeURIComponent(report.id)}`,
                 ...(realReceipt ? { checkpointReceipt: realReceipt } : {}),
               }),
               status: NotificationStatus.PENDING,
@@ -218,7 +239,7 @@ export class SlaAndNotificationsService {
   async dispatchPendingOutbox(
     organizationId: string,
     actorRole: MembershipRole | undefined,
-    limit = 25,
+    limit = MAX_OUTBOX_BATCH_SIZE,
   ) {
     if (!actorRole || !ADMIN_ROLES.has(actorRole)) {
       throw new ForbiddenException('Only ORG_OWNER or ORG_ADMIN can dispatch notification outbox (FR-5.4).');
@@ -228,15 +249,16 @@ export class SlaAndNotificationsService {
 
   /**
    * Delivers one tenant's PENDING outbox rows; used by admins and the hourly cron (FR-5.4).
-   * - Uses FOR UPDATE SKIP LOCKED when querying PostgreSQL so concurrent dispatchers do not
-   *   claim the same pending rows.
-   * - Performs SMTP network I/O OUTSIDE any open database transaction.
-   * - When EMAIL_HOST is unset outside NODE_ENV=test, fails closed without incrementing retryCount
-   *   so transient missing env config never permanently marks rows FAILED.
-   * - Persists delivery status with a status=PENDING guard in Phase 3.
+   * - Phase 1 atomically claims and leases rows with an exact per-run `leaseExpiresAt` timestamp
+   *   via `FOR UPDATE SKIP LOCKED` (no unleased fallback).
+   * - Phase 2 performs SMTP network I/O outside any DB transaction with explicit bounded timeouts
+   *   (`connectionTimeout`, `greetingTimeout`, `socketTimeout`) and batch size <= 20 so a single
+   *   batch cannot outlive the 10-minute lease.
+   * - Phase 3 updates status and releases `claim_expires_at` strictly conditioned on
+   *   `status = 'PENDING' AND claim_expires_at = leaseExpiresAt` (lease ownership check).
    */
-  async deliverPendingOutbox(organizationId: string, limit = 25) {
-    const boundedLimit = Math.min(Math.max(1, limit), 100);
+  async deliverPendingOutbox(organizationId: string, limit = MAX_OUTBOX_BATCH_SIZE) {
+    const boundedLimit = Math.min(Math.max(1, limit), MAX_OUTBOX_BATCH_SIZE);
     const smtpHost = process.env.EMAIL_HOST?.trim();
     const isTestEnv = process.env.NODE_ENV === 'test';
     const useLiveSmtp = Boolean(smtpHost) && !isTestEnv;
@@ -245,6 +267,9 @@ export class SlaAndNotificationsService {
           host: smtpHost,
           port: Number(process.env.EMAIL_PORT || 587),
           secure: process.env.EMAIL_SECURE === 'true',
+          connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+          greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+          socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
           auth:
             process.env.EMAIL_USER && process.env.EMAIL_PASS
               ? { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS }
@@ -252,45 +277,36 @@ export class SlaAndNotificationsService {
         })
       : null;
 
-    // Phase 1: Short RLS transaction that atomically claims and leases PENDING rows
-    // (claim_expires_at = NOW() + 5m) via FOR UPDATE SKIP LOCKED so concurrent dispatchers
-    // cannot select or double-send the same rows after Phase 1 commits (Audit #129 F8).
+    // Exact millisecond-precision lease timestamp owned by this invocation (matches TIMESTAMPTZ(3)).
+    const leaseExpiresAt = new Date(Date.now() + OUTBOX_LEASE_MS);
+
+    // Phase 1: Short RLS transaction that atomically claims and leases PENDING rows.
     const pending = await this.prisma.withTenantContext(organizationId, async (tx) => {
-      if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
-        const claimedIds = await tx.$queryRaw<Array<{ id: string }>>`
-          WITH claimed AS (
-            SELECT id
-            FROM bbt_core.notification_outbox
-            WHERE organization_id = ${organizationId}::uuid
-              AND status = 'PENDING'::bbt_core.notification_status
-              AND (claim_expires_at IS NULL OR claim_expires_at < NOW())
-            ORDER BY created_at ASC
-            LIMIT ${boundedLimit}
-            FOR UPDATE SKIP LOCKED
-          )
-          UPDATE bbt_core.notification_outbox o
-          SET claim_expires_at = NOW() + INTERVAL '5 minutes'
-          FROM claimed
-          WHERE o.id = claimed.id
-          RETURNING o.id
-        `;
-        if (claimedIds.length === 0) return [];
-        return tx.notificationOutbox.findMany({
-          where: {
-            organizationId,
-            id: { in: claimedIds.map((r) => r.id) },
-            status: NotificationStatus.PENDING,
-          },
-          orderBy: { createdAt: 'asc' },
-        });
-      }
+      const claimedIds = await tx.$queryRaw<Array<{ id: string }>>`
+        WITH claimed AS (
+          SELECT id
+          FROM bbt_core.notification_outbox
+          WHERE organization_id = ${organizationId}::uuid
+            AND status = 'PENDING'::bbt_core.notification_status
+            AND (claim_expires_at IS NULL OR claim_expires_at < NOW())
+          ORDER BY created_at ASC
+          LIMIT ${boundedLimit}
+          FOR UPDATE SKIP LOCKED
+        )
+        UPDATE bbt_core.notification_outbox o
+        SET claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
+        FROM claimed
+        WHERE o.id = claimed.id
+        RETURNING o.id
+      `;
+      if (claimedIds.length === 0) return [];
       return tx.notificationOutbox.findMany({
         where: {
           organizationId,
+          id: { in: claimedIds.map((r) => r.id) },
           status: NotificationStatus.PENDING,
         },
         orderBy: { createdAt: 'asc' },
-        take: boundedLimit,
       });
     });
 
@@ -303,28 +319,20 @@ export class SlaAndNotificationsService {
       };
     }
 
-    // Fail closed when SMTP is unconfigured outside tests: release lease and record lastError without burning retryCount.
+    // Fail closed when SMTP is unconfigured outside tests: release owned lease & record lastError without burning retryCount.
     if (!transporter && !isTestEnv) {
       const unconfiguredError = 'SMTP delivery is not configured (EMAIL_HOST is unset).';
       await this.prisma.withTenantContext(organizationId, async (tx) => {
-        await tx.notificationOutbox.updateMany({
-          where: {
-            organizationId,
-            id: { in: pending.map((item) => item.id) },
-            status: NotificationStatus.PENDING,
-          },
-          data: {
-            lastError: unconfiguredError,
-          },
-        });
-        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
-          for (const item of pending) {
-            await tx.$executeRaw`
-              UPDATE bbt_core.notification_outbox
-              SET claim_expires_at = NULL
-              WHERE id = ${item.id}::uuid AND organization_id = ${organizationId}::uuid
-            `;
-          }
+        for (const item of pending) {
+          await tx.$executeRaw`
+            UPDATE bbt_core.notification_outbox
+            SET last_error = ${unconfiguredError},
+                claim_expires_at = NULL
+            WHERE id = ${item.id}::uuid
+              AND organization_id = ${organizationId}::uuid
+              AND status = 'PENDING'::bbt_core.notification_status
+              AND claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
+          `;
         }
       });
       return {
@@ -354,39 +362,39 @@ export class SlaAndNotificationsService {
       }
     }
 
-    // Phase 3: Short RLS write transaction with status=PENDING CAS guard and lease release.
+    // Phase 3: Short RLS write transaction conditioned on status=PENDING AND owned leaseExpiresAt.
     let sent = 0;
     let failed = 0;
     await this.prisma.withTenantContext(organizationId, async (tx) => {
       for (const outcome of outcomes) {
         if (outcome.ok) {
-          const res = await tx.notificationOutbox.updateMany({
-            where: { id: outcome.id, organizationId, status: NotificationStatus.PENDING },
-            data: {
-              status: NotificationStatus.SENT,
-              sentAt: new Date(),
-              lastError: null,
-            },
-          });
-          if (res.count === 1) sent += 1;
+          const affected = await tx.$executeRaw`
+            UPDATE bbt_core.notification_outbox
+            SET status = 'SENT'::bbt_core.notification_status,
+                sent_at = NOW(),
+                last_error = NULL,
+                claim_expires_at = NULL
+            WHERE id = ${outcome.id}::uuid
+              AND organization_id = ${organizationId}::uuid
+              AND status = 'PENDING'::bbt_core.notification_status
+              AND claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
+          `;
+          if (Number(affected) === 1) sent += 1;
         } else {
           const nextRetry = outcome.retryCount + 1;
-          const res = await tx.notificationOutbox.updateMany({
-            where: { id: outcome.id, organizationId, status: NotificationStatus.PENDING },
-            data: {
-              status: nextRetry >= 5 ? NotificationStatus.FAILED : NotificationStatus.PENDING,
-              retryCount: nextRetry,
-              lastError: outcome.error,
-            },
-          });
-          if (res.count === 1) failed += 1;
-        }
-        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
-          await tx.$executeRaw`
+          const nextStatus = nextRetry >= 5 ? NotificationStatus.FAILED : NotificationStatus.PENDING;
+          const affected = await tx.$executeRaw`
             UPDATE bbt_core.notification_outbox
-            SET claim_expires_at = NULL
-            WHERE id = ${outcome.id}::uuid AND organization_id = ${organizationId}::uuid
+            SET status = ${nextStatus}::bbt_core.notification_status,
+                retry_count = ${nextRetry},
+                last_error = ${outcome.error},
+                claim_expires_at = NULL
+            WHERE id = ${outcome.id}::uuid
+              AND organization_id = ${organizationId}::uuid
+              AND status = 'PENDING'::bbt_core.notification_status
+              AND claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
           `;
+          if (Number(affected) === 1) failed += 1;
         }
       }
     });
