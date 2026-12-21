@@ -372,12 +372,33 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(publicBySlug.body.organization?.slug).toBe('runtime-a');
 
     // FR-1.3 / FR-8.2c: Registered hunter "My Reports" under bbt_app_runtime FORCE RLS
+    // 1. Positive HTTP call with authenticated session
     const myHunterReports = await request(app.getHttpServer())
       .get('/api/v1/hunter/reports')
       .set('Authorization', `Bearer ${token}`);
     expect(myHunterReports.status).toBe(200);
     expect(Array.isArray(myHunterReports.body)).toBe(true);
     expect(myHunterReports.body.every((r: any) => r.programSlug === 'runtime-core')).toBe(true);
+
+    // 2. Negative DB-boundary tests (FR-8.2c): bbt_app_runtime cannot query another hunter's reports
+    const runtimePrisma = app.get(PrismaService);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const otherUserId = '99999999-9999-4999-8999-999999999999';
+    // (a) No user context GUC -> 0 rows even with a valid session hash
+    const noCtxRows = await runtimePrisma.$queryRaw<unknown[]>`
+      SELECT * FROM bbt_core.fn_list_hunter_reports(${tokenHash})
+    `;
+    expect(noCtxRows).toEqual([]);
+    // (b) Mismatched user context GUC -> 0 rows even with Hunter A's valid session hash
+    const mismatchRows = await runtimePrisma.withUserContext(otherUserId, (tx) =>
+      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${tokenHash})`,
+    );
+    expect(mismatchRows).toEqual([]);
+    // (c) Bogus session hash -> 0 rows even with Hunter A's own user context GUC
+    const bogusHashRows = await runtimePrisma.withUserContext(ownerUser.id, (tx) =>
+      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${'0'.repeat(64)})`,
+    );
+    expect(bogusHashRows).toEqual([]);
 
     // BYP-018: Invitation send & outbox read under bbt_app_runtime FORCE RLS
     const inviteRes = await request(app.getHttpServer())

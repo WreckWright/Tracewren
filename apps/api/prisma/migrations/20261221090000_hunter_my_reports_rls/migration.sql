@@ -1,8 +1,9 @@
 -- Hardened SECURITY DEFINER lookup for registered hunters to list ONLY their own submitted reports (FR-1.3 / FR-8.2c).
--- Runs under bbt_fn_owner with mandatory first-line GUC reset and narrow hunter_id = app.definer_lookup_id RLS policy on reports.
--- Resolves program metadata via existing single-org app.definer_org_id policy (no cross-table RLS policy on programs, preventing recursion).
+-- In-database identity binding: requires BOTH transaction-local `app.current_user_id` (set by withUserContext)
+-- AND a matching, non-expired `bbt_core.sessions` row (`token_hash = p_session_token_hash AND user_id = app.current_user_id`).
+-- Direct callers at the bbt_app_runtime boundary cannot request another hunter's reports without holding that hunter's active session hash.
 
-GRANT SELECT ON bbt_core.reports, bbt_core.programs TO bbt_fn_owner;
+GRANT SELECT ON bbt_core.reports, bbt_core.programs, bbt_core.sessions TO bbt_fn_owner;
 
 DROP POLICY IF EXISTS rls_programs_hunter_self_definer ON bbt_core.programs;
 DROP POLICY IF EXISTS rls_reports_hunter_self_definer ON bbt_core.reports;
@@ -14,7 +15,9 @@ CREATE POLICY rls_reports_hunter_self_definer ON bbt_core.reports
     AND hunter_id = NULLIF(pg_catalog.current_setting('app.definer_lookup_id', true), '')::uuid
   );
 
-CREATE OR REPLACE FUNCTION bbt_core.fn_list_hunter_reports(p_hunter_id UUID)
+DROP FUNCTION IF EXISTS bbt_core.fn_list_hunter_reports(UUID);
+
+CREATE OR REPLACE FUNCTION bbt_core.fn_list_hunter_reports(p_session_token_hash TEXT)
 RETURNS TABLE (
   id UUID,
   display_id TEXT,
@@ -36,6 +39,9 @@ SECURITY DEFINER
 SET search_path = pg_catalog, bbt_core, pg_temp
 AS $$
 DECLARE
+  v_caller_id UUID := NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::uuid;
+  v_clean_hash TEXT := trim(COALESCE(p_session_token_hash, ''));
+  v_session_valid BOOLEAN := false;
   v_rep RECORD;
   v_prog RECORD;
 BEGIN
@@ -47,11 +53,24 @@ BEGIN
           pg_catalog.set_config('app.definer_public_directory', 'OFF', true),
           pg_catalog.set_config('app.quota_exempt_reason', '', true);
 
-  IF p_hunter_id IS NULL THEN
+  IF v_caller_id IS NULL OR v_clean_hash = '' THEN
     RETURN;
   END IF;
 
-  PERFORM pg_catalog.set_config('app.definer_lookup_id', p_hunter_id::text, true);
+  -- In-database identity proof: verify caller holds an active, non-expired session for v_caller_id
+  SELECT EXISTS (
+    SELECT 1
+    FROM bbt_core.sessions s
+    WHERE s.token_hash = v_clean_hash
+      AND s.user_id = v_caller_id
+      AND s.expires_at > NOW()
+  ) INTO v_session_valid;
+
+  IF NOT COALESCE(v_session_valid, false) THEN
+    RETURN;
+  END IF;
+
+  PERFORM pg_catalog.set_config('app.definer_lookup_id', v_caller_id::text, true);
 
   FOR v_rep IN
     SELECT
@@ -68,7 +87,7 @@ BEGIN
       r.created_at,
       r.updated_at
     FROM bbt_core.reports r
-    WHERE r.hunter_id = p_hunter_id
+    WHERE r.hunter_id = v_caller_id
     ORDER BY r.created_at DESC
     LIMIT 200
   LOOP
@@ -99,6 +118,6 @@ BEGIN
 END;
 $$;
 
-ALTER FUNCTION bbt_core.fn_list_hunter_reports(UUID) OWNER TO bbt_fn_owner;
-REVOKE ALL ON FUNCTION bbt_core.fn_list_hunter_reports(UUID) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION bbt_core.fn_list_hunter_reports(UUID) TO bbt_app_runtime;
+ALTER FUNCTION bbt_core.fn_list_hunter_reports(TEXT) OWNER TO bbt_fn_owner;
+REVOKE ALL ON FUNCTION bbt_core.fn_list_hunter_reports(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION bbt_core.fn_list_hunter_reports(TEXT) TO bbt_app_runtime;

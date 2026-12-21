@@ -1,11 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
+import { UnauthorizedException } from '@nestjs/common';
 import { HunterReportsController } from './hunter-reports.controller.js';
 
 describe('HunterReportsController (FR-1.3 / FR-8.2c)', () => {
-  it('queries bbt_core.fn_list_hunter_reports with authenticated userId and maps rows', async () => {
+  it('binds caller identity via withUserContext + active session tokenHash and maps rows', async () => {
     const createdAt = new Date('2026-12-21T10:00:00.000Z');
     const updatedAt = new Date('2026-12-21T11:00:00.000Z');
-    const prisma = {
+    const tx = {
       $queryRaw: vi.fn().mockResolvedValueOnce([
         {
           id: 'rep-1',
@@ -25,11 +26,18 @@ describe('HunterReportsController (FR-1.3 / FR-8.2c)', () => {
         },
       ]),
     };
+    const prisma = {
+      withUserContext: vi.fn(async (_userId: string, fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
+    };
 
     const controller = new HunterReportsController(prisma as any);
-    const result = await controller.listMyReports('11111111-1111-4111-8111-111111111111');
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const result = await controller.listMyReports(userId, {
+      session: { tokenHash: 'a'.repeat(64) },
+    } as any);
 
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.withUserContext).toHaveBeenCalledWith(userId, expect.any(Function));
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(result).toEqual([
       {
         id: 'rep-1',
@@ -48,5 +56,14 @@ describe('HunterReportsController (FR-1.3 / FR-8.2c)', () => {
         updatedAt: '2026-12-21T11:00:00.000Z',
       },
     ]);
+  });
+
+  it('rejects requests without an active session tokenHash', async () => {
+    const prisma = { withUserContext: vi.fn() };
+    const controller = new HunterReportsController(prisma as any);
+    await expect(controller.listMyReports('11111111-1111-4111-8111-111111111111', {} as any)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(prisma.withUserContext).not.toHaveBeenCalled();
   });
 });

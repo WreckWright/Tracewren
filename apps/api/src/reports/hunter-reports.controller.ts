@@ -1,4 +1,5 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
 import { SessionAuthGuard } from '../auth/guards/session-auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -22,9 +23,8 @@ interface HunterReportDefinerRow {
 
 /**
  * Registered-hunter self-service report list (FR-1.3 / FR-8.2c).
- * Uses the authenticated session user's ID strictly through the hardened
- * bbt_core.fn_list_hunter_reports(UUID) SECURITY DEFINER function so signed-in
- * researchers without org membership see ONLY their own submitted reports under FORCE RLS.
+ * Binds caller identity strictly in-database via `withUserContext(userId)` + active
+ * `sessions.token_hash` verification inside `bbt_core.fn_list_hunter_reports(TEXT)`.
  */
 @Controller('v1/hunter')
 @UseGuards(SessionAuthGuard)
@@ -32,10 +32,16 @@ export class HunterReportsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get('reports')
-  async listMyReports(@CurrentUser('id') userId: string) {
-    const rows = await this.prisma.$queryRaw<HunterReportDefinerRow[]>`
-      SELECT * FROM bbt_core.fn_list_hunter_reports(${userId}::uuid)
-    `;
+  async listMyReports(@CurrentUser('id') userId: string, @Req() req: Request) {
+    const tokenHash = (req as { session?: { tokenHash?: string } }).session?.tokenHash;
+    if (!tokenHash) {
+      throw new UnauthorizedException('Active session hash is required to list hunter reports.');
+    }
+    const rows = await this.prisma.withUserContext(userId, (tx) =>
+      tx.$queryRaw<HunterReportDefinerRow[]>`
+        SELECT * FROM bbt_core.fn_list_hunter_reports(${tokenHash})
+      `,
+    );
     return rows.map((row) => ({
       id: row.id,
       displayId: row.display_id,
