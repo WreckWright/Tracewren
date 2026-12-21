@@ -122,6 +122,19 @@
   - **Re-wrap (FR-3.8)**: re-wrap must replace every ciphertext the report holds (including rejection reason, risk rationale and retest evidence notes) or nothing is written.
   - **Still open, not decided here**: the browser flow that performs a re-wrap after offboarding (the endpoint and helper exist; no UI calls them), the manual `POST v1/reports/:id/capacity-pause` toggle, the hunter discussion path outside the pause wrapper, physical `disk_full` (53100) mapping, and the "no CVSS uses Low band" assumption from DEC-028.
 
+- **DEC-030 [CONFIRMED-PENDING-AUDIT] UI closure slice (worktree #26, 2026-12-21): route and data changes**
+  - **Context**: Handoff #122 and the gap list after report 09: lifecycle UI, settings, password reset, researcher accounts, security gaps, notifications. Each item still needs cross-CLI audit and Taha's approval.
+  - **Lifecycle (FR-5.5a / FR-7.6)**: duplicate marking and CVSS rescoring go only through the audited routes (`PATCH v1/reports/:id/state`, `POST v1/reports/:id/cvss`); `POST v1/reports/:id/duplicate` and `PATCH v1/reports/:id/cvss` were removed. Mandatory reopen/timeout/risk justifications are stored in the append-only `report_transition_justifications` table (runtime may only replace the ciphertext column, for re-wraps).
+  - **Programs (FR-2.4)**: structured in/out-of-scope arrays and a public directory function; invented public counts removed.
+  - **Removed**: `DELETE v1/defenders/:id` (offboarding is the step-up offboard route) and the manual capacity-pause toggle (pauses are quota-driven, DEC-029).
+  - **Recipient versions (FR-3.8b)**: intake records the recipient set version it was encrypted for, and a complete re-wrap sets it to the program's current version, so the pending list is accurate.
+- **DEC-031 [CONFIRMED-PENDING-AUDIT] Key revocation keeps the program assignment (FR-3.8a)**
+  - Revoking a key removes its report bindings in every organization, bumps each defended program's `recipient_set_version` and audits `USER_KEY_REVOKED`, but leaves `PROGRAM_DEFENDER` active: that row binds a person, not a key. The defender regains access to new reports by registering a new key; old reports need a re-wrap by someone who can still read them.
+- **DEC-032 [CONFIRMED-PENDING-AUDIT] Registered researcher key at intake (FR-3.3a, UC-01 Branch A)**
+  - The server resolves the signed-in researcher's newest active key itself (never from the request), requires it as a recipient of title and payload after the conflict-of-interest check, and stores it in `reports.guest_public_key` (the report's researcher key column used by every Class B write) plus `reports.submitter_key_id`. Deviation: the column name says "guest"; renaming is a contract migration left for later. If the researcher later replaces the key, Class B writes still use the snapshot until the FR-3.8b Path 2 re-wrap exists.
+- **DEC-033 [CONFIRMED-PENDING-AUDIT] Slack-compatible team notifications (BR-5.3)**
+  - Source is the BRD (BR-5.3, Team plan); the frozen SRS has no requirement, so scope is the narrowest safe version: owner-only with TOTP step-up, only `https://hooks.slack.com/services/...` URLs (no SSRF to other hosts), stored as an AES-256-GCM envelope with its own AAD, one outbox row per event (new report, status change, deadline breach or timeout), Class A text only, redirects refused, 5 s timeout. Generic webhooks, other providers and per-event toggles are not built.
+
 ---
 
 ## 2. Proposed Decisions (`[PROPOSED]`)
