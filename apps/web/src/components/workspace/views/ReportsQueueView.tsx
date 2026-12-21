@@ -5,14 +5,15 @@ import {
   Box,
   Button,
   Group,
+  Menu,
   Paper,
-  Select,
   Stack,
   Table,
   Text,
 } from "@mantine/core";
-import { ProgramItem, ReportItem } from "../types";
-import { ArrowRightIcon } from "../icons";
+import { SlaClockBadges } from "../report/SlaClockBadges";
+import { ProgramItem, ReportItem, ViewMode } from "../types";
+import { ArrowRightIcon, CheckIcon } from "../icons";
 
 interface ReportsQueueViewProps {
   reportsList: ReportItem[];
@@ -25,7 +26,7 @@ interface ReportsQueueViewProps {
   setIntakeFeedback: (feedback: string | null) => void;
   setIntakeModalOpen: (open: boolean) => void;
   setSelectedReportId: (id: string) => void;
-  setViewMode: (mode: any) => void;
+  setViewMode: (mode: ViewMode) => void;
   currentUserEmail?: string;
   currentUserName?: string;
 }
@@ -101,65 +102,144 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
 
           <Group gap="xs" align="center" wrap="wrap">
             {programsList.length > 0 && (
-              <Select
-                size="xs"
-                placeholder="All Program Scopes"
-                data={[
-                  { label: `All Programs (${reportsList.length})`, value: "all" },
-                  ...programsList.map((p) => {
+              <Menu shadow="md" width={260} position="bottom-end">
+                <Menu.Target>
+                  <button
+                    type="button"
+                    style={{
+                      height: 44,
+                      minWidth: 210,
+                      padding: "0 12px",
+                      borderRadius: 8,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      backgroundColor: "var(--surface-card)",
+                      border: "1px solid var(--border-contrast)",
+                      color: "var(--text-primary)",
+                      cursor: "pointer",
+                      boxShadow: "var(--shadow-sm)",
+                      transition: "border-color 140ms ease, background-color 140ms ease",
+                    }}
+                  >
+                    <Group gap={8} align="center" wrap="nowrap" style={{ minWidth: 0 }}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-teal)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                      </svg>
+                      <Text size="sm" fw={600} truncate style={{ color: "var(--text-primary)" }}>
+                        {activeProgram ? activeProgram.name : "All Programs"}
+                      </Text>
+                      <Text
+                        size="11px"
+                        fw={700}
+                        style={{
+                          padding: "1px 6px",
+                          borderRadius: 6,
+                          backgroundColor: "var(--surface-subtle)",
+                          color: "var(--text-secondary)",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {activeProgram
+                          ? reportsList.filter((r) => r.programSlug === activeProgram.slug).length
+                          : reportsList.length}
+                      </Text>
+                    </Group>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </button>
+                </Menu.Target>
+
+                <Menu.Dropdown>
+                  <Menu.Label>Filter by Program Scope</Menu.Label>
+                  <Menu.Item
+                    onClick={() => onSelectProgramSlug(null)}
+                    rightSection={!selectedProgramSlug || selectedProgramSlug === "all" ? <CheckIcon size={13} color="var(--color-primary)" /> : null}
+                  >
+                    <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                      <Text size="sm" fw={!selectedProgramSlug || selectedProgramSlug === "all" ? 700 : 500}>
+                        All Programs
+                      </Text>
+                      <Text size="xs" c="dimmed" fw={600}>
+                        {reportsList.length}
+                      </Text>
+                    </Group>
+                  </Menu.Item>
+                  <Menu.Divider />
+                  {programsList.map((p) => {
                     const count = reportsList.filter((r) => r.programSlug === p.slug).length;
-                    return {
-                      label: `${p.name} (${count})`,
-                      value: p.slug,
-                    };
-                  }),
-                ]}
-                value={selectedProgramSlug || "all"}
-                onChange={(val) => onSelectProgramSlug(val === "all" ? null : val)}
-                style={{ minWidth: 230 }}
-              />
+                    const isSelected = selectedProgramSlug === p.slug;
+                    return (
+                      <Menu.Item
+                        key={p.slug}
+                        onClick={() => onSelectProgramSlug(p.slug)}
+                        rightSection={isSelected ? <CheckIcon size={13} color="var(--color-primary)" /> : null}
+                      >
+                        <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                          <Text size="sm" fw={isSelected ? 700 : 500} truncate>
+                            {p.name}
+                          </Text>
+                          <Text size="xs" c="dimmed" fw={600}>
+                            {count}
+                          </Text>
+                        </Group>
+                      </Menu.Item>
+                    );
+                  })}
+                </Menu.Dropdown>
+              </Menu>
             )}
 
             <Button
               size="sm"
               color="teal"
               onClick={() => setIntakeModalOpen(true)}
+              styles={{
+                root: {
+                  height: 44,
+                  minHeight: 44,
+                  boxSizing: "border-box",
+                  backgroundColor: "var(--color-primary)",
+                },
+              }}
             >
               + Ingest Report (Phase 1 Intake)
             </Button>
-            <Group gap={6}>
-              <Button
-                size="compact-xs"
-                variant={reportFilter === "all" ? "filled" : "subtle"}
-                color="teal"
-                onClick={() => setReportFilter("all")}
-              >
-                All ({reportsList.length})
-              </Button>
-              <Button
-                size="compact-xs"
-                variant={reportFilter === "assigned" ? "filled" : "subtle"}
-                color="blue"
-                onClick={() => setReportFilter("assigned")}
-              >
-                Assigned to Me
-              </Button>
-              <Button
-                size="compact-xs"
-                variant={reportFilter === "retest" ? "filled" : "subtle"}
-                color="orange"
-                onClick={() => setReportFilter("retest")}
-              >
-                Retest Pending
-              </Button>
-              <Button
-                size="compact-xs"
-                variant={reportFilter === "resolved" ? "filled" : "subtle"}
-                color="teal"
-                onClick={() => setReportFilter("resolved")}
-              >
-                Resolved
-              </Button>
+            <Group gap={6} align="center">
+              {[
+                { key: "all", label: `All (${reportsList.length})` },
+                { key: "assigned", label: "Assigned to Me" },
+                { key: "retest", label: "Retest Pending" },
+                { key: "resolved", label: "Resolved" },
+              ].map((tab) => {
+                const isActive = reportFilter === tab.key;
+                return (
+                  <Button
+                    key={tab.key}
+                    size="sm"
+                    variant={isActive ? "filled" : "default"}
+                    onClick={() => setReportFilter(tab.key)}
+                    styles={{
+                      root: {
+                        height: 44,
+                        minHeight: 44,
+                        boxSizing: "border-box",
+                        paddingLeft: 12,
+                        paddingRight: 12,
+                        fontSize: "13px",
+                        fontWeight: isActive ? 600 : 500,
+                        backgroundColor: isActive ? "var(--color-primary)" : "var(--surface-card)",
+                        color: isActive ? "#FFFFFF" : "var(--text-secondary)",
+                        border: isActive ? "1px solid var(--color-primary)" : "1px solid var(--border-contrast)",
+                      },
+                    }}
+                  >
+                    {tab.label}
+                  </Button>
+                );
+              })}
             </Group>
           </Group>
         </Group>
@@ -228,7 +308,7 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
             <Table.Tbody>
               {filteredReports.map((r, idx) => (
                 <Table.Tr
-                  key={(r as any).uuid || `${r.id}-${idx}`}
+                  key={r.uuid || `${r.id}-${idx}`}
                   style={{ cursor: "pointer" }}
                   onClick={() => {
                     setSelectedReportId(r.id);
@@ -241,7 +321,7 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                   <Table.Td>
                     <Box style={{ maxWidth: 360 }}>
                       <Text size="xs" fw={600} truncate style={{ color: "var(--text-primary)" }}>{r.title}</Text>
-                      <Text size="11px" c="dimmed">Reported by {r.reporter} · {r.environment} ({r.version})</Text>
+                      <Text size="11px" c="dimmed">Reported by {r.reporter}{r.environment ? ` · deployed to ${r.environment}${r.version ? ` (${r.version})` : ""}` : ""}</Text>
                     </Box>
                   </Table.Td>
                   <Table.Td>
@@ -250,8 +330,20 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                   <Table.Td>
                     <Badge
                       size="xs"
-                      variant="light"
-                      color={r.severity === "Critical" ? "red" : r.severity === "High" ? "orange" : "teal"}
+                      variant="filled"
+                      styles={{
+                        root: {
+                          backgroundColor:
+                            r.severity === "Critical"
+                              ? "var(--accent-terracotta)"
+                              : r.severity === "High"
+                              ? "var(--accent-coral)"
+                              : r.severity === "Medium"
+                              ? "var(--accent-apricot)"
+                              : "var(--accent-sage)",
+                          color: r.severity === "Medium" || r.severity === "High" ? "var(--severity-on-warm-text)" : "#FFFFFF",
+                        },
+                      }}
                     >
                       {r.severity} {r.cvss}
                     </Badge>
@@ -259,11 +351,27 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                   <Table.Td>
                     <Badge
                       size="xs"
-                      variant={r.status === "Retest pending" ? "outline" : "light"}
-                      color={r.status === "Retest pending" ? "orange" : "teal"}
+                      variant="light"
+                      styles={{
+                        root: {
+                          backgroundColor:
+                            r.status === "Retest pending"
+                              ? "rgba(250, 195, 144, 0.34)"
+                              : r.status === "Resolved"
+                              ? "rgba(144, 171, 134, 0.28)"
+                              : "rgba(161, 206, 197, 0.34)",
+                          color:
+                            r.status === "Retest pending"
+                              ? "var(--accent-terracotta)"
+                              : "var(--color-primary)",
+                        },
+                      }}
                     >
                       {r.status}
                     </Badge>
+                    <Box mt="var(--space-1)">
+                      <SlaClockBadges report={r} size="xs" />
+                    </Box>
                   </Table.Td>
                   <Table.Td>
                     {(() => {
@@ -276,7 +384,16 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                         (currentUserName && r.assignedDefender?.toLowerCase().includes(currentUserName.toLowerCase()));
 
                       return isAssignedToCaller ? (
-                        <Badge size="xs" variant="filled" color="blue">
+                        <Badge
+                          size="xs"
+                          variant="filled"
+                          styles={{
+                            root: {
+                              backgroundColor: "var(--accent-teal)",
+                              color: "#FFFFFF",
+                            },
+                          }}
+                        >
                           You ({r.assignedDefender})
                         </Badge>
                       ) : (

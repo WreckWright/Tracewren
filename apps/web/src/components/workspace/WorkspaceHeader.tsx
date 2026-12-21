@@ -1,16 +1,24 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActionIcon,
   Badge,
   Box,
   Button,
   Group,
-  Indicator,
   Menu,
   Text,
 } from "@mantine/core";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
-import { ViewMode, formatRole, Membership, UserProfile } from "./types";
+import { WorkspaceSearchBar } from "./WorkspaceSearchBar";
+import {
+  DiscussionMessageItem,
+  Membership,
+  ProgramItem,
+  ReportItem,
+  TriageMemberItem,
+  UserProfile,
+  ViewMode,
+} from "./types";
 
 interface WorkspaceHeaderProps {
   viewMode: ViewMode;
@@ -21,7 +29,20 @@ interface WorkspaceHeaderProps {
   setMobileMenuOpen: (open: boolean) => void;
   setSelectedReportId: (id: string) => void;
   selectedProgramSlug?: string | null;
+  onSelectProgramSlug?: (slug: string | null) => void;
   activeReportStatus?: string;
+  reportsList?: ReportItem[];
+  programsList?: ProgramItem[];
+  discussions?: DiscussionMessageItem[];
+  triageMembers?: TriageMemberItem[];
+}
+
+interface WorkspaceNotificationItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  targetView: ViewMode;
+  targetReportId: string;
 }
 
 export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
@@ -33,34 +54,145 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
   setMobileMenuOpen,
   setSelectedReportId,
   selectedProgramSlug,
+  onSelectProgramSlug,
   activeReportStatus,
+  reportsList = [],
+  programsList = [],
+  discussions = [],
+  triageMembers = [],
 }) => {
+  const storageKey = `caulvyn_read_notif_${activeOrg?.organizationId || "default"}`;
+  const [readIds, setReadIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setReadIds(parsed);
+        } else {
+          setReadIds([]);
+        }
+      } catch {
+        setReadIds([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey]);
+
+  const notifications = useMemo<WorkspaceNotificationItem[]>(() => {
+    const items: WorkspaceNotificationItem[] = [];
+
+    // 1. Retest-pending reports take top priority
+    for (const r of reportsList) {
+      if (r.status === "Retest pending") {
+        items.push({
+          id: `retest-${r.id}`,
+          title: `Retest Pending · ${r.reportId || r.id}`,
+          subtitle: r.title,
+          targetView: "report",
+          targetReportId: r.id,
+        });
+      }
+    }
+
+    // 2. Recent discussion messages (most recent first, excluding own messages if identifiable)
+    const currentName = (user?.fullName || "").trim().toLowerCase();
+    const recentMsgs = [...discussions].reverse();
+    for (const m of recentMsgs) {
+      if (currentName && m.senderName.trim().toLowerCase() === currentName) {
+        continue;
+      }
+      items.push({
+        id: `msg-${m.id}`,
+        title: `New Message · ${m.reportId}`,
+        subtitle: `${m.senderName}: ${m.content.slice(0, 56)}${m.content.length > 56 ? "..." : ""}`,
+        targetView: "discussions",
+        targetReportId: m.reportId,
+      });
+      if (items.length >= 6) break;
+    }
+
+    // 3. Active intake reports under review
+    for (const r of reportsList) {
+      if (items.length >= 6) break;
+      if (r.status === "Under review" || r.status === "Triaged") {
+        items.push({
+          id: `report-${r.id}`,
+          title: `${r.status} · ${r.reportId || r.id}`,
+          subtitle: `${r.title} (${r.reporter || "Anonymous Researcher"})`,
+          targetView: "report",
+          targetReportId: r.id,
+        });
+      }
+    }
+
+    return items.slice(0, 6);
+  }, [reportsList, discussions, user?.fullName]);
+
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !readIds.includes(n.id)).length,
+    [notifications, readIds],
+  );
+
+  const persistReadIds = (next: string[]) => {
+    setReadIds(next);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {}
+    }
+  };
+
+  const handleNotificationClick = (item: WorkspaceNotificationItem) => {
+    if (!readIds.includes(item.id)) {
+      persistReadIds([...readIds, item.id]);
+    }
+    if (item.targetReportId) {
+      setSelectedReportId(item.targetReportId);
+    }
+    setViewMode(item.targetView);
+  };
+
+  const handleMarkAllRead = () => {
+    const allIds = Array.from(new Set([...readIds, ...notifications.map((n) => n.id)]));
+    persistReadIds(allIds);
+  };
+
   return (
     <Box
       component="header"
-      px={{ base: 10, xs: 14, sm: 18 }}
+      px={{ base: 16, sm: 24, md: 32 }}
       style={{
-        height: 52,
+        height: 60,
         borderBottom: "1px solid var(--border-subtle)",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
+        gap: 16,
         backgroundColor: "var(--canvas-bg)",
+        boxShadow: "var(--header-shadow)",
         position: "sticky",
         top: 0,
         zIndex: 50,
       }}
     >
-      {/* Left: Hamburger (mobile) + Breadcrumbs */}
-      <Group gap="xs" align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
+      {/* Left: Hamburger (mobile) + Clean Workspace Context & Active View Title */}
+      <Group gap={10} align="center" wrap="nowrap" style={{ minWidth: 0, flex: 1, overflow: "hidden" }}>
         <ActionIcon
           variant="subtle"
           color="gray"
           hiddenFrom="md"
-          size={32}
+          size={44}
           onClick={() => setMobileMenuOpen(true)}
           aria-label="Open mobile navigation menu"
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 0, width: 44, height: 44, minWidth: 44, minHeight: 44 }}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <line x1="3" y1="12" x2="21" y2="12" />
@@ -69,129 +201,71 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
           </svg>
         </ActionIcon>
 
-        {/* Organization Breadcrumb Link (Visible on xs and up) */}
-        <Group gap={4} align="center" wrap="nowrap" visibleFrom="xs">
+        {/* Clean Workspace Org Pill */}
+        <button
+          type="button"
+          onClick={() => setViewMode("workspaces")}
+          title="Switch Workspace"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            height: 32,
+            padding: "0 10px 0 6px",
+            borderRadius: 8,
+            backgroundColor: "var(--accent-slate-bg)",
+            border: "1px solid var(--accent-slate-border)",
+            cursor: "pointer",
+            flexShrink: 0,
+          }}
+        >
+          <Box
+            style={{
+              width: 20,
+              height: 20,
+              borderRadius: 5,
+              backgroundColor: "var(--accent-slate-strong)",
+              color: "var(--canvas-bg)",
+              fontSize: "11px",
+              fontWeight: 700,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            {(activeOrg?.organizationName || "W").charAt(0).toUpperCase()}
+          </Box>
           <Text
             size="xs"
-            fw={viewMode === "dashboard" ? 700 : 600}
-            style={{
-              color: viewMode === "dashboard" ? "var(--text-primary)" : "var(--text-muted)",
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-            }}
-            onClick={() => setViewMode("dashboard")}
+            fw={600}
             truncate
-            maw={{ xs: 120, sm: 160 }}
-            title="Return to Governance Overview"
+            maw={{ base: 90, sm: 150 }}
+            style={{ color: "var(--text-primary)" }}
           >
-            {activeOrg?.organizationName || "Select Workspace"}
+            {activeOrg?.organizationName || "Workspace"}
           </Text>
-          <Badge size="xs" variant="light" color={activeOrg?.role === "ORG_OWNER" ? "teal" : "blue"}>
-            {activeOrg?.role === "ORG_OWNER" ? "Owner" : formatRole(activeOrg?.role)}
-          </Badge>
-        </Group>
+        </button>
 
-        <Text size="xs" c="dimmed" visibleFrom="xs" style={{ flexShrink: 0 }}>/</Text>
+        <Text size="sm" c="dimmed" visibleFrom="xs" style={{ flexShrink: 0, opacity: 0.5 }}>
+          /
+        </Text>
 
-        {/* Dynamic View Segment */}
-        {viewMode === "dashboard" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 135, xs: 160, sm: 200 }} style={{ color: "var(--text-primary)" }}>
-              Governance Overview
-            </Text>
-            <Text size="11px" fw={600} c="teal" visibleFrom="sm">
-              · Tenant Perimeter
-            </Text>
-          </Group>
-        )}
-
-        {viewMode === "workspaces" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 140, xs: 180, sm: 220 }} style={{ color: "var(--text-primary)" }}>
-              Assigned Workspaces Directory
-            </Text>
-            <Text size="11px" fw={600} c="dimmed">· Tenant Switcher</Text>
-          </Group>
-        )}
-
-        {viewMode === "programs" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 135, xs: 160, sm: 200 }} style={{ color: "var(--text-primary)" }}>
-              In-House Programs
-            </Text>
-            <Text size="11px" fw={600} c="dimmed">· Active Scopes</Text>
-          </Group>
-        )}
-
-        {viewMode === "reports" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 135, xs: 160, sm: 200 }} style={{ color: "var(--text-primary)" }}>
-              Reports Queue
-            </Text>
-            {selectedProgramSlug && (
-              <Badge size="xs" variant="outline" color="teal">
-                Scope: {selectedProgramSlug}
-              </Badge>
-            )}
-          </Group>
-        )}
-
-        {viewMode === "cvss-calculator" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 180, xs: 220, sm: 300 }} style={{ color: "var(--text-primary)" }}>
-              CVSS 3.1 &amp; SLA Calculator
-            </Text>
-            <Text size="11px" fw={600} c="dimmed" visibleFrom="sm">
-              · FIRST.org Engine
-            </Text>
-          </Group>
-        )}
-
-        {viewMode === "triage-members" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 135, xs: 160, sm: 200 }} style={{ color: "var(--text-primary)" }}>
-              Triage Team
-            </Text>
-            <Text size="11px" fw={600} c="dimmed">· Workspace Defenders</Text>
-          </Group>
-        )}
-
-        {viewMode === "discussions" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
-            <Text size="xs" fw={700} truncate maw={{ base: 135, xs: 160, sm: 200 }} style={{ color: "var(--text-primary)" }}>
-              Dual-Lane Discussions
-            </Text>
-            <Text size="11px" fw={600} c="dimmed">· Class B &amp; C</Text>
-          </Group>
-        )}
-
-        {viewMode === "report" && (
-          <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
+        {/* Clean Active View Title */}
+        {viewMode === "report" ? (
+          <Group gap={8} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
             <Text
-              size="xs"
+              size="sm"
+              fw={500}
+              visibleFrom="sm"
               style={{ cursor: "pointer", color: "var(--text-muted)", flexShrink: 0 }}
               onClick={() => setViewMode("reports")}
-              visibleFrom="sm"
             >
-              Reports Queue
+              Reports
             </Text>
-            <Text size="xs" c="dimmed" visibleFrom="sm" style={{ flexShrink: 0 }}>/</Text>
-            <ActionIcon
-              variant="subtle"
-              size={20}
-              color="gray"
-              hiddenFrom="sm"
-              onClick={() => setViewMode("reports")}
-              title="Back to Reports"
-              aria-label="Back to Reports"
-              style={{ flexShrink: 0 }}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <line x1="19" y1="12" x2="5" y2="12" />
-                <polyline points="12 19 5 12 12 5" />
-              </svg>
-            </ActionIcon>
-            <Text size="xs" fw={700} ff="monospace" style={{ color: "var(--text-primary)", flexShrink: 0 }}>
+            <Text size="sm" c="dimmed" visibleFrom="sm" style={{ flexShrink: 0, opacity: 0.5 }}>
+              /
+            </Text>
+            <Text size="sm" fw={700} ff="monospace" style={{ color: "var(--text-primary)", flexShrink: 0 }}>
               {selectedReportId}
             </Text>
             {activeReportStatus && (
@@ -200,50 +274,58 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
               </Badge>
             )}
           </Group>
+        ) : (
+          <Group gap={8} align="center" wrap="nowrap" style={{ minWidth: 0, overflow: "hidden" }}>
+            <Text size="sm" fw={700} truncate style={{ color: "var(--text-primary)" }}>
+              {viewMode === "dashboard" && "Governance Overview"}
+              {viewMode === "workspaces" && "Workspaces"}
+              {viewMode === "programs" && "In-House Programs"}
+              {viewMode === "reports" && "Vulnerability Reports"}
+              {viewMode === "cvss-calculator" && "CVSS 3.1 Calculator"}
+              {viewMode === "triage-members" && "Triage Team"}
+              {viewMode === "discussions" && "Dual-Lane Discussions"}
+            </Text>
+            {viewMode === "reports" && selectedProgramSlug && (
+              <Badge size="xs" variant="outline" color="teal" style={{ flexShrink: 0 }}>
+                {selectedProgramSlug}
+              </Badge>
+            )}
+          </Group>
         )}
       </Group>
 
-      {/* Right Controls */}
-      <Group gap={6} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
-        {/* Search Shortcut */}
-        <Button
-          variant="default"
-          size="xs"
-          radius="md"
-          visibleFrom="md"
-          style={{
-            height: 28,
-            backgroundColor: "var(--surface-subtle)",
-            border: "1px solid var(--border-subtle)",
-            color: "var(--text-muted)",
-            fontSize: "12px",
-            fontWeight: 500,
+      {/* Right Controls (pixel-exact 36px height & balanced 12px spacing) */}
+      <Group gap={12} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
+        <WorkspaceSearchBar
+          reportsList={reportsList}
+          programsList={programsList}
+          discussions={discussions}
+          triageMembers={triageMembers}
+          onNavigateView={setViewMode}
+          onSelectReport={(reportId, targetView = "report") => {
+            setSelectedReportId(reportId);
+            setViewMode(targetView);
           }}
-          leftSection={
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-          }
-          rightSection={
-            <Text size="10px" fw={600} c="dimmed" style={{ padding: "0 4px", fontFamily: "var(--font-mono)" }}>
-              ⌘ K
-            </Text>
-          }
-        >
-          Search workspace...
-        </Button>
+          onSelectProgram={(slug) => {
+            if (onSelectProgramSlug) onSelectProgramSlug(slug);
+            setViewMode("reports");
+          }}
+        />
 
-        {/* Notifications Popover */}
-        <Menu shadow="md" width={280} position="bottom-end">
+        {/* Notifications Popover (Live Workspace Activity) */}
+        <Menu shadow="md" width={340} position="bottom-end">
           <Menu.Target>
             <ActionIcon
               variant="default"
-              size={32}
+              size={44}
               radius="md"
-              aria-label="Notifications"
-              title="Active Triage Alerts & SLA Timers"
+              aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
+              title="Active Triage Alerts & Recent Activity"
               style={{
+                width: 44,
+                height: 44,
+                minHeight: 44,
+                boxSizing: "border-box",
                 position: "relative",
                 border: "1px solid var(--border-subtle)",
                 backgroundColor: "var(--surface-subtle)",
@@ -254,81 +336,172 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
                 <path d="M13.73 21a2 2 0 0 1-3.46 0" />
               </svg>
-              <Box
-                style={{
-                  position: "absolute",
-                  top: 2,
-                  right: 2,
-                  minWidth: 13,
-                  height: 13,
-                  padding: "0 2px",
-                  borderRadius: 7,
-                  backgroundColor: "#16654C",
-                  color: "#FFFFFF",
-                  fontSize: "8.5px",
-                  fontWeight: 700,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  lineHeight: 1,
-                  boxShadow: "0 0 0 1px var(--surface-subtle)",
-                }}
-              >
-                3
-              </Box>
+              {unreadCount > 0 && (
+                <Box
+                  style={{
+                    position: "absolute",
+                    top: 3,
+                    right: 3,
+                    minWidth: 14,
+                    height: 14,
+                    padding: "0 3px",
+                    borderRadius: 7,
+                    backgroundColor: "var(--accent-coral)",
+                    color: "#FFFFFF",
+                    fontSize: "9px",
+                    fontWeight: 700,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    lineHeight: 1,
+                    boxShadow: "0 0 0 1px var(--surface-subtle)",
+                  }}
+                >
+                  {unreadCount}
+                </Box>
+              )}
             </ActionIcon>
           </Menu.Target>
 
-          <Menu.Dropdown style={{ backgroundColor: "var(--surface-card)" }}>
+          <Menu.Dropdown style={{ backgroundColor: "var(--surface-card)", overflow: "hidden" }}>
             <Box p="xs">
-              <Group justify="space-between" mb="xs">
-                <Text size="xs" fw={700} style={{ color: "var(--text-primary)" }}>Activity & Notifications</Text>
-                <Text size="10px" fw={700} c="teal">3 Unread</Text>
+              <Group justify="space-between" mb="xs" wrap="nowrap">
+                <Text size="xs" fw={700} style={{ color: "var(--text-primary)" }}>
+                  Activity &amp; Notifications
+                </Text>
+                <Group gap={8} wrap="nowrap">
+                  <Text size="10px" fw={700} c={unreadCount > 0 ? "teal" : "dimmed"}>
+                    {unreadCount} Unread
+                  </Text>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleMarkAllRead();
+                      }}
+                      style={{
+                        background: "transparent",
+                        border: "none",
+                        padding: 0,
+                        margin: 0,
+                        fontSize: "10px",
+                        fontWeight: 600,
+                        color: "var(--color-primary)",
+                        cursor: "pointer",
+                        textDecoration: "underline",
+                      }}
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </Group>
               </Group>
               <Menu.Divider />
-              <Menu.Item style={{ padding: "8px 10px" }} onClick={() => { setSelectedReportId("BBT-0241"); setViewMode("report"); }}>
-                <Text size="xs" fw={600} style={{ color: "var(--text-primary)" }}>Retest Requested · BBT-0241</Text>
-                <Text size="10px" c="dimmed">Submitter verified git patch commit</Text>
-              </Menu.Item>
-              <Menu.Item style={{ padding: "8px 10px" }} onClick={() => setViewMode("discussions")}>
-                <Text size="xs" fw={600} style={{ color: "var(--text-primary)" }}>New Dual-Lane Message</Text>
-                <Text size="10px" c="dimmed">Sarah Chen posted to #triage-stream</Text>
-              </Menu.Item>
-              <Menu.Item style={{ padding: "8px 10px" }} onClick={() => setViewMode("triage-members")}>
-                <Text size="xs" fw={600} style={{ color: "var(--text-primary)" }}>Defender Onboarded</Text>
-                <Text size="10px" c="dimmed">Mina Patel registered Curve25519 key</Text>
-              </Menu.Item>
+              {notifications.length === 0 ? (
+                <Box py="md" style={{ textAlign: "center" }}>
+                  <Text size="xs" c="dimmed">
+                    All caught up — no pending alerts.
+                  </Text>
+                </Box>
+              ) : (
+                notifications.map((item) => {
+                  const isUnread = !readIds.includes(item.id);
+                  return (
+                    <Menu.Item
+                      key={item.id}
+                      styles={{
+                        item: {
+                          padding: "8px 10px",
+                          backgroundColor: isUnread ? "var(--surface-subtle)" : "transparent",
+                          borderRadius: 6,
+                          marginTop: 4,
+                        },
+                        itemLabel: {
+                          minWidth: 0,
+                          overflow: "hidden",
+                        },
+                      }}
+                      onClick={() => handleNotificationClick(item)}
+                    >
+                      <Group justify="space-between" align="center" wrap="nowrap" gap="xs" style={{ width: "100%", minWidth: 0 }}>
+                        <Box style={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+                          <Text size="xs" fw={isUnread ? 700 : 500} truncate style={{ color: "var(--text-primary)" }}>
+                            {item.title}
+                          </Text>
+                          <Text size="11px" c="dimmed" truncate>
+                            {item.subtitle}
+                          </Text>
+                        </Box>
+                        {isUnread && (
+                          <Box
+                            style={{
+                              width: 6,
+                              height: 6,
+                              borderRadius: "50%",
+                              backgroundColor: "var(--color-primary)",
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                      </Group>
+                    </Menu.Item>
+                  );
+                })
+              )}
             </Box>
           </Menu.Dropdown>
         </Menu>
 
-        <Button
-          component="a"
-          href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
-          size="compact-xs"
-          variant="light"
-          color="teal"
-          visibleFrom="sm"
-          style={{ fontSize: "11px" }}
-        >
-          Setup Wizard
-        </Button>
+        {!activeOrg?.onboardingCompletedAt && (
+          <Button
+            component="a"
+            href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
+            size="sm"
+            radius="md"
+            variant="light"
+            visibleFrom="sm"
+            styles={{
+              root: {
+                height: 36,
+                minHeight: 36,
+                paddingLeft: 14,
+                paddingRight: 14,
+                fontSize: "12.5px",
+                fontWeight: 600,
+                boxSizing: "border-box",
+                backgroundColor: "rgba(250, 195, 144, 0.28)",
+                color: "var(--accent-terracotta)",
+                border: "1px solid rgba(249, 126, 109, 0.30)",
+              },
+            }}
+          >
+            Setup Wizard
+          </Button>
+        )}
 
-        <ThemeToggle />
+        <ThemeToggle size={36} />
 
         {/* User Avatar */}
         <Box
           style={{
-            width: 28,
-            height: 28,
+            width: 36,
+            height: 36,
+            minHeight: 36,
+            boxSizing: "border-box",
             borderRadius: "50%",
-            backgroundColor: "#A8E6CF",
+            backgroundColor: "var(--accent-aqua)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: "12px",
+            fontSize: "13px",
             fontWeight: 700,
-            color: "#1B4D3E",
+            color: "var(--color-primary)",
             cursor: "pointer",
             flexShrink: 0,
           }}

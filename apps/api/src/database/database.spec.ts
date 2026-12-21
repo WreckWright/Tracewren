@@ -1,0 +1,115 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { HttpStatus } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from './prisma.service.js';
+import { PrismaExceptionFilter } from './prisma-exception.filter.js';
+
+describe('PrismaService', () => {
+  const originalEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalEnv;
+  });
+
+  it('constructs with development and production logging configs and connects/disconnects', async () => {
+    process.env.NODE_ENV = 'development';
+    const devService = new PrismaService();
+    const connectSpy = vi.spyOn(devService, '$connect').mockResolvedValueOnce(undefined);
+    const disconnectSpy = vi.spyOn(devService, '$disconnect').mockResolvedValueOnce(undefined);
+
+    await devService.onModuleInit();
+    expect(connectSpy).toHaveBeenCalledOnce();
+
+    await devService.onModuleDestroy();
+    expect(disconnectSpy).toHaveBeenCalledOnce();
+
+    process.env.NODE_ENV = 'test';
+    const testService = new PrismaService();
+    vi.spyOn(testService, '$connect').mockRejectedValueOnce(new Error('conn refused'));
+    await expect(testService.onModuleInit()).rejects.toThrow('conn refused');
+  });
+
+  it('withTenantContext validates UUID fail-closed and sets transaction-local RLS tenant context', async () => {
+    const service = new PrismaService();
+    await expect(service.withTenantContext('not-a-uuid', async () => 'x')).rejects.toThrow(/valid UUID/i);
+
+    const txExec = vi.fn().mockResolvedValue(1);
+    const txSpy = vi
+      .spyOn(service, '$transaction')
+      .mockImplementation(async (fn: any) => fn({ $executeRaw: txExec }));
+
+    const result = await service.withTenantContext('11111111-1111-4111-8111-111111111111', async () => 'tenant-ok');
+    expect(result).toBe('tenant-ok');
+    expect(txSpy).toHaveBeenCalledOnce();
+    expect(txExec).toHaveBeenCalledOnce();
+  });
+});
+
+describe('PrismaExceptionFilter', () => {
+  function makeHost() {
+    const json = vi.fn();
+    const status = vi.fn().mockReturnValue({ json });
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => ({ status }),
+      }),
+    };
+    return { host: host as any, status, json };
+  }
+
+  it('maps P2002 (with and without target) to 409 Conflict', () => {
+    const filter = new PrismaExceptionFilter();
+    const { host, status, json } = makeHost();
+
+    const p2002 = new Prisma.PrismaClientKnownRequestError('Unique violation', {
+      code: 'P2002',
+      clientVersion: '6.19.3',
+      meta: { target: ['email'] },
+    });
+    filter.catch(p2002, host);
+    expect(status).toHaveBeenCalledWith(HttpStatus.CONFLICT);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ message: 'A record with this email already exists.' }));
+
+    const p2002NoTarget = new Prisma.PrismaClientKnownRequestError('Unique violation', {
+      code: 'P2002',
+      clientVersion: '6.19.3',
+    });
+    filter.catch(p2002NoTarget, host);
+    expect(json).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: 'A record with this field already exists.' }),
+    );
+  });
+
+  it('maps P1001/P1002/P1003 and PrismaClientInitializationError to 503 Service Unavailable', () => {
+    const filter = new PrismaExceptionFilter();
+    for (const code of ['P1001', 'P1002', 'P1003']) {
+      const { host, status } = makeHost();
+      const err = new Prisma.PrismaClientKnownRequestError('Unavailable', {
+        code,
+        clientVersion: '6.19.3',
+      });
+      filter.catch(err, host);
+      expect(status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    const { host, status, json } = makeHost();
+    const initErr = new Prisma.PrismaClientInitializationError('Init error', '6.19.3');
+    filter.catch(initErr, host);
+    expect(status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Database server is initializing. Please retry in a moment.' }),
+    );
+  });
+
+  it('maps unknown PrismaClientKnownRequestError codes to 500 Internal Server Error', () => {
+    const filter = new PrismaExceptionFilter();
+    const { host, status, json } = makeHost();
+    const err = new Prisma.PrismaClientKnownRequestError('Other DB error', {
+      code: 'P2025',
+      clientVersion: '6.19.3',
+    });
+    filter.catch(err, host);
+    expect(status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 500 }));
+  });
+});

@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireAuthenticatedSession } from "../_auth";
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAuthenticatedSession(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json().catch(() => ({}));
-    const token = body.token?.trim() || process.env.GITHUB_TOKEN;
+    const token = typeof body?.token === "string" ? body.token.trim() : "";
 
     if (!token) {
       return NextResponse.json(
@@ -15,11 +19,13 @@ export async function POST(req: NextRequest) {
     const headers: Record<string, string> = {
       Accept: "application/vnd.github.v3+json",
       Authorization: `Bearer ${token}`,
-      "User-Agent": "BugBountyTrack-Verifier/1.0",
+      "User-Agent": "Caulvyn-Verifier/1.0",
     };
 
-    // 1. Fetch authenticated user profile
-    const userRes = await fetch("https://api.github.com/user", { headers });
+    const userRes = await fetch("https://api.github.com/user", {
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
 
     if (!userRes.ok) {
       if (userRes.status === 401) {
@@ -36,10 +42,12 @@ export async function POST(req: NextRequest) {
 
     const userData = await userRes.json();
 
-    // 2. Fetch authenticated user's organizations
     let orgs: Array<{ login: string; avatarUrl: string }> = [];
     try {
-      const orgsRes = await fetch("https://api.github.com/user/orgs?per_page=50", { headers });
+      const orgsRes = await fetch("https://api.github.com/user/orgs?per_page=50", {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
       if (orgsRes.ok) {
         const orgsData = await orgsRes.json();
         if (Array.isArray(orgsData)) {
@@ -65,8 +73,7 @@ export async function POST(req: NextRequest) {
         orgs,
       },
     });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error validating GitHub user.";
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Internal error validating GitHub user." }, { status: 500 });
   }
 }

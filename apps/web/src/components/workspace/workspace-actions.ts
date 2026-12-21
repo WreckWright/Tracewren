@@ -1,11 +1,13 @@
-import { ProgramItem, TriageMemberItem } from "./types";
-import { savePrograms, saveMembers } from "./storage";
+import { ProgramItem } from "./types";
+import { mapServerProgram } from "./storage";
+import { orgRequest, verifyStepUp } from "@/lib/api-client";
+import { GitHubCommitData } from "./report/tabs/ReportRemediationTab";
 
 export async function createWorkspaceApi(params: {
   orgName: string;
   slug: string;
   domain?: string;
-}): Promise<any> {
+}): Promise<{ organizationSlug?: string; slug?: string; [key: string]: unknown }> {
   const res = await fetch("/api/auth/create-workspace", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -24,78 +26,57 @@ export async function createWorkspaceApi(params: {
   return res.json();
 }
 
+/**
+ * FR-1.3c (1) / FR-2.4: creates a program on the server after a fresh TOTP step-up. The program
+ * inherits the organization recovery key server-side; the returned row is what the UI shows.
+ */
 export async function createProgramApi(params: {
   name: string;
   slug: string;
   visibility: "PUBLIC" | "INVITE_ONLY";
   inScope: string[];
+  outOfScope: string[];
   safeHarborPolicy: string;
   organizationId: string;
-  orgSlug: string;
+  totpCode: string;
 }): Promise<ProgramItem> {
-  const newProg: ProgramItem = {
-    id: `prog-${Date.now()}`,
-    name: params.name,
-    slug: params.slug,
-    visibility: params.visibility,
-    inScope: params.inScope,
-    outOfScope: ["Third-party services", "Denial of service testing"],
-    safeHarborPolicy: params.safeHarborPolicy,
-    activeReportsCount: 0,
-    defendersCount: 1,
-    rfc9116Url: `/api/v1/programs/${params.slug}/security.txt`,
-    createdAt: "Just now",
-  };
-
-  fetch("/api/v1/programs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  }).catch(() => {});
-
-  return newProg;
+  await verifyStepUp(params.totpCode);
+  const { totpCode: _code, ...body } = params;
+  const result = await orgRequest<{ program?: Record<string, unknown> }>(
+    params.organizationId,
+    "/api/v1/programs",
+    { method: "POST", body },
+    "The program was not created",
+  );
+  if (!result.program) throw new Error("The server did not return the new program.");
+  return mapServerProgram(result.program);
 }
 
+export interface MemberInviteResponse {
+  success: boolean;
+  onboardingUrl?: string;
+  directAccepted?: boolean;
+  message?: string;
+  smtpSent?: boolean;
+}
+
+/** FR-1.3c (3): invites a defender to a program after a fresh TOTP step-up. Throws on any failure. */
 export async function sendMemberInviteApi(params: {
   email: string;
   role: string;
   programName: string;
-  organizationId: string;
   programSlug: string;
-  inviterName: string;
-  inviterEmail: string;
-}): Promise<{ success: boolean; data: any; newMember: TriageMemberItem }> {
-  let inviteData: any = {};
-  try {
-    const res = await fetch("/api/v1/invitations/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(params),
-    });
-    inviteData = await res.json().catch(() => ({}));
-  } catch {
-    // Offline fallback
-  }
-
-  const memberName = params.email
-    .split("@")[0]
-    .replace(/[._]/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-
-  const newMember: TriageMemberItem = {
-    id: `m-${Date.now()}`,
-    userId: `u-${Date.now()}`,
-    name: memberName,
-    email: params.email,
-    role: params.role as any,
-    programName: params.programName,
-    keyStatus: "Curve25519 Active Key",
-    keyFingerprint: "sha256:" + Math.random().toString(36).substring(2, 18),
-    activeReportsAssigned: 0,
-    avatarColor: "teal",
-  };
-
-  return { success: true, data: inviteData, newMember };
+  organizationId: string;
+  totpCode: string;
+}): Promise<MemberInviteResponse> {
+  await verifyStepUp(params.totpCode);
+  const { totpCode: _code, ...body } = params;
+  return orgRequest<MemberInviteResponse>(
+    params.organizationId,
+    "/api/v1/invitations/send",
+    { method: "POST", body },
+    "The invitation was not sent",
+  );
 }
 
 export async function verifyGitHubCommitApi(params: {
@@ -103,7 +84,12 @@ export async function verifyGitHubCommitApi(params: {
   commitSha: string;
   targetBranch: string;
   tokenOverride?: string;
-}): Promise<any> {
+  organizationId?: string;
+}): Promise<{
+  verified?: boolean;
+  error?: string;
+  data?: GitHubCommitData;
+}> {
   const res = await fetch("/api/github/verify-commit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -112,6 +98,7 @@ export async function verifyGitHubCommitApi(params: {
       commitSha: params.commitSha,
       targetBranch: params.targetBranch,
       githubToken: params.tokenOverride,
+      organizationId: params.organizationId,
     }),
   });
   return res.json();
@@ -122,15 +109,16 @@ export async function executeGitHubCommitVerification(params: {
   commitSha: string;
   targetBranch: string;
   tokenOverride?: string;
+  organizationId?: string;
 }): Promise<{
   verified: boolean;
-  data?: any;
+  data?: GitHubCommitData;
   feedback: string;
   error?: string;
 }> {
   try {
     const data = await verifyGitHubCommitApi(params);
-    if (!data?.verified) {
+    if (!data?.verified || !data.data) {
       const err = data?.error || "GitHub commit verification failed.";
       return { verified: false, feedback: err, error: err };
     }
@@ -148,83 +136,12 @@ export async function executeGitHubCommitVerification(params: {
 export async function assignReportDefenderApi(
   reportId: string,
   params: { defenderId?: string; defenderEmail?: string; defenderName?: string }
-): Promise<any> {
+): Promise<Record<string, unknown>> {
   const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/assign`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify(params),
   });
   return res.json();
-}
-
-export function buildRetestInvitationMessage(params: {
-  reportId: string;
-  reportTitle: string;
-  deploymentEnv: string;
-  deployedVersion: string;
-  attemptNo: number;
-}): import("./types").DiscussionMessageItem {
-  return {
-    id: `msg-${Date.now()}`,
-    reportId: params.reportId,
-    reportTitle: params.reportTitle,
-    senderName: "System Outbox (SLA Gateway)",
-    senderRole: "Automated Verifier",
-    senderActorType: "SYSTEM",
-    lane: "RESEARCHER_ORG",
-    content: `[RETEST INVITATION] Candidate fix deployed to ${params.deploymentEnv} (${params.deployedVersion}). Submitter retest window open for 14 days bound to Attempt #${params.attemptNo}.`,
-    createdAt: "Just now",
-    isEncrypted: true,
-  };
-}
-
-export function buildSimulatedResearcherReply(params: {
-  reportId: string;
-  reportTitle: string;
-  deployedVersion: string;
-}): import("./types").DiscussionMessageItem {
-  return {
-    id: `msg-${Date.now()}`,
-    reportId: params.reportId,
-    reportTitle: params.reportTitle,
-    senderName: "Alex Rivera",
-    senderRole: "Security Researcher",
-    senderActorType: "HUNTER",
-    lane: "RESEARCHER_ORG",
-    content: `I executed the retest on Production (${params.deployedVersion}). Cross-workspace access was denied with 403 Forbidden under the new boundary policy. Cryptographic retest PASSED.`,
-    createdAt: "Just now",
-    isEncrypted: true,
-  };
-}
-
-export function createFallbackIngestedReport(params: {
-  programSlug: string;
-  title: string;
-  summary: string;
-  severity: "Critical" | "High" | "Medium" | "Low";
-  cvss: number;
-  targetAsset: string;
-  reporter: string;
-}): import("./types").ReportItem {
-  const parts = (params.programSlug || "BBT").split(/[\s\-_]+/).filter(Boolean);
-  let prefix = parts.length > 1 ? parts.map((s) => s[0].toUpperCase()).join("").slice(0, 4) : params.programSlug.slice(0, 4).toUpperCase();
-  if (params.programSlug.toLowerCase() === "taha") prefix = "TH";
-  const stringId = `${prefix}-01`;
-  return {
-    id: stringId,
-    reportId: stringId,
-    programSlug: params.programSlug,
-    title: params.title,
-    summary: params.summary || "In-scope vulnerability report ingested.",
-    reporter: params.reporter,
-    severity: params.severity,
-    cvss: params.cvss,
-    status: "Under review",
-    bounty: params.severity === "Critical" ? "$3,000" : params.severity === "High" ? "$2,000" : params.severity === "Medium" ? "$1,000" : "$400",
-    environment: "Production",
-    version: "v0.8.4",
-    assignedDefender: params.reporter,
-    createdAt: "Just now",
-    updatedAt: "Just now",
-  };
 }

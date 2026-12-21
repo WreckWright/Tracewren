@@ -27,8 +27,8 @@ interface PublicProgram {
   slug: string;
   visibility: string;
   policyMarkdown?: string;
-  activeReportsCount: number;
-  defendersCount: number;
+  inScope?: string[];
+  outOfScope?: string[];
   organization?: {
     id: string;
     name: string;
@@ -74,8 +74,8 @@ export default function PublicProgramsPage() {
     >
       <Navbar />
 
-      <Box component="main" style={{ flex: 1, padding: "clamp(2rem, 4vw, 3.5rem) 0" }}>
-        <Container size="1600px" px={{ base: "md", md: "xl" }} style={{ maxWidth: "1600px" }}>
+      <Box component="main" style={{ flex: 1, padding: "var(--page-pad-y) 0" }}>
+        <Container size="var(--container-max-width)" px={{ base: "md", md: "xl" }} style={{ maxWidth: "var(--container-max-width)" }}>
           <Stack gap="xl">
             <Box>
               <Text
@@ -212,19 +212,19 @@ export default function PublicProgramsPage() {
                     <Box pt="sm" style={{ borderTop: "1px solid var(--border-subtle)" }}>
                       <Group justify="space-between" align="center" mb="sm">
                         <Text size="xs" c="dimmed">
-                          Reports Logged: <strong>{prog.activeReportsCount}</strong>
+                          In scope: <strong>{prog.inScope?.length ?? 0}</strong> asset{prog.inScope?.length === 1 ? "" : "s"}
                         </Text>
-                        <Text size="xs" c="dimmed">
-                          Triage Team: <strong>{prog.defendersCount}</strong>
-                        </Text>
+                        {prog.organization?.domainVerified && (
+                          <Text size="xs" c="dimmed">Domain verified</Text>
+                        )}
                       </Group>
                       <Button
                         component={Link}
                         href={`/programs/${encodeURIComponent(prog.slug)}`}
                         fullWidth
                         size="sm"
-                        style={{ backgroundColor: "var(--color-primary, #0B2E22)", color: "#FFFFFF" }}
-                        rightSection={<ArrowRightIcon size={14} color="#FFFFFF" />}
+                        style={{ backgroundColor: "var(--color-primary)", color: "var(--color-primary-contrast)" }}
+                        rightSection={<ArrowRightIcon size={14} color="currentColor" />}
                       >
                         Submit Guest Report
                       </Button>

@@ -4,14 +4,9 @@ import {
   TriageMemberItem,
   DiscussionMessageItem,
 } from "./types";
-import {
-  INITIAL_PROGRAMS,
-  INITIAL_REPORTS,
-  INITIAL_TRIAGE_MEMBERS,
-  INITIAL_DISCUSSIONS,
-} from "./mock-data";
 
 import { GithubConnectionState } from "./github/types";
+import { orgRequest, verifyStepUp } from "@/lib/api-client";
 
 export const STORAGE_KEYS = {
   PROGRAMS: "bbt_programs",
@@ -28,7 +23,7 @@ export function getTenantStorageKey(baseKey: string, orgId?: string | null): str
 
 export function loadSavedPrograms(orgId?: string | null): ProgramItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_PROGRAMS : [];
+    return [];
   }
   try {
     // Purge legacy non-tenanted global key if present to prevent cross-tenant contamination
@@ -43,9 +38,9 @@ export function loadSavedPrograms(orgId?: string | null): ProgramItem[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_PROGRAMS : [];
+  return [];
 }
 
 export function savePrograms(items: ProgramItem[], orgId?: string | null): void {
@@ -60,7 +55,7 @@ export function savePrograms(items: ProgramItem[], orgId?: string | null): void 
 
 export function loadSavedReports(orgId?: string | null): ReportItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_REPORTS : [];
+    return [];
   }
   try {
     const key = getTenantStorageKey(STORAGE_KEYS.REPORTS, orgId);
@@ -70,9 +65,9 @@ export function loadSavedReports(orgId?: string | null): ReportItem[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_REPORTS : [];
+  return [];
 }
 
 export function saveReports(items: ReportItem[], orgId?: string | null): void {
@@ -87,7 +82,7 @@ export function saveReports(items: ReportItem[], orgId?: string | null): void {
 
 export function loadSavedMembers(orgId?: string | null): TriageMemberItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_TRIAGE_MEMBERS : [];
+    return [];
   }
   try {
     const key = getTenantStorageKey(STORAGE_KEYS.TRIAGE_MEMBERS, orgId);
@@ -97,9 +92,9 @@ export function loadSavedMembers(orgId?: string | null): TriageMemberItem[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_TRIAGE_MEMBERS : [];
+  return [];
 }
 
 export function saveMembers(items: TriageMemberItem[], orgId?: string | null): void {
@@ -114,7 +109,7 @@ export function saveMembers(items: TriageMemberItem[], orgId?: string | null): v
 
 export function loadSavedDiscussions(orgId?: string | null): DiscussionMessageItem[] {
   if (typeof window === "undefined") {
-    return orgId === "org-acme-cyber" || !orgId ? INITIAL_DISCUSSIONS : [];
+    return [];
   }
   try {
     const key = getTenantStorageKey(STORAGE_KEYS.DISCUSSIONS, orgId);
@@ -134,9 +129,9 @@ export function loadSavedDiscussions(orgId?: string | null): DiscussionMessageIt
       }
     }
   } catch {
-    // Return tenant fallback on parse error
+    // Return empty array on parse error (no mock data fallback)
   }
-  return orgId === "org-acme-cyber" || !orgId ? INITIAL_DISCUSSIONS : [];
+  return [];
 }
 
 export function saveDiscussions(items: DiscussionMessageItem[], orgId?: string | null): void {
@@ -157,85 +152,57 @@ export function saveDiscussions(items: DiscussionMessageItem[], orgId?: string |
   }
 }
 
-export async function fetchServerPrograms(
-  orgId?: string | null,
-  orgSlug?: string | null
-): Promise<ProgramItem[]> {
-  try {
-    const params = new URLSearchParams();
-    if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
-    if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/programs${query}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data.map((d: any) => ({
-          id: d.id || `prog-${d.slug}`,
-          name: d.name || d.slug,
-          slug: d.slug,
-          visibility: d.visibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
-          inScope:
-            Array.isArray(d.inScope) && d.inScope.length > 0
-              ? d.inScope
-              : [`https://${d.slug}.caulvyn.com/*`, `api.${d.slug}.caulvyn.com`],
-          outOfScope: ["Third-party integrations", "Denial of service testing"],
-          safeHarborPolicy: d.policyMarkdown || "Standard safe harbor terms applied.",
-          activeReportsCount: d.activeReportsCount || 0,
-          defendersCount: d.defendersCount || 1,
-          rfc9116Url: `/api/v1/programs/${d.slug}/security.txt`,
-          createdAt: d.createdAt ? new Date(d.createdAt).toLocaleDateString() : "Active",
-        }));
-      }
-    }
-  } catch {
-    // Fallback if network offline
-  }
-  return [];
+/** Maps an organization program from GET /api/v1/programs (FR-2.4 scope comes from the server only). */
+export function mapServerProgram(d: Record<string, unknown>): ProgramItem {
+  const slug = String(d.slug);
+  return {
+    id: (d.id as string) || `prog-${slug}`,
+    name: (d.name as string) || slug,
+    slug,
+    visibility: d.visibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
+    inScope: Array.isArray(d.inScope) ? (d.inScope as string[]) : [],
+    outOfScope: Array.isArray(d.outOfScope) ? (d.outOfScope as string[]) : [],
+    safeHarborPolicy: (d.policyMarkdown as string) || "",
+    activeReportsCount: Number(d.activeReportsCount) || 0,
+    defendersCount: Number(d.defendersCount) || 0,
+    rfc9116Url: `/api/v1/programs/${slug}/security.txt`,
+    createdAt: d.createdAt ? new Date(String(d.createdAt)).toLocaleDateString() : "",
+  };
 }
 
-export async function fetchServerDefenders(
-  orgId?: string | null,
-  orgSlug?: string | null
-): Promise<TriageMemberItem[]> {
-  try {
-    const params = new URLSearchParams();
-    if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
-    if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/defenders${query}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data;
-      }
-    }
-  } catch {
-    // Fallback if offline
-  }
-  return [];
+function tenantQuery(orgId?: string | null, orgSlug?: string | null): string {
+  const params = new URLSearchParams();
+  if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
+  if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
+  return params.toString() ? `?${params.toString()}` : "";
 }
 
-export async function fetchServerReports(
-  orgId?: string | null,
-  orgSlug?: string | null
-): Promise<ReportItem[]> {
+/** Server lists are authoritative: an empty array means "none", null means the request failed. */
+async function fetchTenantList<T>(path: string, orgId?: string | null, orgSlug?: string | null): Promise<T[] | null> {
   try {
-    const params = new URLSearchParams();
-    if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
-    if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/reports${query}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data;
-      }
-    }
+    const res = await fetch(`${path}${tenantQuery(orgId, orgSlug)}`, {
+      credentials: "include",
+      headers: orgId ? { "x-organization-id": orgId } : undefined,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? (data as T[]) : null;
   } catch {
-    // Fallback if offline
+    return null;
   }
-  return [];
+}
+
+export async function fetchServerPrograms(orgId?: string | null, orgSlug?: string | null): Promise<ProgramItem[] | null> {
+  const rows = await fetchTenantList<Record<string, unknown>>("/api/v1/programs", orgId, orgSlug);
+  return rows ? rows.map(mapServerProgram) : null;
+}
+
+export async function fetchServerDefenders(orgId?: string | null, orgSlug?: string | null): Promise<TriageMemberItem[] | null> {
+  return fetchTenantList<TriageMemberItem>("/api/v1/defenders", orgId, orgSlug);
+}
+
+export async function fetchServerReports(orgId?: string | null, orgSlug?: string | null): Promise<ReportItem[] | null> {
+  return fetchTenantList<ReportItem>("/api/v1/reports", orgId, orgSlug);
 }
 
 export async function createReportOnServer(reportData: {
@@ -252,7 +219,8 @@ export async function createReportOnServer(reportData: {
   try {
     const res = await fetch("/api/v1/reports", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(reportData.organizationId ? { "x-organization-id": reportData.organizationId } : {}) },
+      credentials: "include",
       body: JSON.stringify(reportData),
     });
     if (res.ok) {
@@ -288,7 +256,9 @@ export function saveGithubConnection(conn: GithubConnectionState | null, orgId?:
     if (!conn) {
       localStorage.removeItem(key);
     } else {
-      localStorage.setItem(key, JSON.stringify(conn));
+      // Never persist raw GitHub Personal Access Tokens into localStorage
+      const { token: _redactedToken, ...safeConn } = conn;
+      localStorage.setItem(key, JSON.stringify({ ...safeConn, token: "" }));
     }
   } catch {
     // Ignore storage quota errors
@@ -306,13 +276,13 @@ export function syncServerTenantState(
   }
 ): void {
   fetchServerPrograms(orgId, orgSlug).then((progs) => {
-    if (progs && progs.length > 0 && callbacks.onPrograms) callbacks.onPrograms(progs);
+    if (progs && callbacks.onPrograms) callbacks.onPrograms(progs);
   });
   fetchServerDefenders(orgId, orgSlug).then((defs) => {
-    if (defs && defs.length > 0 && callbacks.onDefenders) callbacks.onDefenders(defs);
+    if (defs && callbacks.onDefenders) callbacks.onDefenders(defs);
   });
   fetchServerReports(orgId, orgSlug).then((reps) => {
-    if (reps && reps.length > 0 && callbacks.onReports) callbacks.onReports(reps);
+    if (reps && callbacks.onReports) callbacks.onReports(reps);
   });
   if (callbacks.onGithubConfig && orgId && orgId !== "org-acme-cyber") {
     fetchServerGithubConfig(orgId).then((cfg) => {
@@ -325,7 +295,7 @@ export async function fetchServerDiscussions(
   reportId: string
 ): Promise<DiscussionMessageItem[]> {
   try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`);
+    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, { credentials: "include" });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -338,14 +308,31 @@ export async function fetchServerDiscussions(
   return [];
 }
 
+export async function fetchDiscussionEncryptionTargets(reportId: string, organizationId: string): Promise<{
+  programId: string;
+  guestPublicKey: string | null;
+}> {
+  const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}`, {
+    credentials: "include",
+    headers: { "x-organization-id": organizationId },
+  });
+  if (!res.ok) throw new Error(`Could not load report encryption targets (${res.status}).`);
+  const report = await res.json() as { programId?: unknown; guestPublicKey?: unknown };
+  if (typeof report.programId !== "string") throw new Error("Report has no program encryption scope.");
+  return {
+    programId: report.programId,
+    guestPublicKey: typeof report.guestPublicKey === "string" ? report.guestPublicKey : null,
+  };
+}
+
 export async function postServerDiscussion(
   reportId: string,
-  msg: Partial<DiscussionMessageItem>
-): Promise<DiscussionMessageItem | null> {
-  try {
+  msg: Partial<DiscussionMessageItem> & { recipientSetVersion?: number }
+): Promise<DiscussionMessageItem> {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "include",
       body: JSON.stringify(msg),
     });
     if (res.ok) {
@@ -354,17 +341,14 @@ export async function postServerDiscussion(
         return data.message;
       }
     }
-  } catch {
-    // Offline fallback
-  }
-  return null;
+    throw new Error(`Discussion message was not saved (${res.status}).`);
 }
 
-export async function fetchServerRemediation(reportId: string): Promise<any> {
+export async function fetchServerRemediation(reportId: string): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`);
+    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, { credentials: "include" });
     if (res.ok) {
-      return await res.json();
+      return (await res.json()) as Record<string, unknown>;
     }
   } catch {
     // Offline fallback
@@ -374,70 +358,86 @@ export async function fetchServerRemediation(reportId: string): Promise<any> {
 
 export async function postServerRemediation(
   reportId: string,
-  data: any
-): Promise<any> {
-  try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json?.remediation || null;
-    }
-  } catch {
-    // Offline fallback
+  data: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(data),
+  });
+  const json = (await res.json().catch(() => null)) as { remediation?: Record<string, unknown>; message?: unknown } | null;
+  if (!res.ok || !json?.remediation) {
+    // Surface the server's FR-6.1 reason (wrong state, missing environment, ...) instead of a generic failure.
+    const message = Array.isArray(json?.message) ? json?.message.join(" ") : json?.message;
+    throw new Error(typeof message === "string" && message ? message : `The remediation record was not saved (HTTP ${res.status}).`);
   }
-  return null;
+  return json.remediation;
 }
 
-export async function recordServerRetest(
+/** The report's authoritative lifecycle state and version (GET /api/v1/reports/:id). */
+export async function fetchServerReportState(reportId: string): Promise<{ state: string; stateVersion: number } | null> {
+  try {
+    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}`, { credentials: "include" });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { state?: unknown; stateVersion?: unknown };
+    return typeof body.state === "string" && typeof body.stateVersion === "number"
+      ? { state: body.state, stateVersion: body.stateVersion }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function transitionServerReportState(
   reportId: string,
-  data: any
-): Promise<any> {
-  try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/retest`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    if (res.ok) {
-      const json = await res.json();
-      return json?.retest || null;
-    }
-  } catch {
-    // Offline fallback
+  targetState: string,
+  extra: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
+  const endpoint = `/api/v1/reports/${encodeURIComponent(reportId)}`;
+  const currentResponse = await fetch(endpoint, { credentials: "include" });
+  const current = await currentResponse.json().catch(() => null);
+  if (!currentResponse.ok || !Number.isInteger(current?.stateVersion)) {
+    throw new Error(current?.message || "Could not read the current report state version.");
   }
-  return null;
+  const response = await fetch(`${endpoint}/state`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ targetState, expectedStateVersion: current.stateVersion, ...extra }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(result?.message || `Report state transition failed (HTTP ${response.status}).`);
+  }
+  return result as Record<string, unknown>;
 }
 
-export async function revokeServerDefender(defenderId: string): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/v1/defenders/${encodeURIComponent(defenderId)}`, {
-      method: "DELETE",
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+export interface OffboardResult {
+  success: boolean;
+  recipientSetVersion: number;
+  removedRecipients: number;
+  affectedReportIds: string[];
+  rewrapRequired: boolean;
 }
 
-export async function patchServerCvss(
-  reportId: string,
-  score: number,
-  vector: string
-): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/cvss`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cvssScore: score, cvssVector: vector }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+/**
+ * FR-3.8a / FR-1.3c (3): removes a defender from a program through the audited key-lifecycle route
+ * (bumps recipientSetVersion and deletes their REPORT_RECIPIENT rows). Requires a fresh TOTP step-up.
+ */
+export async function offboardServerDefender(params: {
+  orgId: string;
+  programId: string;
+  defenderId: string;
+  totpCode: string;
+}): Promise<OffboardResult> {
+  await verifyStepUp(params.totpCode);
+  return orgRequest<OffboardResult>(
+    params.orgId,
+    `/api/v1/programs/${encodeURIComponent(params.programId)}/defenders/${encodeURIComponent(params.defenderId)}/offboard`,
+    { method: "POST", body: {} },
+    "The member could not be removed",
+  );
 }
 
 export async function fetchServerGithubConfig(
@@ -445,7 +445,7 @@ export async function fetchServerGithubConfig(
 ): Promise<GithubConnectionState | null> {
   if (!orgId || orgId === "org-acme-cyber") return null;
   try {
-    const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`);
+    const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`, { credentials: "include", headers: { "x-organization-id": orgId } });
     if (res.ok) {
       const data = await res.json();
       if (data && typeof data === "object") {
@@ -458,19 +458,12 @@ export async function fetchServerGithubConfig(
   return null;
 }
 
+/** FR-6.4 / FR-1.3c (5): only ORG_OWNER, after a fresh TOTP step-up, may configure the GitHub PAT. */
 export async function saveServerGithubConfig(
-  orgId: string | null | undefined,
-  config: GithubConnectionState | null
-): Promise<boolean> {
-  if (!orgId || orgId === "org-acme-cyber") return false;
-  try {
-    const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(config),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  orgId: string,
+  config: GithubConnectionState | null,
+  totpCode: string,
+): Promise<void> {
+  await verifyStepUp(totpCode);
+  await orgRequest(orgId, `/api/v1/organizations/${encodeURIComponent(orgId)}/github`, { method: "POST", body: config }, "The GitHub connection was not saved");
 }

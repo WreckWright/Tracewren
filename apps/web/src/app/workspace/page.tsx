@@ -2,8 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { Box, Loader, Stack, Text } from "@mantine/core";
+import {
+  clearCachedAuthUser,
+  setCachedAuthUser,
+} from "@/lib/auth-session-cache";
 
-// Workspace Types & Mock Data
+// Workspace Types
 import {
   DiscussionMessageItem,
   Membership,
@@ -15,10 +19,6 @@ import {
   formatRole,
 } from "@/components/workspace/types";
 import {
-  INITIAL_VERIFIED_COMMIT_DATA,
-  DEMO_USER_SESSION,
-} from "@/components/workspace/mock-data";
-import {
   loadSavedPrograms,
   savePrograms,
   loadSavedReports,
@@ -28,45 +28,46 @@ import {
   loadSavedDiscussions,
   saveDiscussions,
   loadGithubConnection,
-  createReportOnServer,
   syncServerTenantState,
+  fetchServerReports,
   fetchServerDiscussions,
+  fetchDiscussionEncryptionTargets,
   postServerDiscussion,
   fetchServerRemediation,
+  fetchServerReportState,
   postServerRemediation,
-  recordServerRetest,
-  revokeServerDefender,
+  transitionServerReportState,
+  fetchServerDefenders,
+  type OffboardResult,
   fetchServerGithubConfig,
 } from "@/components/workspace/storage";
+import type { ReportTransitionResult } from "@/components/workspace/report/ReportTriagePanel";
+import type { CvssAssessmentResult } from "@/components/workspace/report/ReportCvssRescore";
+import { queueStatusForState } from "@/components/workspace/report/triage-actions";
 import {
   createWorkspaceApi,
-  createProgramApi,
-  sendMemberInviteApi,
   verifyGitHubCommitApi,
   executeGitHubCommitVerification,
   assignReportDefenderApi,
-  buildRetestInvitationMessage,
-  buildSimulatedResearcherReply,
-  createFallbackIngestedReport,
 } from "@/components/workspace/workspace-actions";
+import { encryptForRecipients, parseProgramKeyringArmor } from "@/lib/openpgp-v6";
 
-// Workspace Navigation Shell
+// Workspace Navigation Shell & Viewport
 import { WorkspaceHeader } from "@/components/workspace/WorkspaceHeader";
+import { GitHubCommitData } from "@/components/workspace/report/tabs/ReportRemediationTab";
+import { remediationPanelStateFor, type RemediationPanelState } from "@/components/workspace/report/remediation-state";
 import { WorkspaceSidebar } from "@/components/workspace/WorkspaceSidebar";
-
-// Primary Views
-import { GovernanceOverviewView } from "@/components/workspace/views/GovernanceOverviewView";
-import { WorkspacesDirectoryView } from "@/components/workspace/views/WorkspacesDirectoryView";
-import { InHouseProgramsView } from "@/components/workspace/views/InHouseProgramsView";
-import { ReportsQueueView } from "@/components/workspace/views/ReportsQueueView";
-import { TriageMembersView } from "@/components/workspace/views/TriageMembersView";
-import { DiscussionsDirectoryView } from "@/components/workspace/views/DiscussionsDirectoryView";
-import { ReportDetailView } from "@/components/workspace/report/ReportDetailView";
-import { CvssCalculatorPageView } from "@/components/workspace/views/CvssCalculatorPageView";
+import { WorkspaceViewport } from "@/components/workspace/WorkspaceViewport";
 
 // Dialog Modals Container
 import { WorkspaceModalsContainer } from "@/components/workspace/modals/WorkspaceModalsContainer";
-import { InviteResult } from "@/components/workspace/modals/InviteMemberModal";
+import type { InternalVerificationAttestation } from "@/components/workspace/modals/RecordInternalVerificationModal";
+import type { MemberInviteResponse } from "@/components/workspace/workspace-actions";
+import {
+  generateSlugFromName,
+  parseWorkspaceUrlParams,
+  resolveInitialOrgId,
+} from "./workspace-helpers";
 
 export default function WorkspacePage() {
   // Session & Identity State
@@ -98,31 +99,27 @@ export default function WorkspacePage() {
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false), [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createProgOpen, setCreateProgOpen] = useState(false);
-  const [newProgName, setNewProgName] = useState(""), [newProgSlug, setNewProgSlug] = useState("");
-  const [newProgVisibility, setNewProgVisibility] = useState<string>("PUBLIC"), [newProgScope, setNewProgScope] = useState("");
-  const [inviteMemberOpen, setInviteMemberOpen] = useState(false), [sendingInvite, setSendingInvite] = useState(false);
-  const [newMemberEmail, setNewMemberEmail] = useState(""), [newMemberRole, setNewMemberRole] = useState<string>("TRIAGER"), [newMemberProgram, setNewMemberProgram] = useState("Core Vulnerability Disclosure");
-  const [lastInviteResult, setLastInviteResult] = useState<InviteResult | null>(null);
+  const [inviteMemberOpen, setInviteMemberOpen] = useState(false);
   const [copiedId, setCopiedId] = useState(false), [verifiedModalOpen, setVerifiedModalOpen] = useState(false), [masterKeyModalOpen, setMasterKeyModalOpen] = useState(false);
 
   // Triage Member Revocation State (SRS §2.4.2)
   const [removeMemberTarget, setRemoveMemberTarget] = useState<TriageMemberItem | null>(null);
-  const [removingMember, setRemovingMember] = useState(false), [memberActionSuccess, setMemberActionSuccess] = useState<string | null>(null);
+  const [memberActionSuccess, setMemberActionSuccess] = useState<string | null>(null);
 
   // Dual-Lane Discussion Admin State
   const [threadLocked, setThreadLocked] = useState(false), [broadcastMode, setBroadcastMode] = useState(false), [newDiscussionText, setNewDiscussionText] = useState("");
 
-  // FR-6 Git-Linked Remediation Verification State
-  const [remediationAttempt, setRemediationAttempt] = useState<number>(1);
-  const [remediationState, setRemediationState] = useState<"FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED">("RETEST_PENDING");
-  const [repoName, setRepoName] = useState<string>("acme-cyber/core-api"), [commitSha, setCommitSha] = useState<string>("c4f92d8e01b7a2d3f4e5a6b7c8d9e0f1a2b3c4d5");
+  // FR-6 Git-Linked & Config-Snapshot Remediation Verification State
+  // remediationAttempt is the server's latest attempt number (0 = none yet); the state mirrors the report.
+  const [remediationAttempt, setRemediationAttempt] = useState<number>(0);
+  const [remediationState, setRemediationState] = useState<RemediationPanelState>("NOT_READY");
+  const [repoName, setRepoName] = useState<string>(""), [commitSha, setCommitSha] = useState<string>("");
   const [targetBranch, setTargetBranch] = useState<string>("main"), [deploymentEnv, setDeploymentEnv] = useState<string>("Production");
-  const [deployedVersion, setDeployedVersion] = useState<string>("v0.8.4"), [deployedAt, setDeployedAt] = useState<string>("19 Oct 2026, 14:00 UTC");
-  const [verifyingCommit, setVerifyingCommit] = useState<boolean>(false), [commitVerified, setCommitVerified] = useState<boolean>(true), [verifiedCommitData, setVerifiedCommitData] = useState<any>(INITIAL_VERIFIED_COMMIT_DATA);
+  const [deployedVersion, setDeployedVersion] = useState<string>("");
+  const [verifyingCommit, setVerifyingCommit] = useState<boolean>(false), [commitVerified, setCommitVerified] = useState<boolean>(false), [verifiedCommitData, setVerifiedCommitData] = useState<GitHubCommitData | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null), [remediationFeedback, setRemediationFeedback] = useState<string | null>(null);
 
   // Real-Time Socket.io Discussion State
-  const [researcherTyping, setResearcherTyping] = useState<boolean>(false);
   const [socketLatency] = useState<number>(24);
 
   // Phase 1: Intake & Scope Verification State (Gate 1 - DoR)
@@ -135,12 +132,14 @@ export default function WorkspacePage() {
   // Auto-slug generator for new workspace
   useEffect(() => {
     if (!slugManuallyEdited && newOrgName) {
-      const generated = newOrgName
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 60);
-      setNewSlug(generated);
+      const generated = generateSlugFromName(newOrgName);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (!cancelled) setNewSlug(generated);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [newOrgName, slugManuallyEdited]);
 
@@ -151,42 +150,51 @@ export default function WorkspacePage() {
       if (res.ok) {
         const data = await res.json();
         setUser(data.user);
-        setMemberships(data.memberships || []);
-        if (data.memberships?.length > 0 && !activeOrgId) {
-          const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-          const paramOrg = urlParams?.get("orgId") || urlParams?.get("org");
-          const paramSlug = urlParams?.get("orgSlug");
-          const savedOrgId = typeof window !== "undefined" && data.user?.id ? localStorage.getItem(`bbt_active_org_${data.user.id}`) : null;
-          const matchedOrg = (paramOrg && data.memberships.find((m: any) => m.organizationId === paramOrg)) ||
-            (paramSlug && data.memberships.find((m: any) => m.organizationSlug === paramSlug)) ||
-            (savedOrgId && data.memberships.find((m: any) => m.organizationId === savedOrgId));
-          const targetOrgId = matchedOrg ? matchedOrg.organizationId : data.memberships[0].organizationId;
-          setActiveOrgId(targetOrgId);
-          if (typeof window !== "undefined" && data.user?.id) localStorage.setItem(`bbt_active_org_${data.user.id}`, targetOrgId);
+        if (data.user) setCachedAuthUser(data.user);
+        const serverMemberships: Membership[] = Array.isArray(data.memberships) ? data.memberships : [];
+        setMemberships(serverMemberships);
+        if (serverMemberships.length > 0 && !activeOrgId) {
+          const targetOrgId = resolveInitialOrgId(
+            serverMemberships,
+            data.user?.id,
+            typeof window !== "undefined" ? window.location.search : undefined,
+          );
+          if (targetOrgId) {
+            setActiveOrgId(targetOrgId);
+            if (typeof window !== "undefined" && data.user?.id) {
+              localStorage.setItem(`bbt_active_org_${data.user.id}`, targetOrgId);
+            }
+          }
         }
         setLoading(false);
         return;
       }
-
-      // Fail-closed: any non-200 auth check redirects immediately without rendering workspace
+      clearCachedAuthUser();
       window.location.replace("/auth/login");
-      return;
     } catch {
       window.location.replace("/auth/login");
-      return;
     }
   };
 
   useEffect(() => {
-    loadProfile();
-    if (typeof window !== "undefined") {
-      const p = new URLSearchParams(window.location.search);
-      const v = p.get("view");
-      if (v && ["dashboard", "workspaces", "programs", "reports", "cvss-calculator", "triage-members", "discussions", "report"].includes(v)) setViewMode(v as ViewMode);
-      if (p.get("report")) setSelectedReportId(p.get("report")!);
-      if (p.get("tab")) { setActiveTab(p.get("tab")!); setViewMode("report"); }
-      if (p.get("modal") === "master-key") setMasterKeyModalOpen(true);
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void loadProfile();
+      if (typeof window !== "undefined") {
+        const parsed = parseWorkspaceUrlParams(window.location.search);
+        if (parsed.viewMode) setViewMode(parsed.viewMode);
+        if (parsed.reportId) setSelectedReportId(parsed.reportId);
+        if (parsed.tab) {
+          setActiveTab(parsed.tab);
+          setViewMode("report");
+        }
+        if (parsed.openMasterKey) setMasterKeyModalOpen(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const activeOrg = memberships.find((m) => m.organizationId === activeOrgId) || memberships[0];
@@ -198,73 +206,48 @@ export default function WorkspacePage() {
 
   // Multi-Tenant Isolation Hydration (SRS §2 & Rule 20)
   useEffect(() => {
-    if (!activeOrgId && memberships.length > 0) {
-      setActiveOrgId(memberships[0].organizationId);
-      return;
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (!activeOrgId && memberships.length > 0) {
+        setActiveOrgId(memberships[0].organizationId);
+        return;
+      }
 
-    setSelectedProgramSlug(null);
+      setSelectedProgramSlug(null);
 
-    const savedConn = loadGithubConnection(currentOrgId);
-    if (savedConn?.selectedRepo) {
-      setRepoName(savedConn.selectedRepo);
-      if (savedConn.selectedBranch) setTargetBranch(savedConn.selectedBranch);
-    } else if (currentOrgSlug && currentOrgSlug !== "acme-cyber" && repoName === "acme-cyber/core-api") {
-      setRepoName(`${currentOrgSlug}/core-api`);
-    }
+      const savedConn = loadGithubConnection(currentOrgId);
+      if (savedConn?.selectedRepo) {
+        setRepoName(savedConn.selectedRepo);
+        if (savedConn.selectedBranch) setTargetBranch(savedConn.selectedBranch);
+      } else if (currentOrgSlug && currentOrgSlug !== "acme-cyber" && repoName === "acme-cyber/core-api") {
+        setRepoName(`${currentOrgSlug}/core-api`);
+      }
 
-    setProgramsList(loadSavedPrograms(currentOrgId));
-    const savedReps = loadSavedReports(currentOrgId);
-    setReportsList(savedReps);
-    if (savedReps.length > 0) setSelectedReportId((prev) => savedReps.some((r) => r.id === prev) ? prev : savedReps[0].id);
-    setTriageMembers(loadSavedMembers(currentOrgId));
-    setDiscussions(loadSavedDiscussions(currentOrgId));
+      setProgramsList(loadSavedPrograms(currentOrgId));
+      const savedReps = loadSavedReports(currentOrgId);
+      setReportsList(savedReps);
+      if (savedReps.length > 0) setSelectedReportId((prev) => savedReps.some((r) => r.id === prev) ? prev : savedReps[0].id);
+      setTriageMembers(loadSavedMembers(currentOrgId));
+      setDiscussions(loadSavedDiscussions(currentOrgId));
+    });
 
     syncServerTenantState(currentOrgId, currentOrgSlug, {
       onPrograms: (serverProgs) => {
-        setProgramsList((prev) => {
-          if (currentOrgId !== "org-acme-cyber" && serverProgs.length > 0) {
-            savePrograms(serverProgs, currentOrgId);
-            return serverProgs;
-          }
-          const existing = new Set(prev.map((p) => p.slug));
-          const additions = serverProgs.filter((sp) => !existing.has(sp.slug));
-          if (additions.length === 0) return prev;
-          const merged = [...prev, ...additions];
-          savePrograms(merged, currentOrgId);
-          return merged;
-        });
+        setProgramsList(serverProgs);
+        savePrograms(serverProgs, currentOrgId);
         if (serverProgs.length > 0) {
-          setIntakeProgramSlug((prev) => serverProgs.some((p) => p.slug === prev) ? prev : serverProgs[0].slug);
+          setIntakeProgramSlug((prev) => (serverProgs.some((p) => p.slug === prev) ? prev : serverProgs[0].slug));
         }
       },
       onDefenders: (serverDefs) => {
-        setTriageMembers((prev) => {
-          if (currentOrgId !== "org-acme-cyber" && serverDefs.length > 0) {
-            saveMembers(serverDefs, currentOrgId);
-            return serverDefs;
-          }
-          const existing = new Set(prev.map((m) => m.email.toLowerCase()));
-          const additions = serverDefs.filter((d) => !existing.has(d.email.toLowerCase()));
-          if (additions.length === 0) return prev;
-          const merged = [...prev, ...additions];
-          saveMembers(merged, currentOrgId);
-          return merged;
-        });
+        setTriageMembers(serverDefs);
+        saveMembers(serverDefs, currentOrgId);
       },
       onReports: (serverReps) => {
-        setReportsList((prev) => {
-          if (currentOrgId !== "org-acme-cyber" && serverReps.length > 0) {
-            saveReports(serverReps, currentOrgId);
-            return serverReps;
-          }
-          const existing = new Set(prev.map((r) => r.id));
-          const additions = serverReps.filter((r) => !existing.has(r.id));
-          if (additions.length === 0) return prev;
-          const merged = [...additions, ...prev];
-          saveReports(merged, currentOrgId);
-          return merged;
-        });
+        // The server list is authoritative, including when it is empty.
+        setReportsList(serverReps);
+        saveReports(serverReps, currentOrgId);
         if (serverReps.length > 0) {
           setSelectedReportId((prev) => serverReps.some((r) => r.id === prev) ? prev : serverReps[0].id);
         }
@@ -276,54 +259,89 @@ export default function WorkspacePage() {
         }
       },
     });
+    return () => {
+      cancelled = true;
+    };
   }, [activeOrgId, memberships, currentOrgId, currentOrgSlug]);
+
+  // Live background poll for incoming reports & status updates (for real-time notifications & queue)
+  useEffect(() => {
+    if (!currentOrgId) return;
+    let cancelled = false;
+    const interval = setInterval(() => {
+      fetchServerReports(currentOrgId, currentOrgSlug).then((serverReps) => {
+        if (cancelled || !Array.isArray(serverReps)) return;
+        setReportsList(serverReps);
+        saveReports(serverReps, currentOrgId);
+      });
+    }, 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [currentOrgId, currentOrgSlug]);
 
   // Real-Time Database Hydration for Selected Report (Discussions & Remediation with 3s live polling)
   useEffect(() => {
     if (!selectedReportId) return;
 
+    let cancelled = false;
+    const targetReport = reportsList.find(
+      (r) => r.id === selectedReportId || r.reportId === selectedReportId,
+    );
+    const targetDisplayId = targetReport?.id || selectedReportId;
+    const targetUuid = targetReport?.uuid;
+    const apiReportId = targetUuid || selectedReportId;
+
     const pollReportData = () => {
-      fetchServerDiscussions(selectedReportId).then((serverMsgs) => {
-        if (serverMsgs && serverMsgs.length > 0) {
+      fetchServerDiscussions(apiReportId).then((serverMsgs) => {
+        if (cancelled) return;
+        if (Array.isArray(serverMsgs)) {
           setDiscussions((prev) => {
-            const msgMap = new Map<string, DiscussionMessageItem>();
-            for (const sm of serverMsgs) {
-              msgMap.set(sm.id, { ...sm, reportId: selectedReportId });
-            }
-            for (const pm of prev) {
-              if (!msgMap.has(pm.id)) msgMap.set(pm.id, pm);
-            }
-            const merged = Array.from(msgMap.values());
+            const otherReportMsgs = prev.filter((pm) => {
+              const pmUuid = (pm as DiscussionMessageItem & { reportUuid?: string }).reportUuid;
+              if (targetUuid && pmUuid) {
+                return pmUuid !== targetUuid;
+              }
+              return pm.reportId !== targetDisplayId && pm.reportId !== selectedReportId;
+            });
+            const normalizedServer = serverMsgs.map((sm) => ({
+              ...sm,
+              reportId: targetDisplayId,
+              reportUuid: targetUuid || (sm as DiscussionMessageItem & { reportUuid?: string }).reportUuid,
+            }));
+            const merged = [...otherReportMsgs, ...normalizedServer];
             saveDiscussions(merged, currentOrgId);
             return merged;
           });
         }
       });
-      fetchServerRemediation(selectedReportId).then((rem) => {
+      fetchServerReportState(apiReportId).then((report) => {
+        if (!cancelled && report) setRemediationState(remediationPanelStateFor(report.state));
+      });
+      fetchServerRemediation(apiReportId).then((rem) => {
+        if (cancelled) return;
         if (rem) {
-          if (rem.attemptNo) setRemediationAttempt(rem.attemptNo);
-          if (rem.status) {
-            setRemediationState(
-              rem.status === "DEPLOYED" ? "RETEST_PENDING" :
-              rem.status === "VERIFIED" ? "VERIFIED_RESEARCHER" :
-              rem.status === "PROPOSED" ? "FIX_PROPOSED" : "ACCEPTED"
-            );
-          }
-          if (rem.commitSha) setCommitSha(rem.commitSha);
-          if (rem.targetBranch) setTargetBranch(rem.targetBranch);
-          if (rem.deploymentEnv) setDeploymentEnv(rem.deploymentEnv);
-          if (rem.deployedVersion) setDeployedVersion(rem.deployedVersion);
+          if (typeof rem.attemptNo === "number") setRemediationAttempt(rem.attemptNo);
+          if (typeof rem.commitSha === "string") setCommitSha(rem.commitSha);
+          if (typeof rem.targetBranch === "string") setTargetBranch(rem.targetBranch);
+          if (typeof rem.deploymentEnv === "string") setDeploymentEnv(rem.deploymentEnv);
+          if (typeof rem.deployedVersion === "string") setDeployedVersion(rem.deployedVersion);
         }
       });
     };
 
     pollReportData();
     const interval = setInterval(pollReportData, 3000);
-    return () => clearInterval(interval);
-  }, [selectedReportId, currentOrgId]);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [selectedReportId, currentOrgId, reportsList]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
+    clearCachedAuthUser();
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } finally {
@@ -360,128 +378,86 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleCreateProgram = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProgName.trim() || !newProgSlug.trim()) return;
-
-    const newProg = await createProgramApi({
-      name: newProgName.trim(),
-      slug: newProgSlug.trim(),
-      visibility: newProgVisibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
-      inScope: newProgScope.split("\n").filter((s) => s.trim().length > 0),
-      safeHarborPolicy: "Standard safe harbor terms applied.",
-      organizationId: currentOrgId,
-      orgSlug: currentOrgSlug,
-    });
-
-    setProgramsList((prev) => {
-      const updated = [...prev, newProg];
-      savePrograms(updated, currentOrgId);
-      return updated;
-    });
-
-    setCreateProgOpen(false);
-    setNewProgName("");
-    setNewProgSlug("");
-    setNewProgScope("");
-  };
-
-  const handleInviteMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMemberEmail.trim()) return;
-
-    setSendingInvite(true);
-    const targetEmail = newMemberEmail.trim();
-    try {
-      const { data, newMember } = await sendMemberInviteApi({
-        email: targetEmail,
-        role: newMemberRole,
-        programName: newMemberProgram,
-        organizationId: currentOrgId,
-        programSlug: currentOrgSlug,
-        inviterName: user?.fullName || "Taha Asadullah",
-        inviterEmail: user?.email || "tahaasad709@gmail.com",
-      });
-
-      if (data?.success) {
-        setLastInviteResult({
-          success: true,
-          onboardingUrl: data.onboardingUrl,
-          directAccepted: data.directAccepted,
-          message: data.message,
-          recipient: targetEmail,
-        });
-      }
-      setMemberActionSuccess(data?.message || `Invitation dispatched to ${targetEmail} for "${newMemberProgram}".`);
-      setTriageMembers((prev) => {
-        const updated = [...prev, newMember];
-        saveMembers(updated, currentOrgId);
-        return updated;
-      });
-    } finally {
-      setSendingInvite(false);
+  // Program and member changes come back from the server; the UI only shows what was stored.
+  const reloadMembers = async () => {
+    const defs = await fetchServerDefenders(currentOrgId, currentOrgSlug);
+    if (defs) {
+      setTriageMembers(defs);
+      saveMembers(defs, currentOrgId);
     }
   };
 
-  const handleConfirmRemoveMember = () => {
-    if (!removeMemberTarget || removeMemberTarget.role === "ORG_OWNER") return;
-    setRemovingMember(true);
-    if (removeMemberTarget.id && !removeMemberTarget.id.startsWith("m-")) revokeServerDefender(removeMemberTarget.id);
-    setTimeout(() => {
-      setTriageMembers((prev) => {
-        const updated = prev.filter((m) => m.id !== removeMemberTarget.id);
-        saveMembers(updated, currentOrgId);
-        return updated;
-      });
-      setMemberActionSuccess(`Revoked triage access for ${removeMemberTarget.name}. PGP keys rotated per SRS §2.4.2.`);
-      setTimeout(() => setMemberActionSuccess(null), 4500);
-      setRemovingMember(false);
-      setRemoveMemberTarget(null);
-    }, 250);
+  const handleProgramCreated = (program: ProgramItem) => {
+    setProgramsList((prev) => {
+      const updated = [...prev.filter((p) => p.slug !== program.slug), program];
+      savePrograms(updated, currentOrgId);
+      return updated;
+    });
+    setMemberActionSuccess(`Program "${program.name}" created.`);
   };
 
-  const handlePostDiscussionMessage = () => {
+  const handleMemberInvited = (result: MemberInviteResponse, email: string) => {
+    setMemberActionSuccess(result.message || `Invitation recorded for ${email}.`);
+    void reloadMembers();
+  };
+
+  const handleMemberRemoved = (member: TriageMemberItem, result: OffboardResult) => {
+    setRemoveMemberTarget(null);
+    setMemberActionSuccess(
+      result.rewrapRequired
+        ? `${member.name} was removed. ${result.affectedReportIds.length} report(s) still need re-encrypting without their key (Settings, Keys).`
+        : `${member.name} was removed from ${member.programName}.`,
+    );
+    void reloadMembers();
+  };
+
+
+  const handlePostDiscussionMessage = async () => {
     if (!newDiscussionText.trim() || threadLocked) return;
     const isOwner = activeOrg?.role === "ORG_OWNER" || activeOrg?.role === "Owner";
     const roleLabel = isOwner ? "Organization Owner" : formatRole(activeOrg?.role);
     const contentText = broadcastMode ? `[ADMIN MILESTONE] ${newDiscussionText.trim()}` : newDiscussionText.trim();
-    const targetReportId = selectedReportId || reportsList[0]?.id || "";
+    const targetReport = reportsList.find(
+      (r) => r.id === selectedReportId || r.reportId === selectedReportId,
+    ) || reportsList[0];
+    const targetReportId = targetReport?.id || selectedReportId || "";
+    const targetReportUuid = targetReport?.uuid;
+    const apiReportId = targetReportUuid || targetReportId;
     if (!targetReportId) return;
 
-    const newMsg: DiscussionMessageItem = {
-      id: `msg-${Date.now()}`,
-      reportId: targetReportId,
-      reportTitle: activeReport?.title || "Security Vulnerability Report",
-      senderName: user?.fullName || user?.email?.split("@")[0] || "Defender",
-      senderRole: roleLabel,
-      senderActorType: "DEFENDER",
-      lane: discussionLane,
-      content: contentText,
-      createdAt: "Just now",
-      isEncrypted: true,
-    };
-
-    setDiscussions((prev) => {
-      const updated = [...prev, newMsg];
-      saveDiscussions(updated, currentOrgId);
-      return updated;
-    });
-    setNewDiscussionText("");
-    postServerDiscussion(targetReportId, {
-      ...newMsg,
-      userId: user?.id,
-      senderEmail: user?.email,
-      senderRole: roleLabel,
-    }).then((savedMsg) => {
-      if (savedMsg) {
-        setDiscussions((prev) => {
-          const normalized = { ...savedMsg, reportId: targetReportId };
-          const updated = prev.map((m) => (m.id === newMsg.id ? normalized : m));
-          saveDiscussions(updated, currentOrgId);
-          return updated;
-        });
+    try {
+      if (!currentOrgId || !targetReport?.programSlug) throw new Error("Report encryption scope is unavailable.");
+      const reportTargets = await fetchDiscussionEncryptionTargets(apiReportId, currentOrgId);
+      const keyringResponse = await fetch(`/api/v1/programs/${encodeURIComponent(targetReport.programSlug)}/pgp-key.asc`);
+      if (!keyringResponse.ok) throw new Error(`Could not load program encryption keys (${keyringResponse.status}).`);
+      const keyring = parseProgramKeyringArmor(await keyringResponse.text());
+      if (!keyring.publicKeys.length || !keyring.recipientSetVersion) throw new Error("Program encryption keyring is incomplete.");
+      const recipientKeys = [...keyring.publicKeys];
+      if (discussionLane === "RESEARCHER_ORG") {
+        if (!reportTargets.guestPublicKey) throw new Error("This report has no guest encryption key for researcher-lane replies.");
+        recipientKeys.push(reportTargets.guestPublicKey);
       }
-    });
+      const encrypted = await encryptForRecipients({ plaintext: contentText, recipientPublicKeysArmored: recipientKeys });
+      const savedMsg = await postServerDiscussion(apiReportId, {
+        content: encrypted.armored,
+        recipientSetVersion: keyring.recipientSetVersion,
+        lane: discussionLane,
+        userId: user?.id,
+      });
+      const normalized = {
+        ...savedMsg,
+        reportId: targetReportId,
+        reportUuid: targetReportUuid || (savedMsg as DiscussionMessageItem & { reportUuid?: string }).reportUuid,
+      };
+      setDiscussions((prev) => {
+        const updated = [...prev, normalized];
+        saveDiscussions(updated, currentOrgId);
+        return updated;
+      });
+      setNewDiscussionText("");
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Discussion message was not saved.");
+    }
   };
 
   const handleDeleteDiscussion = (msgId: string) => {
@@ -497,12 +473,40 @@ export default function WorkspacePage() {
     setVerifyingCommit(true);
     setCommitError(null);
     setRemediationFeedback(null);
-    const res = await executeGitHubCommitVerification({ repoName, commitSha, targetBranch, tokenOverride });
+    const res = await executeGitHubCommitVerification({ repoName, commitSha, targetBranch, tokenOverride, organizationId: currentOrgId });
     setCommitVerified(res.verified);
     if (res.data) setVerifiedCommitData(res.data);
     if (res.error) setCommitError(res.error);
     setRemediationFeedback(res.feedback);
     setVerifyingCommit(false);
+  };
+
+  const handleReportTransitioned = (result: ReportTransitionResult) => {
+    setReportsList((prev) => {
+      const next = prev.map((r) =>
+        r.uuid === result.reportUuid
+          ? { ...r, state: result.toState, stateVersion: result.stateVersion, status: queueStatusForState(result.toState), updatedAt: "Just now" }
+          : r,
+      );
+      saveReports(next, currentOrgId);
+      return next;
+    });
+    // Deadlines (fix SLA, clarification window) are set by the server: refresh to show them.
+    fetchServerReports(currentOrgId, currentOrgSlug).then((serverReps) => {
+      if (!Array.isArray(serverReps)) return;
+      setReportsList(serverReps);
+      saveReports(serverReps, currentOrgId);
+    });
+  };
+
+  const handleReportRescored = (result: CvssAssessmentResult) => {
+    setReportsList((prev) => {
+      const next = prev.map((r) =>
+        r.uuid === result.reportUuid ? { ...r, cvss: result.baseScore, cvssVector: result.vector, cvssScored: true, updatedAt: "Just now" } : r,
+      );
+      saveReports(next, currentOrgId);
+      return next;
+    });
   };
 
   const handleAssignDefender = async (defender: TriageMemberItem) => {
@@ -534,82 +538,74 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleRequestRetest = () => {
-    if (!deploymentEnv || !deployedAt) {
-      setRemediationFeedback("Deployment environment and timestamp are required before requesting retest per FR-6.1c.");
+  const apiIdForActive = () => activeReport?.uuid || selectedReportId;
+  const applyTransition = (apiReportId: string, transitioned: Record<string, unknown>) => {
+    if (typeof transitioned.state === "string") setRemediationState(remediationPanelStateFor(transitioned.state));
+    if (typeof transitioned.stateVersion === "number") {
+      setReportsList((prev) => prev.map((report) => report.uuid === apiReportId ? { ...report, stateVersion: transitioned.stateVersion as number } : report));
+    }
+  };
+
+  /** FR-6.1a: create the next numbered attempt on the ACCEPTED report, then move it to FIX_PROPOSED. */
+  const proposeFix = async (evidence: Record<string, unknown>) => {
+    const apiReportId = apiIdForActive();
+    const saved = await postServerRemediation(apiReportId, evidence);
+    if (typeof saved.attemptNo === "number") setRemediationAttempt(saved.attemptNo);
+    const transitioned = await transitionServerReportState(apiReportId, "FIX_PROPOSED");
+    setRemediationState("FIX_PROPOSED");
+    applyTransition(apiReportId, transitioned);
+    return saved;
+  };
+
+  const handleProposeNewFix = async () => {
+    try {
+      const sha = commitSha.trim();
+      const saved = await proposeFix(sha ? { commitSha: sha, targetBranch: targetBranch.trim() || undefined } : {});
+      setCommitVerified(false);
+      setRemediationFeedback(`Fix attempt #${String(saved.attemptNo ?? "")} proposed. Attach a verified commit or configuration snapshot, then record where it is deployed.`);
+    } catch (error) {
+      setRemediationFeedback(`Could not propose a fix: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /** FR-6.1b + 6.1c: record the active attempt's deployment, then request the researcher retest for exactly it. */
+  const handleRequestRetest = async () => {
+    if (!deploymentEnv || !deployedVersion.trim()) {
+      setRemediationFeedback("Choose the deployment environment and enter the deployed version before requesting a retest (FR-6.1b).");
       return;
     }
-    setRemediationState("RETEST_PENDING");
-    setRemediationFeedback(`Retest invitation dispatched to researcher Alex Rivera. 14-day SLA clock active per SRS §3.6.1c.`);
-    const sysMsg = buildRetestInvitationMessage({
-      reportId: selectedReportId,
-      reportTitle: activeReport.title,
-      deploymentEnv,
-      deployedVersion,
-      attemptNo: remediationAttempt,
-    });
-    setDiscussions((prev) => {
-      const updated = [...prev, sysMsg];
-      saveDiscussions(updated, currentOrgId);
-      return updated;
-    });
-    postServerRemediation(selectedReportId, {
-      attemptNo: remediationAttempt,
-      status: "DEPLOYED",
-      commitSha,
-      targetBranch,
-      deploymentEnv,
-      deployedVersion,
-    });
-    postServerDiscussion(selectedReportId, sysMsg);
-  };
-
-  const handleCancelProposedFix = () => {
-    setRemediationState("ACCEPTED");
-    const next = remediationAttempt + 1;
-    setRemediationAttempt(next);
-    setCommitVerified(false);
-    setRemediationFeedback(`Proposed fix superseded. Next attempt: #${next} per FR-6.1d.`);
-    postServerRemediation(selectedReportId, { attemptNo: next, status: "SUPERSEDED" });
-  };
-
-  const handleRecordRetestPass = () => {
-    setRemediationState("VERIFIED_RESEARCHER");
-    setReportsList((prev) => {
-      const updated = prev.map((r) => r.id === selectedReportId ? { ...r, status: "Resolved" as const, updatedAt: "Just now" } : r);
-      saveReports(updated, currentOrgId);
-      return updated;
-    });
-    setRemediationFeedback("Researcher Alex Rivera attested retest pass. Report transitioned to VERIFIED_RESEARCHER per FR-7.2.");
-    recordServerRetest(selectedReportId, { outcome: "PASS", fixConfirmed: true, environment: deploymentEnv });
-  };
-
-  const handleRecordRetestFail = () => {
-    setRemediationState("ACCEPTED");
-    const next = remediationAttempt + 1;
-    setRemediationAttempt(next);
-    setCommitVerified(false);
-    setRemediationFeedback(`Researcher retest failed. State looped back to ACCEPTED requiring attempt #${next} per FR-7.4.`);
-    recordServerRetest(selectedReportId, { outcome: "FAIL", fixConfirmed: false, environment: deploymentEnv });
-  };
-
-  const handleSimulateResearcherReply = () => {
-    if (researcherTyping) return;
-    setResearcherTyping(true);
-    setTimeout(() => {
-      const researcherMsg = buildSimulatedResearcherReply({
-        reportId: selectedReportId,
-        reportTitle: activeReport.title,
-        deployedVersion,
+    const apiReportId = apiIdForActive();
+    try {
+      const sha = commitSha.trim();
+      const saved = await postServerRemediation(apiReportId, {
+        status: "DEPLOYED",
+        ...(sha ? { commitSha: sha, targetBranch: targetBranch.trim() || undefined } : {}),
+        deploymentEnv,
+        deployedVersion: deployedVersion.trim(),
       });
-      setDiscussions((prev) => {
-        const updated = [...prev, researcherMsg];
-        saveDiscussions(updated, currentOrgId);
-        return updated;
+      const transitioned = await transitionServerReportState(apiReportId, "RETEST_PENDING", {
+        remediationRecordId: String(saved.id || ""),
       });
-      postServerDiscussion(selectedReportId, researcherMsg);
-      setResearcherTyping(false);
-    }, 1200);
+      setRemediationState("RETEST_PENDING");
+      applyTransition(apiReportId, transitioned);
+      setRemediationFeedback("Deployment recorded and retest requested. The researcher responds from their tracking page.");
+    } catch (error) {
+      setRemediationFeedback(`Could not request retest: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /** Cancelling returns the report to ACCEPTED; the server supersedes the open attempt in the same transaction. */
+  const handleCancelProposedFix = async () => {
+    const apiReportId = apiIdForActive();
+    try {
+      const transitioned = await transitionServerReportState(apiReportId, "ACCEPTED");
+      setRemediationState("ACCEPTED");
+      applyTransition(apiReportId, transitioned);
+      setCommitVerified(false);
+      setRemediationFeedback(`Proposed fix #${remediationAttempt} cancelled. The next proposal will be attempt #${remediationAttempt + 1}.`);
+    } catch (error) {
+      setRemediationFeedback(`Could not cancel proposed fix: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   const handleCopyReportId = () => {
@@ -621,66 +617,53 @@ export default function WorkspacePage() {
   const handleIngestReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!intakeTitle.trim()) return;
-
-    setIntakeSubmitting(true);
-    const authorName = user?.fullName || user?.email || "Taha Asadullah";
-    try {
-      const serverReport = await createReportOnServer({
-        organizationId: currentOrgId,
-        orgSlug: currentOrgSlug,
-        programSlug: intakeProgramSlug,
-        title: intakeTitle,
-        summary: intakeSummary,
-        severity: intakeSeverity,
-        cvss: intakeCvss,
-        targetAsset: intakeTargetAsset,
-        reporter: authorName,
-      });
-
-      const reportToAdd = serverReport || createFallbackIngestedReport({
-        programSlug: intakeProgramSlug,
-        title: intakeTitle,
-        summary: intakeSummary,
-        severity: intakeSeverity,
-        cvss: intakeCvss,
-        targetAsset: intakeTargetAsset,
-        reporter: authorName,
-      });
-
-      setReportsList((prev) => {
-        const updated = [reportToAdd, ...prev.filter((r) => r.id !== reportToAdd.id)];
-        saveReports(updated, currentOrgId);
-        return updated;
-      });
-      setSelectedReportId(reportToAdd.id);
-      setIntakeFeedback(`Report ${reportToAdd.id} ingested successfully under Phase 1 Intake.`);
-      setIntakeTitle("");
-      setIntakeSummary("");
-      setIntakeModalOpen(false);
-    } catch {
-      // Offline fallback
-    } finally {
-      setIntakeSubmitting(false);
-    }
+    setIntakeFeedback("Internal report entry is disabled until it can use the encrypted intake contract. Submit through the program’s public encrypted intake page.");
   };
 
-  const handleConfirmInternalVerification = (att: any) => {
-    setRemediationFeedback(`Internal verification attested by ${att.testerName}: Outcome [${att.outcome}] in ${att.environment}.`);
-    recordServerRetest(activeReport?.id || selectedReportId, {
-      outcome: att.outcome,
-      fixConfirmed: att.outcome === "PASS",
-      environment: att.environment,
-      notes: att.notes,
-      evidenceLog: att.evidenceLog,
-      testerName: att.testerName,
-    });
-    if (att.outcome === "PASS") {
-      setReportsList((prev) => {
-        const updated = prev.map((r) => (r.id === selectedReportId ? { ...r, status: "Resolved" as const, updatedAt: "Just now" } : r));
-        saveReports(updated, currentOrgId);
-        return updated;
-      });
+  // FR-7.2 / FR-7.4: internal verification is a formal, audited transition bound to the deployed
+  // remediation attempt. Notes are Class B: encrypted here for the program keyring and the researcher.
+  const handleConfirmInternalVerification = async (att: InternalVerificationAttestation) => {
+    const apiReportId = activeReport?.uuid || selectedReportId;
+    if (!currentOrgId || !activeReport?.programSlug) throw new Error("Report encryption scope is unavailable.");
+    const remediation = await fetchServerRemediation(apiReportId);
+    if (!remediation || remediation.status !== "DEPLOYED" || typeof remediation.id !== "string") {
+      throw new Error("There is no deployed fix attempt awaiting verification on this report.");
     }
+    const targets = await fetchDiscussionEncryptionTargets(apiReportId, currentOrgId);
+    const keyringResponse = await fetch(`/api/v1/programs/${encodeURIComponent(activeReport.programSlug)}/pgp-key.asc`);
+    if (!keyringResponse.ok) throw new Error(`Could not load program encryption keys (${keyringResponse.status}).`);
+    const keyring = parseProgramKeyringArmor(await keyringResponse.text());
+    if (!keyring.publicKeys.length) throw new Error("Program encryption keyring is incomplete.");
+    const recipients = targets.guestPublicKey ? [...keyring.publicKeys, targets.guestPublicKey] : [...keyring.publicKeys];
+    const plaintext = [
+      `Outcome: ${att.outcome}`,
+      `Verified by: ${att.testerName}`,
+      `Environment: ${att.environment}`,
+      `Verifier wrote or reviewed the fix: ${att.verifierAuthoredFix ? "yes" : "no"}`,
+      "",
+      att.notes,
+      ...(att.evidenceLog.trim() ? ["", "Evidence:", att.evidenceLog] : []),
+    ].join("\n");
+    const encrypted = await encryptForRecipients({ plaintext, recipientPublicKeysArmored: recipients });
+    const pass = att.outcome === "PASS";
+    const result = await transitionServerReportState(apiReportId, pass ? "VERIFIED_INTERNAL" : "ACCEPTED", {
+      remediationRecordId: remediation.id,
+      verificationNotesCiphertext: encrypted.armored,
+      ...(pass ? { verifierAuthoredFix: att.verifierAuthoredFix } : {}),
+    });
+    setRemediationState(pass ? "VERIFIED" : "ACCEPTED");
+    setRemediationFeedback(
+      pass
+        ? "Internal verification recorded by the server. The report is closed as verified internally."
+        : "Failed verification recorded. The report is back in Accepted for a new fix attempt.",
+    );
+    setReportsList((prev) =>
+      prev.map((r) =>
+        r.uuid === apiReportId || r.id === selectedReportId
+          ? { ...r, status: pass ? ("Resolved" as const) : r.status, stateVersion: typeof result.stateVersion === "number" ? result.stateVersion : r.stateVersion, updatedAt: "Just now" }
+          : r,
+      ),
+    );
   };
 
   const handleIntakeSeverityChange = (sev: "Critical" | "High" | "Medium" | "Low") => {
@@ -702,12 +685,13 @@ export default function WorkspacePage() {
   const reportDiscussions = discussions.filter((d) => {
     const matchesReport =
       d.reportId === selectedReportId ||
-      (activeReport && (d.reportId === activeReport.id || d.reportId === activeReport.reportId || d.reportId === (activeReport as any).uuid));
+      (activeReport && (d.reportId === activeReport.id || d.reportId === activeReport.reportId || d.reportId === activeReport.uuid));
     return matchesReport && d.lane === discussionLane;
   });
 
   return (
     <Box
+      className="workspace-shell"
       style={{
         display: "flex",
         flexDirection: "column",
@@ -726,7 +710,12 @@ export default function WorkspacePage() {
         setMobileMenuOpen={setMobileNavOpened}
         setSelectedReportId={setSelectedReportId}
         selectedProgramSlug={selectedProgramSlug}
+        onSelectProgramSlug={setSelectedProgramSlug}
         activeReportStatus={activeReport?.status}
+        reportsList={reportsList}
+        programsList={programsList}
+        discussions={discussions}
+        triageMembers={triageMembers}
       />
 
       {/* Main Workspace Workspace Layout */}
@@ -760,161 +749,96 @@ export default function WorkspacePage() {
         />
 
         {/* Dynamic Viewport Container */}
-        <Box style={{ flex: 1, minWidth: 0, overflowY: "auto" }}>
-          {viewMode === "dashboard" && (
-            <GovernanceOverviewView
-              activeOrg={activeOrg}
-              programsList={programsList}
-              reportsList={reportsList}
-              triageMembers={triageMembers}
-              setCreateProgOpen={setCreateProgOpen}
-              setInviteMemberOpen={setInviteMemberOpen}
-              setViewMode={setViewMode}
-              onSelectProgramReports={(slug) => { setSelectedProgramSlug(slug); setIntakeProgramSlug(slug); setViewMode("reports"); }}
-            />
-          )}
-
-          {viewMode === "workspaces" && (
-            <WorkspacesDirectoryView
-              memberships={memberships}
-              activeOrgId={currentOrgId}
-              onSelectWorkspace={(id) => {
-                setActiveOrgId(id);
-                if (typeof window !== "undefined" && user?.id) localStorage.setItem(`bbt_active_org_${user.id}`, id);
-                setViewMode("dashboard");
-              }}
-              onOpenCreateModal={() => setModalOpen(true)}
-              userEmail={user?.email}
-            />
-          )}
-
-          {viewMode === "programs" && (
-            <InHouseProgramsView
-              programsList={programsList}
-              reportsList={reportsList}
-              setCreateProgOpen={setCreateProgOpen}
-              setViewMode={setViewMode}
-              onSelectProgramReports={(slug) => { setSelectedProgramSlug(slug); setIntakeProgramSlug(slug); setViewMode("reports"); }}
-            />
-          )}
-
-          {viewMode === "reports" && (
-            <ReportsQueueView
-              reportsList={reportsList}
-              programsList={programsList}
-              selectedProgramSlug={selectedProgramSlug}
-              onSelectProgramSlug={setSelectedProgramSlug}
-              reportFilter={reportFilter}
-              setReportFilter={(f) => setReportFilter(f as any)}
-              intakeFeedback={intakeFeedback}
-              setIntakeFeedback={setIntakeFeedback}
-              setIntakeModalOpen={setIntakeModalOpen}
-              setSelectedReportId={setSelectedReportId}
-              setViewMode={setViewMode}
-              currentUserEmail={user?.email}
-              currentUserName={user?.fullName || "Taha Asadullah"}
-            />
-          )}
-
-          {viewMode === "triage-members" && (
-            <TriageMembersView
-              triageMembers={triageMembers}
-              memberActionSuccess={memberActionSuccess}
-              onClearMemberActionSuccess={() => setMemberActionSuccess(null)}
-              onOpenInviteModal={() => setInviteMemberOpen(true)}
-              onSelectRemoveTarget={setRemoveMemberTarget}
-            />
-          )}
-
-          {viewMode === "discussions" && (
-            <DiscussionsDirectoryView
-              discussions={discussions}
-              discussionLane={discussionLane}
-              onDiscussionLaneChange={setDiscussionLane}
-              threadLocked={threadLocked}
-              onToggleThreadLocked={() => setThreadLocked(!threadLocked)}
-              newDiscussionText={newDiscussionText}
-              onNewDiscussionTextChange={setNewDiscussionText}
-              onPostDiscussionMessage={handlePostDiscussionMessage}
-              onDeleteDiscussion={handleDeleteDiscussion}
-              programsList={programsList}
-              reportsList={reportsList}
-              currentReportId={selectedReportId}
-              onSelectReportId={setSelectedReportId}
-              currentUserName={user?.fullName || user?.email?.split("@")[0] || "Taha Asadullah"}
-            />
-          )}
-
-          {viewMode === "cvss-calculator" && <CvssCalculatorPageView />}
-
-          {viewMode === "report" && (
-            <ReportDetailView
-              activeReport={activeReport}
-              reportsList={reportsList}
-              selectedReportId={selectedReportId}
-              onSelectReportId={setSelectedReportId}
-              onBackToReports={() => setViewMode("reports")}
-              copiedId={copiedId}
-              onCopyReportId={handleCopyReportId}
-              onOpenVerifiedModal={() => setVerifiedModalOpen(true)}
-              onOpenCreateProgModal={() => setCreateProgOpen(true)}
-              onOpenInviteMemberModal={() => setInviteMemberOpen(true)}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              reportDiscussions={reportDiscussions}
-              discussionLane={discussionLane}
-              onDiscussionLaneChange={setDiscussionLane}
-              socketLatency={socketLatency}
-              researcherTyping={researcherTyping}
-              onSimulateResearcherReply={handleSimulateResearcherReply}
-              newDiscussionText={newDiscussionText}
-              onNewDiscussionTextChange={setNewDiscussionText}
-              onPostDiscussionMessage={handlePostDiscussionMessage}
-              remediationProps={{
-                currentOrgId,
-                remediationFeedback,
-                onClearRemediationFeedback: () => setRemediationFeedback(null),
-                remediationAttempt,
-                remediationState,
-                deploymentEnv,
-                onDeploymentEnvChange: setDeploymentEnv,
-                deployedVersion,
-                onDeployedVersionChange: setDeployedVersion,
-                deployedAt,
-                onDeployedAtChange: setDeployedAt,
-                repoName,
-                onRepoNameChange: setRepoName,
-                commitSha,
-                onCommitShaChange: (sha) => {
-                  setCommitSha(sha);
-                  setCommitVerified(false);
-                },
-                targetBranch,
-                onTargetBranchChange: setTargetBranch,
-                verifyingCommit,
-                commitVerified,
-                verifiedCommitData,
-                commitError,
-                onClearCommitError: () => setCommitError(null),
-                onVerifyGitHubCommit: handleVerifyGitHubCommit,
-                onRequestRetest: handleRequestRetest,
-                onCancelProposedFix: handleCancelProposedFix,
-                onRecordRetestPass: handleRecordRetestPass,
-                onRecordRetestFail: handleRecordRetestFail,
-                onProposeNewFix: () => {
-                  setRemediationState("FIX_PROPOSED");
-                  setRemediationFeedback(
-                    `Created new Remediation Record for Attempt #${remediationAttempt}. Propose candidate commit.`
-                  );
-                },
-              }}
-              showRawOpenPgpArmor={showRawOpenPgpArmor}
-              onToggleShowRawOpenPgpArmor={() => setShowRawOpenPgpArmor(!showRawOpenPgpArmor)}
-              triageMembers={triageMembers}
-              onAssignDefender={handleAssignDefender}
-            />
-          )}
-        </Box>
+        <WorkspaceViewport
+          viewMode={viewMode}
+          setViewMode={setViewMode}
+          activeOrg={activeOrg}
+          memberships={memberships}
+          currentOrgId={currentOrgId}
+          setActiveOrgId={setActiveOrgId}
+          user={user}
+          programsList={programsList}
+          reportsList={reportsList}
+          triageMembers={triageMembers}
+          discussions={discussions}
+          reportDiscussions={reportDiscussions}
+          activeReport={activeReport}
+          selectedProgramSlug={selectedProgramSlug}
+          setSelectedProgramSlug={setSelectedProgramSlug}
+          setIntakeProgramSlug={setIntakeProgramSlug}
+          selectedReportId={selectedReportId}
+          setSelectedReportId={setSelectedReportId}
+          reportFilter={reportFilter}
+          setReportFilter={setReportFilter}
+          intakeFeedback={intakeFeedback}
+          setIntakeFeedback={setIntakeFeedback}
+          setIntakeModalOpen={setIntakeModalOpen}
+          setCreateProgOpen={setCreateProgOpen}
+          setInviteMemberOpen={setInviteMemberOpen}
+          setModalOpen={setModalOpen}
+          setVerifiedModalOpen={setVerifiedModalOpen}
+          memberActionSuccess={memberActionSuccess}
+          setMemberActionSuccess={setMemberActionSuccess}
+          setRemoveMemberTarget={setRemoveMemberTarget}
+          discussionLane={discussionLane}
+          setDiscussionLane={setDiscussionLane}
+          threadLocked={threadLocked}
+          setThreadLocked={setThreadLocked}
+          newDiscussionText={newDiscussionText}
+          setNewDiscussionText={setNewDiscussionText}
+          onPostDiscussionMessage={handlePostDiscussionMessage}
+          onDeleteDiscussion={handleDeleteDiscussion}
+          copiedId={copiedId}
+          onCopyReportId={handleCopyReportId}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          socketLatency={socketLatency}
+          showRawOpenPgpArmor={showRawOpenPgpArmor}
+          setShowRawOpenPgpArmor={setShowRawOpenPgpArmor}
+          onAssignDefender={handleAssignDefender}
+          triageOrganizationId={activeOrg?.organizationId ?? null}
+          isOrgOwner={isOrgOwner}
+          onReportTransitioned={handleReportTransitioned}
+          onReportRescored={handleReportRescored}
+          remediationProps={{
+            currentOrgId,
+            remediationFeedback,
+            onClearRemediationFeedback: () => setRemediationFeedback(null),
+            remediationAttempt,
+            remediationState,
+            retestTimeoutDue: activeReport?.retestTimeoutDue ?? null,
+            deploymentEnv,
+            onDeploymentEnvChange: setDeploymentEnv,
+            deployedVersion,
+            onDeployedVersionChange: setDeployedVersion,
+            repoName,
+            onRepoNameChange: setRepoName,
+            commitSha,
+            onCommitShaChange: (sha) => {
+              setCommitSha(sha);
+              setCommitVerified(false);
+            },
+            targetBranch,
+            onTargetBranchChange: setTargetBranch,
+            verifyingCommit,
+            commitVerified,
+            verifiedCommitData,
+            commitError,
+            onClearCommitError: () => setCommitError(null),
+            onVerifyGitHubCommit: handleVerifyGitHubCommit,
+            onRequestRetest: handleRequestRetest,
+            onCancelProposedFix: handleCancelProposedFix,
+            onProposeNewFix: handleProposeNewFix,
+            onSaveConfigSnapshot: async ({ configHash, configArtifactCiphertext, remediationNotesCiphertext }) => {
+              const evidence = { evidenceType: "CONFIG_INFRASTRUCTURE", configHash, configArtifactCiphertext, remediationNotesCiphertext };
+              // In ACCEPTED the snapshot is the proposal itself; in FIX_PROPOSED it updates the active attempt.
+              const saved = remediationState === "ACCEPTED"
+                ? await proposeFix(evidence)
+                : await postServerRemediation(apiIdForActive(), { status: "PROPOSED", ...evidence });
+              setRemediationFeedback(`Configuration snapshot (SHA-256 ${configHash.slice(0, 12)}) saved for attempt #${String(saved.attemptNo ?? remediationAttempt)}.`);
+            },
+          }}
+        />
       </Box>
 
       {/* Global Dialog Modals Container */}
@@ -930,30 +854,14 @@ export default function WorkspacePage() {
         newDomain={newDomain}
         onNewDomainChange={setNewDomain}
         creating={creating}
+        organizationId={currentOrgId}
         createProgOpen={createProgOpen}
         onCloseCreateProg={() => setCreateProgOpen(false)}
-        handleCreateProgram={handleCreateProgram}
-        newProgName={newProgName}
-        onNewProgNameChange={setNewProgName}
-        newProgSlug={newProgSlug}
-        onNewProgSlugChange={setNewProgSlug}
-        newProgVisibility={newProgVisibility}
-        onNewProgVisibilityChange={setNewProgVisibility}
-        newProgScope={newProgScope}
-        onNewProgScopeChange={setNewProgScope}
+        onProgramCreated={handleProgramCreated}
         inviteMemberOpen={inviteMemberOpen}
         onCloseInviteMember={() => setInviteMemberOpen(false)}
-        handleInviteMember={handleInviteMember}
-        newMemberEmail={newMemberEmail}
-        onNewMemberEmailChange={setNewMemberEmail}
-        newMemberRole={newMemberRole}
-        onNewMemberRoleChange={setNewMemberRole}
-        newMemberProgram={newMemberProgram}
-        onNewMemberProgramChange={setNewMemberProgram}
+        onMemberInvited={handleMemberInvited}
         programsList={programsList}
-        sendingInvite={sendingInvite}
-        lastInviteResult={lastInviteResult}
-        onClearLastInviteResult={() => setLastInviteResult(null)}
         verifiedModalOpen={verifiedModalOpen}
         onCloseVerifiedModal={() => setVerifiedModalOpen(false)}
         activeReportTitle={activeReport?.title}
@@ -961,8 +869,7 @@ export default function WorkspacePage() {
         onConfirmInternalVerification={handleConfirmInternalVerification}
         removeMemberTarget={removeMemberTarget}
         onCloseRevokeMember={() => setRemoveMemberTarget(null)}
-        handleConfirmRemoveMember={handleConfirmRemoveMember}
-        removingMember={removingMember}
+        onMemberRemoved={handleMemberRemoved}
         intakeModalOpen={intakeModalOpen}
         onCloseIntakeModal={() => setIntakeModalOpen(false)}
         handleIngestReport={handleIngestReport}

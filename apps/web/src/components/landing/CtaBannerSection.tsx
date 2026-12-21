@@ -136,7 +136,7 @@ export function CtaBannerSection() {
                 Create workspace
               </Link>
 
-              <Link
+              <Link className="touch-link"
                 href="/demo"
                 style={{
                   fontFamily: "var(--font-sans)",
@@ -184,7 +184,7 @@ export function CtaBannerSection() {
             </Group>
 
             {/* Sub-Link Note */}
-            <Link
+            <Link className="touch-link"
               href="/auth/login"
               style={{
                 fontFamily: "var(--font-sans)",

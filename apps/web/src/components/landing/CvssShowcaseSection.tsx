@@ -27,7 +27,7 @@ const PRESETS: CvssPreset[] = [
     sla: "24 Hours Remediation SLA",
     vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
     impactNote: "Network-exploitable, zero privileges, complete confidentiality & integrity compromise.",
-    accentColor: "#B91C1C",
+    accentColor: "var(--sev-critical-text)",
   },
   {
     id: "auth",
@@ -38,7 +38,7 @@ const PRESETS: CvssPreset[] = [
     sla: "7 Days Remediation SLA",
     vector: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N",
     impactNote: "Scope changed across tenant boundaries exposing protected organization records.",
-    accentColor: "#C2410C",
+    accentColor: "var(--sev-high-text)",
   },
   {
     id: "idor",
@@ -49,7 +49,7 @@ const PRESETS: CvssPreset[] = [
     sla: "30 Days Remediation SLA",
     vector: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
     impactNote: "Authenticated low-privilege actor can read restricted disclosure metadata.",
-    accentColor: "#0B2E22",
+    accentColor: "var(--sev-medium-text)",
   },
 ];
 
@@ -292,7 +292,7 @@ export function CvssShowcaseSection() {
                     <Text size="xs" ff="monospace" style={{ color: "var(--text-secondary)", wordBreak: "break-all" }}>
                       {active.vector}
                     </Text>
-                    <Link
+                    <Link className="touch-link"
                       href="/cvss"
                       style={{
                         fontSize: "12px",

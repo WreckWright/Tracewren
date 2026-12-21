@@ -13,6 +13,7 @@
     "prisma:format": "prisma format",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
+    "migrate:totp-secrets": "npm run build && node scripts/migrate-totp-secrets.mjs",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -39,6 +40,7 @@
     "cookie-parser": "^1.4.7",
     "ejs": "^7.0.2",
     "nodemailer": "^10.6.0",
+    "openpgp": "^6.3.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },

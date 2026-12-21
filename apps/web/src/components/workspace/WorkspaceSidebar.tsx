@@ -69,6 +69,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     const active = viewMode === mode;
     return (
       <Box
+        component="button"
+        type="button"
+        className="ws-nav-button"
+        aria-current={active ? "page" : undefined}
         onClick={() => {
           setViewMode(mode);
           if (mode === "reports" && onSelectProgramSlug) {
@@ -81,6 +85,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           alignItems: "center",
           justifyContent: "space-between",
           padding: "8px 12px",
+            minHeight: 44,
           borderRadius: "6px",
           backgroundColor: active ? "var(--sidebar-active-bg, rgba(11, 46, 34, 0.08))" : "transparent",
           color: active ? "var(--sidebar-active-text, #0B2E22)" : "var(--text-secondary)",
@@ -145,31 +150,34 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         isMobile
       )}
 
-      <Box
-        component="a"
-        href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
-          padding: "8px 12px",
-          borderRadius: 6,
-          textDecoration: "none",
-          color: "var(--text-secondary)",
-          fontSize: "15px",
-          fontWeight: 500,
-          transition: "all 150ms ease",
-          cursor: "pointer",
-        }}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-          <polyline points="14 2 14 8 20 8" />
-          <path d="m9 15 2 2 4-4" />
-        </svg>
-        <Text style={{ flex: 1, fontSize: "15px", fontWeight: 500 }}>Setup &amp; Onboarding</Text>
-        <Text size="12px" fw={600} c="dimmed" style={{ fontFamily: "var(--font-mono)" }}>7 Steps</Text>
-      </Box>
+      {!activeOrg?.onboardingCompletedAt && (
+        <Box
+          component="a"
+          href={`/onboarding${activeOrg?.organizationSlug ? `?slug=${encodeURIComponent(activeOrg.organizationSlug)}` : ""}`}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            padding: "8px 12px",
+            minHeight: 44,
+            borderRadius: 6,
+            textDecoration: "none",
+            color: "var(--text-secondary)",
+            fontSize: "15px",
+            fontWeight: 500,
+            transition: "all 150ms ease",
+            cursor: "pointer",
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <path d="m9 15 2 2 4-4" />
+          </svg>
+          <Text style={{ flex: 1, fontSize: "15px", fontWeight: 500 }}>Setup &amp; Onboarding</Text>
+          <Text size="12px" fw={600} c="dimmed" style={{ fontFamily: "var(--font-mono)" }}>7 Steps</Text>
+        </Box>
+      )}
 
       {/* LEVEL 2: PROGRAM SCOPES */}
       <Text size="11.5px" fw={700} c="dimmed" style={{ letterSpacing: "0.08em", textTransform: "uppercase", padding: "0 12px", marginTop: 8 }}>
@@ -255,13 +263,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         </Text>
         <Box
           component="a"
-          href={activeOrg ? `/api/v1/programs/${activeOrg.organizationSlug}/security.txt?contact=${encodeURIComponent(user?.email || "tahaasad709@gmail.com")}` : "#"}
+          href={activeOrg ? `/api/v1/programs/${activeOrg.organizationSlug}/security.txt${user?.email ? `?contact=${encodeURIComponent(user.email)}` : ""}` : "#"}
           target="_blank"
           style={{
             display: "flex",
             alignItems: "center",
             gap: "10px",
             padding: "8px 12px",
+            minHeight: 44,
             borderRadius: "6px",
             color: "var(--text-secondary)",
             fontSize: "15px",
@@ -275,6 +284,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           <Text style={{ fontSize: "15px", fontWeight: 500, whiteSpace: "nowrap" }}>RFC 9116 security.txt</Text>
         </Box>
         <Box
+          component="button"
+          type="button"
+          className="ws-nav-button"
           onClick={() => {
             if (onOpenMasterKeyModal) {
               onOpenMasterKeyModal();
@@ -286,6 +298,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             alignItems: "center",
             gap: "10px",
             padding: "8px 12px",
+            minHeight: 44,
             borderRadius: "6px",
             color: "var(--text-secondary)",
             fontSize: "15px",
@@ -404,13 +417,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
               <Tooltip label="Governance Overview" position="right" withArrow>
                 <Box
+                  component="button"
+                  type="button"
+                  className="ws-nav-button"
+                  aria-label="Governance Overview"
                   onClick={() => setViewMode("dashboard")}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    width: 42,
-                    height: 42,
+                    width: 44,
+                    height: 44,
                     borderRadius: "8px",
                     backgroundColor: viewMode === "dashboard" ? "var(--sidebar-active-bg, rgba(11, 46, 34, 0.08))" : "transparent",
                     color: viewMode === "dashboard" ? "var(--sidebar-active-text, #0B2E22)" : "var(--text-secondary)",
@@ -430,13 +447,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
               <Tooltip label="In-House Programs" position="right" withArrow>
                 <Box
+                  component="button"
+                  type="button"
+                  className="ws-nav-button"
+                  aria-label="In-House Programs"
                   onClick={() => setViewMode("programs")}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    width: 42,
-                    height: 42,
+                    width: 44,
+                    height: 44,
                     borderRadius: "8px",
                     backgroundColor: viewMode === "programs" ? "var(--sidebar-active-bg, rgba(11, 46, 34, 0.08))" : "transparent",
                     color: viewMode === "programs" ? "var(--sidebar-active-text, #0B2E22)" : "var(--text-secondary)",
@@ -455,6 +476,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
               <Tooltip label="Vulnerability Reports" position="right" withArrow>
                 <Box
+                  component="button"
+                  type="button"
+                  className="ws-nav-button"
+                  aria-label="Vulnerability Reports"
                   onClick={() => {
                     setViewMode("reports");
                     if (onSelectProgramSlug) onSelectProgramSlug(null);
@@ -463,8 +488,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    width: 42,
-                    height: 42,
+                    width: 44,
+                    height: 44,
                     borderRadius: "8px",
                     backgroundColor: viewMode === "reports" ? "var(--sidebar-active-bg, rgba(11, 46, 34, 0.08))" : "transparent",
                     color: viewMode === "reports" ? "var(--sidebar-active-text, #0B2E22)" : "var(--text-secondary)",
@@ -484,13 +509,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
               <Tooltip label="Triage Team & Defenders" position="right" withArrow>
                 <Box
+                  component="button"
+                  type="button"
+                  className="ws-nav-button"
+                  aria-label="Triage Team & Defenders"
                   onClick={() => setViewMode("triage-members")}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    width: 42,
-                    height: 42,
+                    width: 44,
+                    height: 44,
                     borderRadius: "8px",
                     backgroundColor: viewMode === "triage-members" ? "var(--sidebar-active-bg, rgba(11, 46, 34, 0.08))" : "transparent",
                     color: viewMode === "triage-members" ? "var(--sidebar-active-text, #0B2E22)" : "var(--text-secondary)",
@@ -508,13 +537,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
 
               <Tooltip label="Dual-Lane Discussions" position="right" withArrow>
                 <Box
+                  component="button"
+                  type="button"
+                  className="ws-nav-button"
+                  aria-label="Dual-Lane Discussions"
                   onClick={() => setViewMode("discussions")}
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    width: 42,
-                    height: 42,
+                    width: 44,
+                    height: 44,
                     borderRadius: "8px",
                     backgroundColor: viewMode === "discussions" ? "var(--sidebar-active-bg, rgba(11, 46, 34, 0.08))" : "transparent",
                     color: viewMode === "discussions" ? "var(--sidebar-active-text, #0B2E22)" : "var(--text-secondary)",
@@ -559,10 +592,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <Tooltip label="Collapse Sidebar" position="right" withArrow>
                   <ActionIcon
                     variant="subtle"
-                    size={28}
+                    size={44}
                     color="gray"
                     onClick={() => setSidebarCollapsed(true)}
-                    style={{ color: "var(--text-secondary)" }}
+                    style={{ color: "var(--text-secondary)", width: 44, height: 44, minWidth: 44, minHeight: 44 }}
                     aria-label="Collapse Sidebar"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -577,9 +610,16 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <Menu shadow="md" width={220} position="bottom-start">
                 <Menu.Target>
                   <Box
+                    component="button"
+                    type="button"
                     mb="lg"
                     p="xs"
                     style={{
+                      width: "100%",
+                      minHeight: 44,
+                      textAlign: "left",
+                      font: "inherit",
+                      color: "inherit",
                       borderRadius: 8,
                       border: "1px solid var(--border-subtle)",
                       backgroundColor: "var(--surface-subtle)",
@@ -654,13 +694,21 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     <Text size="10px" c="dimmed" truncate>{formatRole(activeOrg?.role)}</Text>
                   </Box>
                 </Group>
-                <ActionIcon variant="subtle" color="gray" size="sm" onClick={handleLogout} loading={loggingOut} title="Sign Out" aria-label="Sign Out">
+                <Group gap="var(--space-0-5)" wrap="nowrap">
+                <ActionIcon component="a" href="/settings" variant="subtle" color="gray" size="var(--target-min-height)" title="Settings" aria-label="Settings" style={{ width: "var(--target-min-height)", height: "var(--target-min-height)", minWidth: "var(--target-min-height)", minHeight: "var(--target-min-height)" }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                </ActionIcon>
+                <ActionIcon variant="subtle" color="gray" size={44} onClick={handleLogout} loading={loggingOut} title="Sign Out" aria-label="Sign Out" style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}>
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                     <polyline points="16 17 21 12 16 7" />
                     <line x1="21" y1="12" x2="9" y2="12" />
                   </svg>
                 </ActionIcon>
+                </Group>
               </Group>
             </Box>
           </Stack>

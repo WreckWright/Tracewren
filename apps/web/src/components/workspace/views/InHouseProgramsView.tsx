@@ -9,15 +9,19 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import { ProgramItem, ReportItem } from "../types";
+import { ProgramItem, ReportItem, ViewMode } from "../types";
 import { ArrowRightIcon } from "../icons";
+import { ProgramSecurityTxtPanel } from "../security-txt/ProgramSecurityTxtPanel";
 
 interface InHouseProgramsViewProps {
   programsList: ProgramItem[];
   reportsList?: ReportItem[];
   setCreateProgOpen: (open: boolean) => void;
-  setViewMode: (mode: any) => void;
+  setViewMode: (mode: ViewMode) => void;
   onSelectProgramReports?: (programSlug: string) => void;
+  /** Active organization id and the caller's role in it, for the signed security.txt panel. */
+  currentOrgId?: string;
+  currentRole?: string;
 }
 
 export const InHouseProgramsView: React.FC<InHouseProgramsViewProps> = ({
@@ -26,6 +30,8 @@ export const InHouseProgramsView: React.FC<InHouseProgramsViewProps> = ({
   setCreateProgOpen,
   setViewMode,
   onSelectProgramReports,
+  currentOrgId,
+  currentRole,
 }) => {
   const getScopeCount = (slug: string, activeCount?: number) => {
     const fromList = reportsList?.filter((r) => r.programSlug === slug).length || 0;
@@ -86,6 +92,16 @@ export const InHouseProgramsView: React.FC<InHouseProgramsViewProps> = ({
                   ))}
                 </Group>
               </Box>
+
+              {currentOrgId && (
+                <ProgramSecurityTxtPanel
+                  orgId={currentOrgId}
+                  programId={prog.id}
+                  programSlug={prog.slug}
+                  visibility={prog.visibility}
+                  canSign={currentRole === "ORG_OWNER"}
+                />
+              )}
 
               <Group justify="space-between" align="center" pt="sm" style={{ borderTop: "1px solid var(--border-subtle)" }}>
                 <Group gap="md">

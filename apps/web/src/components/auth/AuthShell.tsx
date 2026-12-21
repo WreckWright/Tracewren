@@ -94,7 +94,7 @@ export function AuthShell({
           {/* Top: Brand Header in Visual Column */}
           <Box style={{ position: "relative", zIndex: 2 }}>
             <Group justify="space-between" align="center">
-              <Link href="/" style={{ textDecoration: "none", display: "inline-flex" }}>
+              <Link href="/" className="touch-link" style={{ textDecoration: "none", display: "inline-flex" }}>
                 <Group gap={10} align="center">
                   <Box
                     style={{
@@ -285,6 +285,7 @@ export function AuthShell({
         <Box
           className="auth-form-column"
           style={{
+            minWidth: 0,
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",
@@ -312,6 +313,7 @@ export function AuthShell({
                     color: "var(--text-secondary)",
                     textDecoration: "none",
                     padding: "6px 12px",
+                    minHeight: 44,
                     borderRadius: "8px",
                     border: "1px solid var(--border-subtle)",
                     backgroundColor: "var(--surface-card)",
