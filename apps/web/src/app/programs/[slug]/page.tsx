@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   Alert,
+  Anchor,
   Badge,
   Box,
   Button,
@@ -28,6 +29,7 @@ import { TurnstileWidget } from "@/components/intake/TurnstileWidget";
 import { ProgramScopeTables } from "@/components/programs/ProgramScopeTables";
 import { SecurityTxtVerificationCard } from "@/components/programs/SecurityTxtVerificationCard";
 import { ProgramAcknowledgments } from "@/components/programs/ProgramAcknowledgments";
+import { useSignedInResearcher } from "@/lib/signed-in-researcher";
 import {
   createGuestRecoveryPackage,
   decryptGuestCredentialsArmored,
@@ -64,7 +66,10 @@ const OPERATIONAL_LABELS = [
   { value: "OTHER", label: "Other" },
 ];
 
-const SEVERITY_DEFAULT_VECTORS: Record<"Critical" | "High" | "Medium" | "Low", string> = {
+const SEVERITY_DEFAULT_VECTORS: Record<
+  "Critical" | "High" | "Medium" | "Low",
+  string
+> = {
   Critical: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
   High: "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
   Medium: "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
@@ -78,18 +83,29 @@ function PublicProgramSubmissionContent() {
   const [program, setProgram] = useState<PublicProgramDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // UC-01: signed-in researchers submit with their registered key; everyone else uses the guest branch.
+  const researcher = useSignedInResearcher();
+  const signedIn =
+    researcher.status === "ready" || researcher.status === "no-key";
+
   // Encrypted guest report form state (UC-01 / FR-1.6 / BYP-003)
   const [reporterName, setReporterName] = useState("");
   const [reporterEmail, setReporterEmail] = useState("");
   const [targetAsset, setTargetAsset] = useState("");
-  const [operationalLabel, setOperationalLabel] = useState("AUTHENTICATION_BYPASS");
+  const [operationalLabel, setOperationalLabel] = useState(
+    "AUTHENTICATION_BYPASS",
+  );
   const [title, setTitle] = useState("");
-  const [severity, setSeverity] = useState<"Critical" | "High" | "Medium" | "Low">("High");
+  const [severity, setSeverity] = useState<
+    "Critical" | "High" | "Medium" | "Low"
+  >("High");
   const [cvssVector, setCvssVector] = useState(SEVERITY_DEFAULT_VECTORS.High);
   const [summary, setSummary] = useState("");
   const [recoveryPassphrase, setRecoveryPassphrase] = useState("");
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
-  const [turnstileToken, setTurnstileToken] = useState(turnstileSiteKey ? "" : "XXXX.DUMMY.TOKEN.XXXX");
+  const [turnstileToken, setTurnstileToken] = useState(
+    turnstileSiteKey ? "" : "XXXX.DUMMY.TOKEN.XXXX",
+  );
   const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -113,7 +129,9 @@ function PublicProgramSubmissionContent() {
       .then((data) => {
         if (data && data.id) {
           setProgram(data);
-          setTargetAsset(`https://${data.organization?.domain || `${data.slug}.bugbountytracker.local`}/api`);
+          setTargetAsset(
+            `https://${data.organization?.domain || `${data.slug}.bugbountytracker.local`}/api`,
+          );
         }
       })
       .catch(() => {})
@@ -136,15 +154,26 @@ function PublicProgramSubmissionContent() {
       setErrorMsg("Vulnerability title and reproduction steps are required.");
       return;
     }
-    if (!recoveryPassphrase || recoveryPassphrase.length < 8) {
-      setErrorMsg("Guest recovery passphrase must be at least 8 characters to protect your local recovery package.");
+    if (researcher.status === "loading") return;
+    if (researcher.status === "no-key") {
+      setErrorMsg(
+        "Your account has no active encryption key. Add one in Settings, then submit again.",
+      );
+      return;
+    }
+    if (!signedIn && (!recoveryPassphrase || recoveryPassphrase.length < 8)) {
+      setErrorMsg(
+        "Guest recovery passphrase must be at least 8 characters to protect your local recovery package.",
+      );
       return;
     }
     const formFingerprint = JSON.stringify({
       programId: program.id,
       title: title.trim(),
       summary: summary.trim(),
-      assetScope: targetAsset.trim() || `https://${program.slug}.bugbountytracker.local/api`,
+      assetScope:
+        targetAsset.trim() ||
+        `https://${program.slug}.bugbountytracker.local/api`,
       operationalLabel,
       cvssVector: cvssVector.trim(),
       reporterName: reporterName.trim(),
@@ -153,12 +182,15 @@ function PublicProgramSubmissionContent() {
     });
 
     const reusablePending =
-      pendingSubmissionRef.current && pendingSubmissionRef.current.formFingerprint === formFingerprint
+      pendingSubmissionRef.current &&
+      pendingSubmissionRef.current.formFingerprint === formFingerprint
         ? pendingSubmissionRef.current
         : null;
 
     if (!reusablePending && !turnstileToken.trim()) {
-      setErrorMsg("Complete the Cloudflare Turnstile verification challenge before submitting.");
+      setErrorMsg(
+        "Complete the Cloudflare Turnstile verification challenge before submitting.",
+      );
       return;
     }
 
@@ -168,16 +200,21 @@ function PublicProgramSubmissionContent() {
 
       if (!activeAttempt) {
         // 1. Fetch authoritative program OpenPGP v6 public keyring (Recovery Key + Active Defenders)
-        const keyringRes = await fetch(`/api/v1/programs/${encodeURIComponent(program.slug)}/pgp-key.asc`);
+        const keyringRes = await fetch(
+          `/api/v1/programs/${encodeURIComponent(program.slug)}/pgp-key.asc`,
+        );
         if (!keyringRes.ok) {
           const errData = await keyringRes.json().catch(() => ({}));
-          throw new Error(errData.message || "Program OpenPGP v6 keyring is unavailable.");
+          throw new Error(
+            errData.message || "Program OpenPGP v6 keyring is unavailable.",
+          );
         }
-        const { publicKeys: programKeys, recipientSetVersion: keyringVersion } = parseProgramKeyringArmor(
-          await keyringRes.text(),
-        );
+        const { publicKeys: programKeys, recipientSetVersion: keyringVersion } =
+          parseProgramKeyringArmor(await keyringRes.text());
         if (programKeys.length === 0) {
-          throw new Error("Program public keyring does not contain any active OpenPGP v6 recipient keys.");
+          throw new Error(
+            "Program public keyring does not contain any active OpenPGP v6 recipient keys.",
+          );
         }
 
         // 2. Mint single-use Turnstile-backed SubmissionSession (FR-3.5a / BYP-003)
@@ -193,20 +230,32 @@ function PublicProgramSubmissionContent() {
         if (!sessionRes.ok) {
           const errData = await sessionRes.json().catch(() => ({}));
           setTurnstileResetCounter((c) => c + 1);
-          throw new Error(errData.message || "Turnstile verification or submission session creation failed.");
+          throw new Error(
+            errData.message ||
+              "Turnstile verification or submission session creation failed.",
+          );
         }
         const sessionData = await sessionRes.json();
-        const recipientSetVersion = sessionData.recipientSetVersion ?? keyringVersion ?? 1;
+        const recipientSetVersion =
+          sessionData.recipientSetVersion ?? keyringVersion ?? 1;
 
         // 3. Generate ephemeral RFC 9580 v6 guest keypair & encrypt Class B title + body in browser
         // The guest public key is sent to the server in clear, so its user ID must not carry the
         // reporter's name or email (those travel only inside the encrypted payload below).
-        const guestKp = await generateOpenPgpV6Keypair({
-          name: "BugBountyTracker guest",
-          email: "guest@anon.invalid",
-          passphrase: recoveryPassphrase,
-        });
-        const allRecipients = [...programKeys, guestKp.publicKeyArmored];
+        // A signed-in researcher encrypts to their registered key instead and needs no recovery file.
+        const guestKp =
+          researcher.status === "ready"
+            ? null
+            : await generateOpenPgpV6Keypair({
+                name: "BugBountyTracker guest",
+                email: "guest@anon.invalid",
+                passphrase: recoveryPassphrase,
+              });
+        const researcherKey =
+          researcher.status === "ready"
+            ? researcher.publicKeyArmor
+            : guestKp!.publicKeyArmored;
+        const allRecipients = [...programKeys, researcherKey];
         const encryptedTitle = await encryptForRecipients({
           plaintext: title.trim(),
           recipientPublicKeysArmored: allRecipients,
@@ -227,16 +276,18 @@ function PublicProgramSubmissionContent() {
             programId: program.id,
             submissionSessionToken: sessionData.sessionToken,
             recipientSetVersion,
-            assetScope: targetAsset.trim() || `https://${program.slug}.bugbountytracker.local/api`,
+            assetScope:
+              targetAsset.trim() ||
+              `https://${program.slug}.bugbountytracker.local/api`,
             operationalLabel,
             titleCiphertext: encryptedTitle.armored,
             encryptedPayload: encryptedBody.armored,
             payloadBodySha256: encryptedBody.seipdv2BodySha256,
             cvssVector: cvssVector.trim() || undefined,
-            guestPublicKey: guestKp.publicKeyArmored,
+            guestPublicKey: guestKp?.publicKeyArmored,
           }),
-          guestPrivateKeyArmored: guestKp.privateKeyArmored,
-          guestFingerprint: guestKp.fingerprint,
+          guestPrivateKeyArmored: guestKp?.privateKeyArmored ?? "",
+          guestFingerprint: guestKp?.fingerprint ?? "",
           passphrase: recoveryPassphrase,
         };
         pendingSubmissionRef.current = activeAttempt;
@@ -245,6 +296,7 @@ function PublicProgramSubmissionContent() {
       // 4. Submit (or idempotently retry exact) ciphertext payload to POST /api/reports/submit
       const res = await fetch("/api/reports/submit", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: activeAttempt.requestBodyJson,
       });
@@ -259,7 +311,10 @@ function PublicProgramSubmissionContent() {
         } else {
           setHasPendingRetry(true);
         }
-        throw new Error(errData.message || "Failed to submit encrypted guest vulnerability report.");
+        throw new Error(
+          errData.message ||
+            "Failed to submit encrypted guest vulnerability report.",
+        );
       }
 
       const data = await res.json();
@@ -267,7 +322,10 @@ function PublicProgramSubmissionContent() {
       setSubmittedId(reportId);
 
       // 5. Decrypt encryptedGuestCredentialsArmored in memory using retained ephemeral key & download .bbt-recovery.json
-      if (data?.encryptedGuestCredentialsArmored) {
+      if (
+        data?.encryptedGuestCredentialsArmored &&
+        activeAttempt.guestPrivateKeyArmored
+      ) {
         const creds = await decryptGuestCredentialsArmored({
           armoredCredentials: data.encryptedGuestCredentialsArmored,
           privateKeyArmored: activeAttempt.guestPrivateKeyArmored,
@@ -281,7 +339,9 @@ function PublicProgramSubmissionContent() {
           privateKeyArmored: activeAttempt.guestPrivateKeyArmored,
           passphrase: activeAttempt.passphrase,
         });
-        const blob = new Blob([JSON.stringify(recoveryPkg, null, 2)], { type: "application/json" });
+        const blob = new Blob([JSON.stringify(recoveryPkg, null, 2)], {
+          type: "application/json",
+        });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -311,22 +371,51 @@ function PublicProgramSubmissionContent() {
   };
 
   return (
-    <Box style={{ minHeight: "100vh", display: "flex", flexDirection: "column", backgroundColor: "var(--canvas-bg)" }}>
+    <Box
+      style={{
+        minHeight: "100vh",
+        display: "flex",
+        flexDirection: "column",
+        backgroundColor: "var(--canvas-bg)",
+      }}
+    >
       <Navbar />
 
-      <Box component="main" style={{ flex: 1, padding: "clamp(2rem, 4vw, 3.5rem) 0" }}>
-        <Container size="1600px" px={{ base: "md", md: "xl" }} style={{ maxWidth: "1600px" }}>
+      <Box
+        component="main"
+        style={{ flex: 1, padding: "clamp(2rem, 4vw, 3.5rem) 0" }}
+      >
+        <Container
+          size="1600px"
+          px={{ base: "md", md: "xl" }}
+          style={{ maxWidth: "1600px" }}
+        >
           {loading ? (
             <Box py="xl" style={{ display: "flex", justifyContent: "center" }}>
               <Loader color="teal" size="md" />
             </Box>
           ) : !program ? (
-            <Card p="xl" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
-              <Title order={2} size="h3" mb="xs">Public Program Not Found</Title>
+            <Card
+              p="xl"
+              radius="md"
+              style={{
+                backgroundColor: "var(--surface-card)",
+                border: "1px solid var(--border-contrast)",
+              }}
+            >
+              <Title order={2} size="h3" mb="xs">
+                Public Program Not Found
+              </Title>
               <Text size="sm" c="dimmed" mb="md">
-                This disclosure program is either private (invite-only) or does not exist.
+                This disclosure program is either private (invite-only) or does
+                not exist.
               </Text>
-              <Button component={Link} href="/programs" color="teal" variant="light">
+              <Button
+                component={Link}
+                href="/programs"
+                color="teal"
+                variant="light"
+              >
                 Return to Public Programs
               </Button>
             </Card>
@@ -334,7 +423,14 @@ function PublicProgramSubmissionContent() {
             <Grid gap="xl" align="flex-start">
               {/* Left Column: Program Policy & Safe Harbor */}
               <Grid.Col span={{ base: 12, lg: 5 }}>
-                <Card p="lg" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
+                <Card
+                  p="lg"
+                  radius="md"
+                  style={{
+                    backgroundColor: "var(--surface-card)",
+                    border: "1px solid var(--border-contrast)",
+                  }}
+                >
                   <Stack gap="md">
                     <Group justify="space-between" align="center">
                       <Group gap="xs">
@@ -357,7 +453,9 @@ function PublicProgramSubmissionContent() {
                           PUBLIC SCOPE
                         </Badge>
                       </Group>
-                      <Text size="xs" ff="monospace" c="dimmed">/{program.slug}</Text>
+                      <Text size="xs" ff="monospace" c="dimmed">
+                        /{program.slug}
+                      </Text>
                     </Group>
 
                     <Title
@@ -374,7 +472,10 @@ function PublicProgramSubmissionContent() {
                     </Title>
 
                     <Text size="sm" c="dimmed">
-                      Organization: <strong>{program.organization?.name || program.slug}</strong>
+                      Organization:{" "}
+                      <strong>
+                        {program.organization?.name || program.slug}
+                      </strong>
                     </Text>
 
                     <Box
@@ -389,41 +490,83 @@ function PublicProgramSubmissionContent() {
                         color: "var(--text-secondary)",
                       }}
                     >
-                      {program.policyMarkdown || "Standard Safe Harbor policy applies."}
+                      {program.policyMarkdown ||
+                        "Standard Safe Harbor policy applies."}
                     </Box>
 
-                    <ProgramScopeTables inScope={program.inScope ?? []} outOfScope={program.outOfScope ?? []} />
+                    <ProgramScopeTables
+                      inScope={program.inScope ?? []}
+                      outOfScope={program.outOfScope ?? []}
+                    />
 
                     <Group gap="xs">
-                      <Button component={Link} href="/programs" variant="subtle" color="gray" size="xs">
+                      <Button
+                        component={Link}
+                        href="/programs"
+                        variant="subtle"
+                        color="gray"
+                        size="xs"
+                      >
                         Back to Public Programs
                       </Button>
-                      <Button component={Link} href="/cvss" variant="outline" size="xs" style={{ borderColor: "var(--border-contrast)", color: "var(--text-primary)" }}>
+                      <Button
+                        component={Link}
+                        href="/cvss"
+                        variant="outline"
+                        size="xs"
+                        style={{
+                          borderColor: "var(--border-contrast)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
                         Calculate CVSS 3.1 Score
                       </Button>
                     </Group>
                   </Stack>
                 </Card>
                 <SecurityTxtVerificationCard slug={program.slug} />
-                <ProgramAcknowledgments organizationName={program.organization?.name || program.slug} />
+                <ProgramAcknowledgments
+                  organizationName={program.organization?.name || program.slug}
+                />
               </Grid.Col>
 
               {/* Right Column: Encrypted Guest Vulnerability Intake Form */}
               <Grid.Col span={{ base: 12, lg: 7 }}>
-                <Card p="xl" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
+                <Card
+                  p="xl"
+                  radius="md"
+                  style={{
+                    backgroundColor: "var(--surface-card)",
+                    border: "1px solid var(--border-contrast)",
+                  }}
+                >
                   <Stack gap="md">
                     <Group justify="space-between" align="center">
                       <Box>
-                        <Title order={2} style={{ fontSize: "var(--type-h3)", fontWeight: 700, color: "var(--text-primary)" }}>
-                          Encrypted Guest Vulnerability Submission
+                        <Title
+                          order={2}
+                          style={{
+                            fontSize: "var(--type-h3)",
+                            fontWeight: 700,
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {signedIn
+                            ? "Encrypted Vulnerability Submission"
+                            : "Encrypted Guest Vulnerability Submission"}
                         </Title>
                         <Text size="sm" c="dimmed">
-                          Encrypted end-to-end in your browser with OpenPGP v6 (Curve25519 + SEIPDv2 AEAD) before upload.
+                          Encrypted end-to-end in your browser with OpenPGP v6
+                          (Curve25519 + SEIPDv2 AEAD) before upload.
                         </Text>
                       </Box>
                       <Group gap={6} style={{ color: "var(--heading-accent)" }}>
                         <LockIcon size={14} />
-                        <Text size="xs" fw={600} style={{ color: "var(--heading-accent)" }}>
+                        <Text
+                          size="xs"
+                          fw={600}
+                          style={{ color: "var(--heading-accent)" }}
+                        >
                           Zero-Knowledge Intake
                         </Text>
                       </Group>
@@ -442,13 +585,45 @@ function PublicProgramSubmissionContent() {
                           },
                         }}
                       >
-                        Your encrypted report was accepted with Report ID <strong>{submittedId}</strong>.
-                        {recoveryDownloaded && " Your password-encrypted .bbt-recovery.json package has been downloaded."}
+                        Your encrypted report was accepted with Report ID{" "}
+                        <strong>{submittedId}</strong>.
+                        {recoveryDownloaded &&
+                          " Your password-encrypted .bbt-recovery.json package has been downloaded."}
+                      </Alert>
+                    )}
+
+                    {researcher.status === "ready" && (
+                      <Alert
+                        variant="light"
+                        color="teal"
+                        title={`Submitting as ${researcher.email}`}
+                      >
+                        The report is encrypted to your registered key, so you
+                        can follow it from your account. No recovery file is
+                        needed.
+                      </Alert>
+                    )}
+                    {researcher.status === "no-key" && (
+                      <Alert
+                        variant="light"
+                        color="orange"
+                        title="Add an encryption key first"
+                      >
+                        You are signed in as {researcher.email}, but your
+                        account has no active key. Generate one in{" "}
+                        <Anchor component={Link} href="/settings">
+                          Settings
+                        </Anchor>
+                        , or sign out to submit as a guest.
                       </Alert>
                     )}
 
                     {errorMsg && (
-                      <Alert color="red" variant="light" title="Submission Error">
+                      <Alert
+                        color="red"
+                        variant="light"
+                        title="Submission Error"
+                      >
                         {errorMsg}
                       </Alert>
                     )}
@@ -461,7 +636,9 @@ function PublicProgramSubmissionContent() {
                               label="Researcher Handle / Name (Optional, Encrypted)"
                               placeholder="e.g. Alex Rivera"
                               value={reporterName}
-                              onChange={(e) => setReporterName(e.currentTarget.value)}
+                              onChange={(e) =>
+                                setReporterName(e.currentTarget.value)
+                              }
                             />
                           </Grid.Col>
                           <Grid.Col span={{ base: 12, sm: 6 }}>
@@ -469,7 +646,9 @@ function PublicProgramSubmissionContent() {
                               label="Contact Email (Optional, Encrypted)"
                               placeholder="researcher@example.com"
                               value={reporterEmail}
-                              onChange={(e) => setReporterEmail(e.currentTarget.value)}
+                              onChange={(e) =>
+                                setReporterEmail(e.currentTarget.value)
+                              }
                             />
                           </Grid.Col>
                         </Grid>
@@ -489,14 +668,18 @@ function PublicProgramSubmissionContent() {
                               required
                               placeholder="https://api.example.com/v1/users"
                               value={targetAsset}
-                              onChange={(e) => setTargetAsset(e.currentTarget.value)}
+                              onChange={(e) =>
+                                setTargetAsset(e.currentTarget.value)
+                              }
                             />
                           </Grid.Col>
                           <Grid.Col span={{ base: 12, sm: 6 }}>
                             <Select
                               label="Operational Classification (Class A)"
                               value={operationalLabel}
-                              onChange={(v) => setOperationalLabel(v || "OTHER")}
+                              onChange={(v) =>
+                                setOperationalLabel(v || "OTHER")
+                              }
                               data={OPERATIONAL_LABELS}
                             />
                           </Grid.Col>
@@ -515,7 +698,9 @@ function PublicProgramSubmissionContent() {
                             <TextInput
                               label="CVSS 3.1 Vector"
                               value={cvssVector}
-                              onChange={(e) => setCvssVector(e.currentTarget.value)}
+                              onChange={(e) =>
+                                setCvssVector(e.currentTarget.value)
+                              }
                             />
                           </Grid.Col>
                         </Grid>
@@ -530,21 +715,25 @@ function PublicProgramSubmissionContent() {
                         />
 
                         <Grid gap="md" align="flex-end">
-                          <Grid.Col span={{ base: 12, sm: 6 }}>
-                            <PasswordInput
-                              label="Guest Recovery Passphrase (min 8 chars)"
-                              description={
-                                hasPendingRetry
-                                  ? "Locked while retrying the in-flight encrypted submission so your recovery package matches."
-                                  : undefined
-                              }
-                              disabled={hasPendingRetry}
-                              required
-                              placeholder="Passphrase for .bbt-recovery.json"
-                              value={recoveryPassphrase}
-                              onChange={(e) => setRecoveryPassphrase(e.currentTarget.value)}
-                            />
-                          </Grid.Col>
+                          {!signedIn && (
+                            <Grid.Col span={{ base: 12, sm: 6 }}>
+                              <PasswordInput
+                                label="Guest Recovery Passphrase (min 8 chars)"
+                                description={
+                                  hasPendingRetry
+                                    ? "Locked while retrying the in-flight encrypted submission so your recovery package matches."
+                                    : undefined
+                                }
+                                disabled={hasPendingRetry}
+                                required
+                                placeholder="Passphrase for .bbt-recovery.json"
+                                value={recoveryPassphrase}
+                                onChange={(e) =>
+                                  setRecoveryPassphrase(e.currentTarget.value)
+                                }
+                              />
+                            </Grid.Col>
+                          )}
                           <Grid.Col span={{ base: 12, sm: 6 }}>
                             <TurnstileWidget
                               siteKey={turnstileSiteKey || undefined}
@@ -558,9 +747,14 @@ function PublicProgramSubmissionContent() {
                           type="submit"
                           loading={submitting}
                           size="md"
-                          style={{ backgroundColor: "var(--color-primary, #0B2E22)", color: "#FFFFFF" }}
+                          style={{
+                            backgroundColor: "var(--color-primary, #0B2E22)",
+                            color: "#FFFFFF",
+                          }}
                         >
-                          Encrypt & Submit Finding as Guest
+                          {signedIn
+                            ? "Encrypt & Submit Finding"
+                            : "Encrypt & Submit Finding as Guest"}
                         </Button>
                       </Stack>
                     </form>
@@ -581,7 +775,15 @@ export default function PublicProgramSubmissionPage() {
   return (
     <Suspense
       fallback={
-        <Box style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", backgroundColor: "var(--canvas-bg)" }}>
+        <Box
+          style={{
+            minHeight: "100vh",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: "var(--canvas-bg)",
+          }}
+        >
           <Loader color="teal" size="md" />
         </Box>
       }

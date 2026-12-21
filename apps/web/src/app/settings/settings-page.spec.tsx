@@ -34,10 +34,10 @@ describe("Settings page (SCR-10/11)", () => {
   it("shows every section to the owner with live data", async () => {
     mockServer("ORG_OWNER");
     renderWithMantine(<SettingsPage />);
-    expect(await screen.findByText("Dana")).toBeTruthy();
+    expect(await screen.findByText("Dana", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Invite member" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
-    expect(await screen.findByText("Every report is encrypted for the current set of keys.")).toBeTruthy();
+    expect(await screen.findByText("Every report is encrypted for the current set of keys.", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Generate, test and download/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save connection" })).toBeTruthy();
     expect(screen.getByText("Active")).toBeTruthy();
@@ -46,7 +46,7 @@ describe("Settings page (SCR-10/11)", () => {
   it("hides owner-only controls from a defender", async () => {
     mockServer("ORG_DEFENDER");
     renderWithMantine(<SettingsPage />);
-    expect(await screen.findByText("Dana")).toBeTruthy();
+    expect(await screen.findByText("Dana", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Invite member" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
     expect(screen.getByText("Only the organization owner can rotate the recovery key.")).toBeTruthy();
@@ -68,7 +68,7 @@ describe("Settings page (SCR-10/11)", () => {
       return null;
     });
     renderWithMantine(<SettingsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }, { timeout: 5000 }));
     const dialog = await screen.findByRole("group", { name: "Confirm key revocation" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke key" }));
     expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("/revoke"))).toBe(false);

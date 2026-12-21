@@ -7,7 +7,6 @@ import HomePage from "@/app/page";
 import RootLayout, { metadata } from "@/app/layout";
 import NotFoundPage from "@/app/not-found";
 import CvssPage from "@/app/cvss/page";
-import AuthRegisterRedirect from "@/app/auth/register/page";
 import LoginRedirect from "@/app/login/page";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { Footer } from "@/components/layout/Footer";
@@ -62,8 +61,6 @@ describe("Landing pages, layout & redirect routes DOM coverage", () => {
     expect(cv.container.textContent).toContain("CVSS");
     cv.unmount();
 
-    AuthRegisterRedirect();
-    expect(mockRedirect).toHaveBeenCalledWith("/workspace/new");
     LoginRedirect();
     expect(mockRedirect).toHaveBeenCalledWith("/auth/login");
   });

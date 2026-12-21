@@ -86,9 +86,11 @@ export default function LoginPage() {
         setCachedAuthUser(loginData.user);
       }
 
-      setSuccessMessage("Authentication successful. Redirecting to your workspace...");
+      // Researchers without an organization go to the program directory instead of an empty workspace.
+      const destination = Array.isArray(loginData.memberships) && loginData.memberships.length === 0 ? "/programs" : "/workspace";
+      setSuccessMessage("Signed in. Redirecting...");
       setTimeout(() => {
-        window.location.href = "/workspace";
+        window.location.href = destination;
       }, 800);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Authentication service is currently unavailable.";
@@ -465,6 +467,23 @@ export default function LoginPage() {
               }}
             >
               Create workspace
+            </Link>
+          </Group>
+          <Group justify="center" gap={6}>
+            <Text size="xs" style={{ color: "var(--text-secondary)" }}>
+              Reporting vulnerabilities?
+            </Text>
+            <Link
+              href="/auth/register"
+              style={{
+                fontFamily: "var(--font-sans)",
+                fontSize: "0.82rem",
+                fontWeight: 600,
+                color: "var(--heading-accent, #16654C)",
+                textDecoration: "none",
+              }}
+            >
+              Create a researcher account
             </Link>
           </Group>
         </Stack>
