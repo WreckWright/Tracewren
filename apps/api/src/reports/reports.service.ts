@@ -305,6 +305,8 @@ export class ReportsService {
           titleCiphertext: dto.titleCiphertext,
           encryptedPayload: dto.encryptedPayload,
           payloadBodySha256: dto.payloadBodySha256.toLowerCase(),
+          // Encrypted for the recipient set checked above (STALE_RECIPIENT_SET_VERSION otherwise).
+          reportRecipientVersion: foundProgram.recipientSetVersion,
           cvssVector: dto.cvssVector ?? null,
           cvssScore,
           cvssSuggested,

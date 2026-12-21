@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { computeOpenPgpV6FingerprintFromArmor } from './keys.service.js';
 import { RewrapReportDto, RotateRecoveryKeyDto } from './dto/key-lifecycle.dto.js';
 import { revokeUserKeyEverywhere } from './key-revocation.js';
+import { getRewrapInventory, listPendingRewraps } from './rewrap-inventory.js';
 
 @Injectable()
 export class KeyLifecycleService {
@@ -26,6 +27,14 @@ export class KeyLifecycleService {
     return this.prisma.withTenantContext(organizationId, (tx) =>
       fn(tx as unknown as PrismaService),
     );
+  }
+
+  listPendingRewraps(organizationId: string, userId: string, role?: string) {
+    return listPendingRewraps(this.prisma, organizationId, userId, role);
+  }
+
+  getRewrapInventory(organizationId: string, reportId: string, userId: string) {
+    return getRewrapInventory(this.prisma, organizationId, reportId, userId);
   }
 
   /** FR-3.8a (3): revokes one of the caller's keys and removes it from every report it could read. */
@@ -241,6 +250,7 @@ export class KeyLifecycleService {
           cvssHistory: { select: { id: true, internalNotesCiphertext: true } },
           remediations: { select: { id: true, configArtifactCiphertext: true, remediationNotesCiphertext: true } },
           retests: { select: { id: true, verificationNotesCiphertext: true } },
+          transitionJustifications: { select: { id: true } },
         } satisfies Prisma.ReportSelect,
       });
       if (!report) {
@@ -289,6 +299,16 @@ export class KeyLifecycleService {
       const rewrappedCvssHistory = requireExactInventory('CVSS history', report.cvssHistory.map((row) => row.id), dto.rewrappedCvssHistory);
       const rewrappedRemediations = requireExactInventory('remediations', report.remediations.map((row) => row.id), dto.rewrappedRemediations);
       const rewrappedRetests = requireExactInventory('retest evidence', report.retests.map((row) => row.id), dto.rewrappedRetestEvidence);
+      const rewrappedJustifications = requireExactInventory(
+        'transition justifications',
+        (report.transitionJustifications ?? []).map((row) => row.id),
+        dto.rewrappedJustifications,
+      );
+      for (const j of rewrappedJustifications) {
+        if (!j.justificationCiphertext.trim().startsWith('-----BEGIN PGP MESSAGE-----')) {
+          throw new BadRequestException(`Justification ${j.id} must be an OpenPGP message.`);
+        }
+      }
 
       // FR-3.8: every ciphertext the report holds is replaced, or the old key set could still read it. A field that
       // exists must come back as OpenPGP armor; a field that is empty must stay empty (nothing new is injected).
@@ -354,6 +374,8 @@ export class KeyLifecycleService {
           payloadBodySha256: dto.payloadBodySha256.toLowerCase(),
           rejectionReasonCiphertext,
           riskRationaleCiphertext,
+          // The report's ciphertexts now match the program's current recipient set (FR-3.8b).
+          reportRecipientVersion: program.recipientSetVersion,
           stateVersion: { increment: 1 },
         },
         select: { id: true, stateVersion: true } satisfies Prisma.ReportSelect,
@@ -382,6 +404,14 @@ export class KeyLifecycleService {
         });
         if (res.count !== 1) throw new ConflictException(`Message ${msg.id} changed during re-wrap.`);
         rewrappedMessageCount += res.count;
+      }
+
+      for (const j of rewrappedJustifications) {
+        const res = await tx.reportTransitionJustification.updateMany({
+          where: { id: j.id, reportId: report.id },
+          data: { justificationCiphertext: j.justificationCiphertext.trim() },
+        });
+        if (res.count !== 1) throw new ConflictException(`Justification ${j.id} changed during re-wrap.`);
       }
 
       let rewrappedAttachmentCount = 0;

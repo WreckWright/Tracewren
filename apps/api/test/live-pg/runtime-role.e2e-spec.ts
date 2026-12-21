@@ -760,13 +760,19 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     const kept = await superDb.reportTransitionJustification.findMany({ where: { reportId: repDup.id } });
     expect(kept).toHaveLength(1);
     expect(kept[0]).toMatchObject({ fromState: 'DUPLICATE', toState: 'TRIAGING', stateVersion: v0 + 2, justificationCiphertext: justification });
-    // The runtime role may add justifications but never rewrite them.
+    // The runtime role may add justifications and re-encrypt them (FR-3.8b), never rewrite the record or delete it.
     const appendOnlyDb = new PrismaClient({ datasources: { db: { url: APP_URL } } });
     try {
       await expect(
         appendOnlyDb.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_tenant_id', ${ORG_A}, true)`;
-          await tx.$executeRaw`UPDATE bbt_core.report_transition_justifications SET justification_ciphertext = 'x' WHERE report_id = ${repDup.id}::uuid`;
+          await tx.$executeRaw`UPDATE bbt_core.report_transition_justifications SET to_state = 'ACCEPTED' WHERE report_id = ${repDup.id}::uuid`;
+        }),
+      ).rejects.toThrow(/permission denied/i);
+      await expect(
+        appendOnlyDb.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_tenant_id', ${ORG_A}, true)`;
+          await tx.$executeRaw`DELETE FROM bbt_core.report_transition_justifications WHERE report_id = ${repDup.id}::uuid`;
         }),
       ).rejects.toThrow(/permission denied/i);
     } finally {

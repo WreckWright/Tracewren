@@ -207,6 +207,52 @@ describe('Live dual-lane encrypted discussions (runtime role, FORCE RLS)', () =>
     await superDb.reportRecipient.deleteMany({ where: { reportId: REPORT, userId: DEFENDER } });
   });
 
+  it('FR-3.8b: lists stale reports, serves the inventory only to key holders, and a complete re-wrap clears it', async () => {
+    const key = await superDb.userKey.findFirstOrThrow({ where: { userId: DEFENDER, isActive: true } });
+    const binding = await superDb.reportRecipient.create({
+      data: { reportId: REPORT, userId: DEFENDER, keyFingerprint: key.fingerprint, recipientLane: 'CLASS_C', wrappedSessionKey: 'PKESK_EMBEDDED_IN_MESSAGE' },
+    });
+    const program = await superDb.program.update({ where: { id: PROGRAM }, data: { recipientSetVersion: { increment: 1 } } });
+    const get = (path: string, token = defenderToken, org = ORG) =>
+      request(app.getHttpServer()).get(path).set('Authorization', `Bearer ${token}`).set('x-organization-id', org);
+
+    const pending = await get('/api/v1/rewrap/pending');
+    expect(pending.status, JSON.stringify(pending.body)).toBe(200);
+    expect(pending.body).toEqual([expect.objectContaining({ reportId: REPORT, targetRecipientSetVersion: program.recipientSetVersion, callerCanRewrap: true })]);
+    const foreign = await get(`/api/v1/reports/${REPORT}/rewrap-inventory`, outsiderToken, OTHER_ORG);
+    expect(foreign.status).toBe(403);
+    expect(JSON.stringify(foreign.body)).not.toContain('PGP');
+
+    const inv = await get(`/api/v1/reports/${REPORT}/rewrap-inventory`);
+    expect(inv.status, JSON.stringify(inv.body)).toBe(200);
+    expect(inv.body.defenderKeys.map((k: { fingerprint: string }) => k.fingerprint)).toEqual([key.fingerprint]);
+    expect(inv.body).toMatchObject({ targetRecipientSetVersion: program.recipientSetVersion, researcherKeyAvailable: true });
+    expect(inv.body).not.toHaveProperty('recipients');
+    expect(inv.body.messages.length).toBeGreaterThan(0);
+
+    const fresh = await encryptFor([recovery, defenderKey, guest], 're-encrypted');
+    const rewrap = (body: Record<string, unknown>) =>
+      request(app.getHttpServer()).post(`/api/v1/reports/${REPORT}/rewrap`).set('Authorization', `Bearer ${defenderToken}`).set('x-organization-id', ORG).send(body);
+    const base = {
+      targetRecipientSetVersion: program.recipientSetVersion,
+      titleCiphertext: fresh,
+      encryptedPayload: fresh,
+      payloadBodySha256: 'e'.repeat(64),
+      recipients: [{ userId: DEFENDER, keyFingerprint: key.fingerprint, recipientLane: 'CLASS_C', wrappedSessionKey: 'PKESK_EMBEDDED_IN_MESSAGE' }],
+    };
+    // An incomplete inventory is refused.
+    expect((await rewrap({ ...base, rewrappedMessages: [] })).status).toBe(409);
+    const ok = await rewrap({
+      ...base,
+      rewrappedMessages: inv.body.messages.map((m: { id: string }) => ({ id: m.id, encryptedBody: fresh, bodySha256: 'f'.repeat(64) })),
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect((await superDb.report.findUniqueOrThrow({ where: { id: REPORT } })).reportRecipientVersion).toBe(program.recipientSetVersion);
+    expect((await get('/api/v1/rewrap/pending')).body).toEqual([]);
+    await superDb.reportRecipient.deleteMany({ where: { id: { not: binding.id }, reportId: REPORT, userId: DEFENDER } });
+    await superDb.reportRecipient.deleteMany({ where: { reportId: REPORT, userId: DEFENDER } });
+  });
+
   // Runs last: it revokes the defender's key used by the tests above.
   it('FR-3.8a (3): revoking a key needs step-up and removes it from every report under RLS', async () => {
     const key = await superDb.userKey.findFirstOrThrow({ where: { userId: DEFENDER, isActive: true } });

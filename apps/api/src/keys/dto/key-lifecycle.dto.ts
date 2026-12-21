@@ -112,6 +112,16 @@ export class RewrapRetestEvidenceEntryDto {
   verificationNotesCiphertext?: string | null;
 }
 
+export class RewrapJustificationEntryDto {
+  @IsUUID('4')
+  id!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(65536)
+  justificationCiphertext!: string;
+}
+
 export class RewrapReportDto {
   @IsInt()
   @Min(1)
@@ -176,4 +186,10 @@ export class RewrapReportDto {
   @ValidateNested({ each: true })
   @Type(() => RewrapRetestEvidenceEntryDto)
   rewrappedRetestEvidence?: RewrapRetestEvidenceEntryDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RewrapJustificationEntryDto)
+  rewrappedJustifications?: RewrapJustificationEntryDto[];
 }

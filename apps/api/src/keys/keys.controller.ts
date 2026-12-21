@@ -106,6 +106,25 @@ export class KeysController {
     return this.keyLifecycleService.rotateProgramRecoveryKey(orgId, programId, userId, role, dto);
   }
 
+  /** FR-3.8b: reports still encrypted for an older recipient set in the active organization. */
+  @UseGuards(SessionAuthGuard, TenantScopeGuard)
+  @Get('rewrap/pending')
+  listPendingRewraps(@CurrentOrganization('id') orgId: string, @CurrentUser('id') userId: string, @Req() req: Request) {
+    const role = (req as any).activeMembership?.role;
+    return this.keyLifecycleService.listPendingRewraps(orgId, userId, role);
+  }
+
+  /** FR-3.8b: every ciphertext of one report plus the current recipient keys, for a defender with a key binding. */
+  @UseGuards(SessionAuthGuard, TenantScopeGuard)
+  @Get('reports/:id/rewrap-inventory')
+  getRewrapInventory(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentOrganization('id') orgId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.keyLifecycleService.getRewrapInventory(orgId, id, userId);
+  }
+
   /** FR-3.7 / FR-3.8: Persist client-re-wrapped report & discussion ciphertexts for current recipientSetVersion. */
   @UseGuards(SessionAuthGuard, TenantScopeGuard)
   @Post('reports/:id/rewrap')
