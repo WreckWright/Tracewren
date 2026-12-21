@@ -164,7 +164,7 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     const mockReportWithAtt = {
       id: reportId,
       hunterId: null,
-      recipients: [],
+      recipients: [{ id: 'binding-1' }],
       attachments: [
         {
           id: 'att-1',
@@ -186,6 +186,15 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     const readonlyList = await service.listAttachments(orgId, reportId, userId, 'ORG_READONLY');
     expect(readonlyList[0].downloadUrl).toBeNull();
     expect(readonlyList[0].originalFilenameCiphertext).toBeNull();
+
+    // An owner or admin without a binding gets no download URL or key: 403 (recovery path instead).
+    for (const role of ['ORG_OWNER', 'ORG_ADMIN']) {
+      prisma.report.findFirst.mockResolvedValueOnce({ ...mockReportWithAtt, recipients: [] });
+      await expect(service.listAttachments(orgId, reportId, userId, role)).rejects.toThrow(ForbiddenException);
+    }
+    // The submitting researcher is allowed without a binding.
+    prisma.report.findFirst.mockResolvedValueOnce({ ...mockReportWithAtt, hunterId: userId, recipients: [] });
+    expect((await service.listAttachments(orgId, reportId, userId, 'ORG_DEFENDER'))[0].downloadUrl).toContain('X-Amz-Signature=');
   });
 
   it('FR-8.4: charges cluster then tenant R2 bytes before reserving, and refuses with the SRS codes when either is full', async () => {

@@ -288,13 +288,12 @@ export class AttachmentsService {
         throw new NotFoundException(`Report '${reportId}' not found.`);
       }
 
+      // FR-1.2b: download URLs and wrapped file keys go only to the submitter or a bound recipient, the same
+      // rule as adding attachments. Organization role grants nothing here; an owner or admin without a
+      // binding uses the audited recovery path. ORG_READONLY keeps metadata-only visibility.
       const isReadOnly = actorRole === MembershipRole.ORG_READONLY;
       const isAuthorized =
-        !isReadOnly &&
-        (actorRole === MembershipRole.ORG_OWNER ||
-          actorRole === MembershipRole.ORG_ADMIN ||
-          report.hunterId === actorUserId ||
-          (report.recipients ?? []).length > 0);
+        !isReadOnly && (report.hunterId === actorUserId || (report.recipients ?? []).length > 0);
 
       if (!isAuthorized && !isReadOnly) {
         throw new ForbiddenException('Caller is not an authorized recipient for this report.');

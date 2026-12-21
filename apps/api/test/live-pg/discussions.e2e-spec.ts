@@ -166,7 +166,7 @@ describe('Live dual-lane encrypted discussions (runtime role, FORCE RLS)', () =>
     expect(await superDb.discussionMessage.count({ where: { reportId: REPORT } })).toBe(before);
   });
 
-  it('audit #118 F1: only a recipient of the report may reserve an attachment upload, whatever the org role', async () => {
+  it('audit #118 F1: only a recipient of the report may reserve or list attachments, whatever the org role', async () => {
     process.env.R2_BUCKET ??= 'live-test-bucket';
     process.env.R2_ACCESS_KEY_ID ??= 'live-test-key';
     process.env.R2_SECRET_ACCESS_KEY ??= 'live-test-secret';
@@ -186,6 +186,12 @@ describe('Live dual-lane encrypted discussions (runtime role, FORCE RLS)', () =>
     expect(denied.status, JSON.stringify(denied.body)).toBe(403);
     expect(await r2Used()).toBe(before);
     expect(await superDb.uploadReservation.count({ where: { reportId: REPORT } })).toBe(0);
+    // Nor may it list download URLs or wrapped file keys (FR-1.2b; recovery path instead).
+    const list = await request(app.getHttpServer())
+      .get(`/api/v1/reports/${REPORT}/attachments`)
+      .set('Authorization', `Bearer ${defenderToken}`)
+      .set('x-organization-id', ORG);
+    expect(list.status, JSON.stringify(list.body)).toBe(403);
     // A member of another organization cannot reach the report at all.
     expect((await reserve(outsiderToken, OTHER_ORG)).status).toBe(403);
     expect((await reserve(outsiderToken)).status).toBe(403);
