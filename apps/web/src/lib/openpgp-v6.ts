@@ -577,3 +577,57 @@ export async function decryptBinaryAttachment(params: {
     sessionKey.data.fill(0);
   }
 }
+
+/**
+ * FR-3.8b: unlocks the defender's private key once (Argon2id runs once, not per object) and returns
+ * helpers that re-encrypt report ciphertexts and attachment session-key packets for a new recipient set.
+ * Plaintext and session keys exist only in this browser's memory for the duration of each call.
+ */
+export async function createReportRewrapper(params: { privateKeyArmored: string; passphrase: string }): Promise<{
+  rewrapText: (armoredMessage: string, recipientPublicKeysArmored: string[]) => Promise<{ armored: string; seipdv2BodySha256: string }>;
+  rewrapSessionKeyPacket: (armoredPacket: string, recipientPublicKeysArmored: string[]) => Promise<string>;
+}> {
+  const openpgp = await loadOpenPgp();
+  const config = getV6Config(openpgp);
+  const encryptedPriv = await openpgp.readPrivateKey({ armoredKey: params.privateKeyArmored });
+  const decryptionKeys = encryptedPriv.isDecrypted()
+    ? encryptedPriv
+    : await openpgp.decryptKey({ privateKey: encryptedPriv, passphrase: params.passphrase });
+  const readKeys = (armored: string[]) => Promise.all(armored.map((armoredKey) => openpgp.readKey({ armoredKey })));
+
+  return {
+    async rewrapText(armoredMessage, recipientPublicKeysArmored) {
+      if (recipientPublicKeysArmored.length === 0) throw new Error("At least one recipient public key is required.");
+      const message = await openpgp.readMessage({ armoredMessage });
+      const { data } = await openpgp.decrypt({ message, decryptionKeys, format: "utf8" });
+      const armored = String(
+        await openpgp.encrypt({
+          message: await openpgp.createMessage({ text: String(data) }),
+          encryptionKeys: await readKeys(recipientPublicKeysArmored),
+          format: "armored",
+          config,
+        }),
+      );
+      return { armored, seipdv2BodySha256: await computeSeipdv2BodySha256(armored) };
+    },
+    async rewrapSessionKeyPacket(armoredPacket, recipientPublicKeysArmored) {
+      if (recipientPublicKeysArmored.length === 0) throw new Error("At least one recipient public key is required.");
+      const message = await openpgp.readMessage({ armoredMessage: armoredPacket });
+      const [sessionKey] = await openpgp.decryptSessionKeys({ message, decryptionKeys });
+      if (!sessionKey || !sessionKey.algorithm) throw new Error("This key cannot open the attachment's file key.");
+      try {
+        return String(
+          await openpgp.encryptSessionKey({
+            data: sessionKey.data,
+            algorithm: sessionKey.algorithm,
+            encryptionKeys: await readKeys(recipientPublicKeysArmored),
+            format: "armored",
+            config,
+          }),
+        );
+      } finally {
+        sessionKey.data.fill(0);
+      }
+    },
+  };
+}
