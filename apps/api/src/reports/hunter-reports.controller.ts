@@ -1,6 +1,6 @@
 import { Controller, Get, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { SessionAuthGuard } from '../auth/guards/session-auth.guard.js';
+import { SessionAuthGuard, extractSessionToken } from '../auth/guards/session-auth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { PrismaService } from '../database/prisma.service.js';
 
@@ -21,24 +21,6 @@ interface HunterReportDefinerRow {
   updated_at: Date;
 }
 
-function extractRawSessionToken(req: Request): string | null {
-  const cookies = (req as { cookies?: Record<string, string> }).cookies;
-  if (cookies?.caulvyn_session) {
-    return cookies.caulvyn_session;
-  }
-  const cookieHeader = req.headers?.cookie;
-  if (typeof cookieHeader === 'string') {
-    const match = cookieHeader.match(/(?:^|;\s*)caulvyn_session=([^;]+)/);
-    if (match?.[1]) return decodeURIComponent(match[1]);
-  }
-  const authHeader = req.headers?.authorization;
-  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-    const bearer = authHeader.slice(7).trim();
-    if (bearer) return bearer;
-  }
-  return null;
-}
-
 /**
  * Registered-hunter self-service report list (FR-1.3 / FR-8.2c).
  * Proves caller identity cryptographically in-database: passes the raw session token
@@ -52,7 +34,8 @@ export class HunterReportsController {
 
   @Get('reports')
   async listMyReports(@CurrentUser('id') userId: string, @Req() req: Request) {
-    const rawToken = extractRawSessionToken(req);
+    // Same extraction as SessionAuthGuard, so the token proven in-database is the one that authenticated userId.
+    const rawToken = extractSessionToken(req);
     if (!rawToken) {
       throw new UnauthorizedException('Active session token is required to list hunter reports.');
     }

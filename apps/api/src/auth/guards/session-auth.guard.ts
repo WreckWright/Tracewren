@@ -10,6 +10,30 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 
 import { loadUserTenantGraph } from '../user-tenant-graph.helper.js';
+
+/**
+ * The one place a session credential is read from a request. A `Bearer` Authorization
+ * header (scheme matched case-insensitively) wins over the `caulvyn_session` cookie.
+ * Handlers that need the raw token (e.g. the in-database preimage proof in
+ * HunterReportsController) must call this so they see the same credential the guard checked.
+ */
+export function extractSessionToken(request: any): string | null {
+  const authHeader = request?.headers?.authorization;
+  if (authHeader && typeof authHeader === 'string' && /^bearer\s+/i.test(authHeader)) {
+    const bearerToken = authHeader.replace(/^bearer\s+/i, '').trim();
+    if (bearerToken.length > 0) {
+      return bearerToken;
+    }
+  }
+
+  const cookie = request?.cookies?.caulvyn_session;
+  if (typeof cookie === 'string' && cookie.trim().length > 0) {
+    return cookie.trim();
+  }
+
+  return null;
+}
+
 @Injectable()
 export class SessionAuthGuard implements CanActivate {
   constructor(
@@ -28,7 +52,7 @@ export class SessionAuthGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest();
-    const token = this.extractToken(request);
+    const token = extractSessionToken(request);
 
     if (!token) {
       throw new UnauthorizedException('Authentication session token is required.');
@@ -91,21 +115,5 @@ export class SessionAuthGuard implements CanActivate {
     }
 
     return true;
-  }
-
-  private extractToken(request: any): string | null {
-    const authHeader = request.headers?.authorization;
-    if (authHeader && typeof authHeader === 'string' && /^bearer\s+/i.test(authHeader)) {
-      const bearerToken = authHeader.replace(/^bearer\s+/i, '').trim();
-      if (bearerToken.length > 0) {
-        return bearerToken;
-      }
-    }
-
-    if (typeof request.cookies?.caulvyn_session === 'string' && request.cookies.caulvyn_session.trim().length > 0) {
-      return request.cookies.caulvyn_session.trim();
-    }
-
-    return null;
   }
 }
