@@ -3,23 +3,62 @@
 -- Strictly idempotent and non-destructive.
 
 -- 1. Restricted non-superuser roles (FR-8.2a)
--- Create if absent, then unconditionally reset role attributes so pre-existing roles cannot retain privileges.
+-- Create if absent, then reset role attributes so pre-existing roles cannot retain privileges.
+-- Managed PostgreSQL providers (e.g. Neon) run migrations as a CREATEROLE owner rather than SUPERUSER;
+-- PostgreSQL rejects ALTER/CREATE ROLE ... NOSUPERUSER/NOBYPASSRLS for non-superusers (42501), so we
+-- apply those attributes directly when is_superuser='on' and assert fail-closed otherwise.
 DO $$
+DECLARE
+  is_super BOOLEAN := pg_catalog.current_setting('is_superuser') = 'on';
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bbt_app_runtime') THEN
-    CREATE ROLE bbt_app_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    IF is_super THEN
+      CREATE ROLE bbt_app_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    ELSE
+      CREATE ROLE bbt_app_runtime NOLOGIN NOCREATEDB NOCREATEROLE;
+    END IF;
   END IF;
+
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bbt_fn_owner') THEN
-    CREATE ROLE bbt_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    IF is_super THEN
+      CREATE ROLE bbt_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    ELSE
+      CREATE ROLE bbt_fn_owner NOLOGIN NOCREATEDB NOCREATEROLE;
+    END IF;
+  END IF;
+
+  IF is_super THEN
+    ALTER ROLE bbt_app_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    ALTER ROLE bbt_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+  ELSE
+    ALTER ROLE bbt_app_runtime NOLOGIN NOCREATEDB NOCREATEROLE;
+    ALTER ROLE bbt_fn_owner NOLOGIN NOCREATEDB NOCREATEROLE;
+    -- Allow the non-superuser migration owner to transfer SECURITY DEFINER function ownership to bbt_fn_owner.
+    -- CREATE on bbt_core for bbt_fn_owner is required by PostgreSQL for non-superuser ALTER FUNCTION ... OWNER TO
+    -- and is revoked unconditionally in final migration 20261221100000_finalize_schema_create_revoke.
+    EXECUTE format('GRANT bbt_fn_owner TO %I', CURRENT_USER);
+    GRANT CREATE ON SCHEMA bbt_core TO bbt_fn_owner;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_roles
+    WHERE rolname IN ('bbt_app_runtime', 'bbt_fn_owner')
+      AND (rolsuper OR rolbypassrls OR rolcanlogin OR rolcreatedb OR rolcreaterole)
+  ) THEN
+    RAISE EXCEPTION 'Restricted roles bbt_app_runtime/bbt_fn_owner must not hold privileged attributes (FR-8.2a)';
   END IF;
 END
 $$;
 
-ALTER ROLE bbt_app_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-ALTER ROLE bbt_fn_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, bbt_app_runtime, bbt_fn_owner;
-REVOKE CREATE ON SCHEMA bbt_core FROM PUBLIC, bbt_app_runtime, bbt_fn_owner;
+REVOKE CREATE ON SCHEMA bbt_core FROM PUBLIC, bbt_app_runtime;
+DO $$
+BEGIN
+  IF pg_catalog.current_setting('is_superuser') = 'on' THEN
+    REVOKE CREATE ON SCHEMA bbt_core FROM bbt_fn_owner;
+  END IF;
+END
+$$;
 GRANT USAGE ON SCHEMA bbt_core TO bbt_app_runtime, bbt_fn_owner;
 
 -- Singleton non-tenant cluster quota table

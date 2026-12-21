@@ -19,10 +19,16 @@ export const options = {
 const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:3001';
 
 export default function () {
-  const health = http.get(`${BASE_URL}/api/v1/health`);
+  // Simulate distinct client IPs per VU (RFC 5737 TEST-NET-2) so per-IP rate limiting (FR-8.3)
+  // stays active while measuring multi-client API latency under NFR-01.
+  const params = {
+    headers: { 'X-Forwarded-For': `198.51.100.${__VU}` },
+  };
+
+  const health = http.get(`${BASE_URL}/api/v1/health`, params);
   check(health, { 'health 200': (r) => r.status === 200 });
 
-  const programs = http.get(`${BASE_URL}/api/v1/public/programs`);
+  const programs = http.get(`${BASE_URL}/api/v1/public/programs`, params);
   check(programs, { 'public programs 200': (r) => r.status === 200 });
 
   sleep(0.5);

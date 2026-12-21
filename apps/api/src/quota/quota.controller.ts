@@ -1,4 +1,5 @@
 import { Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Req, UseGuards } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Public } from '../auth/decorators/public.decorator.js';
 import { SessionAuthGuard } from '../auth/guards/session-auth.guard.js';
@@ -36,6 +37,7 @@ export class QuotaController {
 
   /** Liveness plus physical database size; warns from 400 MiB (Section 2.6 Bucket C). No tenant data. */
   @Public()
+  @SkipThrottle()
   @Get('health')
   async health() {
     const bytes = await this.quota.getPhysicalDatabaseBytes();
