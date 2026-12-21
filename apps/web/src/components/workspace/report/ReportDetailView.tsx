@@ -195,7 +195,7 @@ export function ReportDetailView({
             <Text size="xs" fw={700} style={{ color: "var(--text-primary)" }}>
               Report {activeReport.id}
             </Text>
-            <ActionIcon variant="subtle" size="xs" color="gray" onClick={onCopyReportId} title="Copy report ID">
+            <ActionIcon variant="subtle" size="xs" color="gray" onClick={onCopyReportId} title="Copy report ID" aria-label="Copy report ID">
               <CopyIcon size={12} />
             </ActionIcon>
             {copiedId && <Text size="10px" c="teal" fw={600}>Copied!</Text>}

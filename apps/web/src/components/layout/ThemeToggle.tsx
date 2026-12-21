@@ -9,7 +9,9 @@ interface ThemeToggleProps {
   surface?: "auto" | "dark";
 }
 
-export function ThemeToggle({ size = 36, color, surface = "auto" }: ThemeToggleProps) {
+export function ThemeToggle({ size: requestedSize = 44, color, surface = "auto" }: ThemeToggleProps) {
+  // Touch target floor: 44x44 whatever size a caller asks for.
+  const size = Math.max(requestedSize, 44);
   const { setColorScheme } = useMantineColorScheme();
   const isDarkSurface = surface === "dark";
   const baseBg = isDarkSurface

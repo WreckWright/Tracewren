@@ -482,15 +482,15 @@ export function WorkspaceSearchBar({
       {/* Mobile Compact Trigger */}
       <ActionIcon
         variant="default"
-        size={36}
+        size={44}
         radius="md"
         hiddenFrom="md"
         onClick={() => setMobileOpen(true)}
         aria-label="Search workspace"
         style={{
-          width: 36,
-          height: 36,
-          minHeight: 36,
+          width: 44,
+          height: 44,
+          minHeight: 44,
           boxSizing: "border-box",
           border: "1px solid var(--border-contrast)",
           backgroundColor: "var(--surface-subtle)",
@@ -517,8 +517,8 @@ export function WorkspaceSearchBar({
             inputRef.current?.focus();
           }}
           style={{
-            height: 36,
-            minHeight: 36,
+            height: 46,
+            minHeight: 46,
             boxSizing: "border-box",
             display: "flex",
             alignItems: "center",
@@ -567,6 +567,7 @@ export function WorkspaceSearchBar({
             placeholder="Search reports, programs, messages..."
             aria-label="Search workspace"
             style={{
+              alignSelf: "stretch",
               flex: 1,
               minWidth: 0,
               border: "none",

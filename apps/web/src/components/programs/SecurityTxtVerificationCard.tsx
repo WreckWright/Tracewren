@@ -160,10 +160,10 @@ export function SecurityTxtVerificationCard({ slug }: { slug: string }) {
               )}
             </Text>
             <Group gap="sm" wrap="wrap">
-              <Button mih={44} size="sm" color="teal" leftSection={<LockIcon size={14} />} loading={verifying} onClick={() => void runVerification()}>
+              <Button size="sm" color="teal" leftSection={<LockIcon size={14} />} loading={verifying} onClick={() => void runVerification()}>
                 Verify in my browser
               </Button>
-              <Button mih={44} size="sm" variant="subtle" color="gray" component="a" href={fileUrl} target="_blank" rel="noopener noreferrer">
+              <Button size="sm" variant="subtle" color="gray" component="a" href={fileUrl} target="_blank" rel="noopener noreferrer">
                 View signed file
               </Button>
             </Group>

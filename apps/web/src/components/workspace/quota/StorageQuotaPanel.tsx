@@ -136,7 +136,7 @@ export function StorageQuotaPanel({ orgId, role }: { orgId: string; role: string
                 onChange={(e) => setCode(e.currentTarget.value)}
                 style={{ flex: 1, minWidth: 160 }}
               />
-              <Button mih={44} color="teal" loading={busy} disabled={!codeValid} onClick={() => void grant()}>
+              <Button color="teal" loading={busy} disabled={!codeValid} onClick={() => void grant()}>
                 Add 1 MiB
               </Button>
             </Group>

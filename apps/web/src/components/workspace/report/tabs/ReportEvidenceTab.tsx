@@ -41,7 +41,7 @@ export function ReportEvidenceTab() {
                   HTTP capture with workspace_id manipulation · 4.2 KiB
                 </Text>
               </Box>
-              <ActionIcon component="a" href="/evidence-request.txt" download variant="subtle" size="sm">
+              <ActionIcon component="a" href="/evidence-request.txt" download variant="subtle" size="sm" aria-label="Download evidence-request.txt">
                 <DownloadIcon size={14} />
               </ActionIcon>
             </Group>
@@ -64,7 +64,7 @@ export function ReportEvidenceTab() {
                   Side-by-side diff between 403 Forbidden and leaked 200 OK · 12.8 KiB
                 </Text>
               </Box>
-              <ActionIcon component="a" href="/response-comparison.txt" download variant="subtle" size="sm">
+              <ActionIcon component="a" href="/response-comparison.txt" download variant="subtle" size="sm" aria-label="Download response-comparison.txt">
                 <DownloadIcon size={14} />
               </ActionIcon>
             </Group>

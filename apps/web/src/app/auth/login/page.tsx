@@ -247,6 +247,7 @@ export default function LoginPage() {
                 <Anchor
                   component={Link}
                   href="/auth/reset-password"
+                  className="touch-link"
                   size="xs"
                   style={{
                     color: "var(--heading-accent, #16654C)",
@@ -318,6 +319,7 @@ export default function LoginPage() {
               <Anchor
                 component="button"
                 type="button"
+                className="touch-link"
                 size="xs"
                 onClick={() => setShowMfa(true)}
                 style={{
@@ -418,6 +420,7 @@ export default function LoginPage() {
             </Text>
             <Link
               href="/programs/default/submit"
+              className="touch-link"
               style={{
                 fontFamily: "var(--font-sans)",
                 fontSize: "0.82rem",
@@ -452,6 +455,7 @@ export default function LoginPage() {
             </Text>
             <Link
               href="/workspace/new"
+              className="touch-link"
               style={{
                 fontFamily: "var(--font-sans)",
                 fontSize: "0.82rem",

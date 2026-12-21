@@ -379,8 +379,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     if (dashRepBtn) {
       fireEvent.click(dashRepBtn);
       await waitFor(() => expect(container.textContent).toContain("View remediation"));
-      const navDash = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-        (d) => d.style.cursor === "pointer" && d.textContent?.includes("Governance Overview"),
+      const navDash = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+        (d) => d.textContent?.includes("Governance Overview"),
       );
       if (navDash) fireEvent.click(navDash);
     }
@@ -432,8 +432,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     }
 
     // 3. Navigate via sidebar to Workspaces -> switch workspace (lines 874-876), open Create Workspace modal (line 878), auto-slug effect (144-154), validation + error + success + close (404-428, 1015)
-    const navWorkspaces = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Assigned Workspaces"),
+    const navWorkspaces = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Assigned Workspaces"),
     );
     if (navWorkspaces) fireEvent.click(navWorkspaces);
     await waitFor(() => expect(container.textContent).toContain("Beta Org"));
@@ -466,8 +466,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     );
     if (switchBtn) fireEvent.click(switchBtn);
     // Open sidebar org switcher menu & switch back to Real Corp (lines 836-838)
-    const orgMenuTrigger = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Beta Org") && d.textContent?.includes("Organization Owner"),
+    const orgMenuTrigger = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Beta Org") && d.textContent?.includes("Organization Owner"),
     );
     if (orgMenuTrigger) {
       fireEvent.click(orgMenuTrigger);
@@ -479,8 +479,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     }
 
     // 4. Navigate to Programs -> click View Scope Reports (line 889), return, open Create Program modal, submit (433-455), close (1026)
-    const navPrograms = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("In-House Programs"),
+    const navPrograms = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("In-House Programs"),
     );
     if (navPrograms) fireEvent.click(navPrograms);
     const viewScopeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -519,8 +519,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     }
 
     // 5. Navigate to Triage Members -> invite member (459-492, 916, 1037, 1048), dismiss success banner (915), revoke member (495-509, 1055)
-    const navTeam = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Triage Defenders"),
+    const navTeam = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Triage Defenders"),
     );
     if (navTeam) fireEvent.click(navTeam);
     await waitFor(() => expect(container.textContent).toContain("Bob Triager"));
@@ -588,8 +588,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     }
 
     // 6. Navigate to Discussions -> lock/unlock (927), post message (512-564), delete message (566-573)
-    const navDisc = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Dual-Lane Discussions"),
+    const navDisc = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Dual-Lane Discussions"),
     );
     if (navDisc) fireEvent.click(navDisc);
     const lockBtn = Array.from(container.querySelectorAll("button")).find((b) =>
@@ -615,8 +615,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     if (delMsgBtn) fireEvent.click(delMsgBtn);
 
     // 7. Navigate into ReportDetailView -> cover copy ID (694-698), assign defender (587-614), intake armor toggle (1004), remediation tab (575-585, 616-673, 968-998), verified modal (753-766, 951, 1050), discussions simulate reply (675-692), back to reports (948)
-    const navReps = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Vulnerability Reports"),
+    const navReps = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Vulnerability Reports"),
     );
     if (navReps) fireEvent.click(navReps);
     const repRow = container.querySelector("tbody tr");
@@ -761,8 +761,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     if (backBtn) fireEvent.click(backBtn);
 
     // Master Key modal via sidebar (line 849) & Logout (lines 394-399)
-    const masterKeyBox = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Recovery"),
+    const masterKeyBox = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Recovery"),
     );
     if (masterKeyBox) fireEvent.click(masterKeyBox);
     const signOutBtn = container.querySelector('button[aria-label="Sign Out"], button[title="Sign Out"]');
@@ -813,8 +813,8 @@ describe("WorkspacePage full integration DOM coverage", () => {
     }
 
     // 2. Navigate to Report -> Assign Defender 403 error (line 612) & Verify Commit 404 error + clear (lines 582, 990)
-    const navReps = Array.from(container.querySelectorAll<HTMLElement>("div")).find(
-      (d) => d.style.cursor === "pointer" && d.textContent?.includes("Vulnerability Reports"),
+    const navReps = Array.from(container.querySelectorAll<HTMLElement>("button.ws-nav-button")).find(
+      (d) => d.textContent?.includes("Vulnerability Reports"),
     );
     if (navReps) fireEvent.click(navReps);
     const repRow = container.querySelector("tbody tr");

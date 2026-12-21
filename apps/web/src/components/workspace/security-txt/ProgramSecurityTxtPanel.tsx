@@ -95,12 +95,12 @@ export function ProgramSecurityTxtPanel({ orgId, programId, programSlug, visibil
         </Group>
         <Group gap="xs">
           {status?.published && (
-            <Button mih={44} size="xs" variant="subtle" color="gray" leftSection={<DownloadIcon size={12} />} onClick={downloadSigned}>
+            <Button size="xs" variant="subtle" color="gray" leftSection={<DownloadIcon size={12} />} onClick={downloadSigned}>
               Download
             </Button>
           )}
           {canSign && (
-            <Button mih={44} size="xs" variant="light" color="teal" onClick={() => setSignOpen(true)}>
+            <Button size="xs" variant="light" color="teal" onClick={() => setSignOpen(true)}>
               {status?.published ? "Re-sign" : "Sign"}
             </Button>
           )}

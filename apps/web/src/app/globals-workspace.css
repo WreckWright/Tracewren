@@ -216,6 +216,10 @@
   --accent-slate-bg: rgba(148, 163, 184, 0.12);
   --accent-slate-border: rgba(148, 163, 184, 0.24);
   --accent-slate-text: #E2E8F0;
+  /* Accent text on dark cards (#152024): >= 7:1. */
+  --accent-coral-text: #F9A093;
+  --accent-teal-text: #7FC4BA;
+  --accent-sage-text: #B5CCAB;
 
   /* Alternating Section Background Tokens (Dark) */
   --section-alt-bg: #12181B;         /* Elevated dark slate differentiator */
@@ -391,7 +395,7 @@
 
 @media (max-width: 1023px) {
   .auth-split-grid {
-    grid-template-columns: 1fr !important;
+    grid-template-columns: minmax(0, 1fr) !important;
   }
   .auth-visual-column {
     display: none !important;
@@ -500,4 +504,60 @@
   background-color: rgba(161, 206, 197, 0.28) !important;
   color: var(--heading-accent) !important;
   font-weight: 600 !important;
+}
+
+/* --------------------------------------------------------------------------
+   Touch targets: password visibility toggles meet the 44x44 floor.
+   -------------------------------------------------------------------------- */
+.mantine-PasswordInput-root {
+  --input-right-section-width: 44px;
+}
+.mantine-PasswordInput-visibilityToggle {
+  min-width: 44px;
+  min-height: 44px;
+}
+.mantine-PasswordInput-input,
+.mantine-PasswordInput-innerInput {
+  min-height: 44px;
+}
+
+/* Sidebar navigation items are real buttons (keyboard reachable); reset native button chrome. */
+.ws-nav-button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+}
+.ws-nav-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Standalone text links and link-buttons: 44px tall hit area without changing their text styling. */
+.touch-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* --------------------------------------------------------------------------
+   Touch-target floor (44x44 CSS px). Mantine sizes are rem-based and the root font size is 15px, so a
+   size of 44 renders at ~41px; this floor is in px and applies to every Mantine control.
+   -------------------------------------------------------------------------- */
+.mantine-Button-root,
+.mantine-Tabs-tab,
+.mantine-SegmentedControl-control {
+  min-height: 44px;
+}
+.mantine-ActionIcon-root {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* The label is part of the checkbox's hit area; make the whole row at least 44px tall. */
+.mantine-Checkbox-body {
+  min-height: 44px;
+  align-items: center;
 }

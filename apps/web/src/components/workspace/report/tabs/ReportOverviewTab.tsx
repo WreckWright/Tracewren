@@ -286,7 +286,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   <Text size="xs" fw={600}>
                     evidence-request.txt
                   </Text>
-                  <ActionIcon component="a" href="/evidence-request.txt" download variant="subtle" size="sm">
+                  <ActionIcon component="a" href="/evidence-request.txt" download variant="subtle" size="sm" aria-label="Download evidence-request.txt">
                     <DownloadIcon size={14} />
                   </ActionIcon>
                 </Group>
@@ -296,7 +296,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   <Text size="xs" fw={600}>
                     response-comparison.txt
                   </Text>
-                  <ActionIcon component="a" href="/response-comparison.txt" download variant="subtle" size="sm">
+                  <ActionIcon component="a" href="/response-comparison.txt" download variant="subtle" size="sm" aria-label="Download response-comparison.txt">
                     <DownloadIcon size={14} />
                   </ActionIcon>
                 </Group>

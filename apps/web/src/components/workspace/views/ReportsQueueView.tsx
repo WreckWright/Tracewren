@@ -106,7 +106,7 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                   <button
                     type="button"
                     style={{
-                      height: 36,
+                      height: 44,
                       minWidth: 210,
                       padding: "0 12px",
                       borderRadius: 8,
@@ -197,8 +197,8 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
               onClick={() => setIntakeModalOpen(true)}
               styles={{
                 root: {
-                  height: 36,
-                  minHeight: 36,
+                  height: 44,
+                  minHeight: 44,
                   boxSizing: "border-box",
                   backgroundColor: "var(--color-primary)",
                 },
@@ -222,8 +222,8 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                     onClick={() => setReportFilter(tab.key)}
                     styles={{
                       root: {
-                        height: 36,
-                        minHeight: 36,
+                        height: 44,
+                        minHeight: 44,
                         boxSizing: "border-box",
                         paddingLeft: 12,
                         paddingRight: 12,
@@ -340,7 +340,7 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                               : r.severity === "Medium"
                               ? "var(--accent-apricot)"
                               : "var(--accent-sage)",
-                          color: r.severity === "Medium" ? "#4A2C11" : "#FFFFFF",
+                          color: r.severity === "Medium" || r.severity === "High" ? "var(--severity-on-warm-text)" : "#FFFFFF",
                         },
                       }}
                     >

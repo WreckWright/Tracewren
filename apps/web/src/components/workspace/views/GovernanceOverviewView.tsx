@@ -245,7 +245,7 @@ export const GovernanceOverviewView: React.FC<GovernanceOverviewViewProps> = ({
                                       : r.severity === "Medium"
                                       ? "var(--accent-apricot)"
                                       : "var(--accent-sage)",
-                                  color: r.severity === "Medium" ? "#4A2C11" : "#FFFFFF",
+                                  color: r.severity === "Medium" || r.severity === "High" ? "var(--severity-on-warm-text)" : "#FFFFFF",
                                 },
                               }}
                             >
@@ -402,7 +402,7 @@ export const GovernanceOverviewView: React.FC<GovernanceOverviewViewProps> = ({
                 <Text size="xs" c="dimmed">
                   Security.txt Hosted · Vault Active
                 </Text>
-                <Text size="xs" fw={600} style={{ color: "var(--accent-teal)" }}>
+                <Text size="xs" fw={600} style={{ color: "var(--accent-teal-text)" }}>
                   1.42 / 20.0 MiB
                 </Text>
               </Group>

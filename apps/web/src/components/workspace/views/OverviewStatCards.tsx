@@ -67,7 +67,7 @@ export const OverviewStatCards: React.FC<OverviewStatCardsProps> = ({
       unit: criticalHighCount === 1 ? "finding" : "findings",
       footer: criticalHighCount > 0 ? "Requires immediate triage" : "No critical backlog",
       accentColor: "var(--accent-coral)",
-      footerColor: criticalHighCount > 0 ? "var(--accent-coral)" : "var(--accent-sage)",
+      footerColor: criticalHighCount > 0 ? "var(--accent-coral-text)" : "var(--accent-sage-text)",
       onClick: () => onNavigate("reports"),
       icon: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -84,7 +84,7 @@ export const OverviewStatCards: React.FC<OverviewStatCardsProps> = ({
       unit: programsCount === 1 ? "scope" : "scopes",
       footer: "RFC 9116 policy active",
       accentColor: "var(--accent-sage)",
-      footerColor: "var(--accent-teal)",
+      footerColor: "var(--accent-teal-text)",
       onClick: () => onNavigate("programs"),
       icon: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -99,7 +99,7 @@ export const OverviewStatCards: React.FC<OverviewStatCardsProps> = ({
       unit: totalDefenders === 1 ? "defender" : "defenders",
       footer: "Curve25519 encryption ready",
       accentColor: "var(--cvss-medium)",
-      footerColor: "var(--accent-sage)",
+      footerColor: "var(--accent-sage-text)",
       onClick: () => onNavigate("triage-members"),
       icon: (
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

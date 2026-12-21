@@ -61,6 +61,12 @@
   --accent-slate-bg: rgba(71, 85, 105, 0.08);
   --accent-slate-border: rgba(71, 85, 105, 0.22);
   --accent-slate-text: #334155;
+  /* Accent text on cards: WCAG AA (>= 4.5:1 on #FFFFFF: coral 5.55, teal 5.05, sage 5.96). */
+  --accent-coral-text: #B4432F;
+  /* Text on the warm severity fills (coral High, apricot Medium): 6.29:1 on coral. */
+  --severity-on-warm-text: #3B1610;
+  --accent-teal-text: #2D7A76;
+  --accent-sage-text: #4F6B45;
 
   /* Typography Colors (Near-Black Ink) */
   --text-primary: #181C19;          /* Deep ink for headlines and primary text */

@@ -116,7 +116,7 @@ export function Navbar() {
             {/* 1. Left: Simple Avatar Placeholder + Brand Title */}
             <Link
               href="/"
-              aria-label={`${project.displayName} home`}
+              aria-label="caulvyn home"
               style={{
                 textDecoration: "none",
                 display: "inline-flex",
@@ -419,7 +419,7 @@ export function Navbar() {
               <Link
                 href="/"
                 onClick={close}
-                aria-label={`${project.displayName} home`}
+                aria-label="caulvyn home"
                 style={{
                   textDecoration: "none",
                   display: "inline-flex",

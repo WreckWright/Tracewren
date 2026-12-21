@@ -283,7 +283,7 @@ export default function CreateWorkspacePage() {
                   >
                     1. Organization Perimeter
                   </Text>
-                  <Badge size="xs" variant="outline" color="green">
+                  <Badge size="xs" variant="outline" color="forest">
                     Multi-Tenant Isolated
                   </Badge>
                 </Group>
@@ -768,6 +768,7 @@ export default function CreateWorkspacePage() {
             </Text>
             <Link
               href="/auth/login"
+              className="touch-link"
               style={{
                 fontFamily: "var(--font-sans)",
                 fontSize: "0.82rem",

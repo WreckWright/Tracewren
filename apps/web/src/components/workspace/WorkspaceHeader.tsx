@@ -189,10 +189,10 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
           variant="subtle"
           color="gray"
           hiddenFrom="md"
-          size={36}
+          size={44}
           onClick={() => setMobileMenuOpen(true)}
           aria-label="Open mobile navigation menu"
-          style={{ flexShrink: 0 }}
+          style={{ flexShrink: 0, width: 44, height: 44, minWidth: 44, minHeight: 44 }}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <line x1="3" y1="12" x2="21" y2="12" />
@@ -317,14 +317,14 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
           <Menu.Target>
             <ActionIcon
               variant="default"
-              size={36}
+              size={44}
               radius="md"
-              aria-label="Notifications"
+              aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
               title="Active Triage Alerts & Recent Activity"
               style={{
-                width: 36,
-                height: 36,
-                minHeight: 36,
+                width: 44,
+                height: 44,
+                minHeight: 44,
                 boxSizing: "border-box",
                 position: "relative",
                 border: "1px solid var(--border-subtle)",

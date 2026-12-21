@@ -123,7 +123,7 @@ export function SecurityTxtSignModal({ opened, onClose, orgId, programId, progra
             allowDeselect={false}
             style={{ flex: 1, minWidth: 180 }}
           />
-          <Button mih={44} variant="light" color="teal" loading={busy === "draft"} onClick={() => void buildDraft()}>
+          <Button variant="light" color="teal" loading={busy === "draft"} onClick={() => void buildDraft()}>
             {draft ? "Rebuild draft" : "Build draft"}
           </Button>
         </Group>
@@ -185,11 +185,10 @@ export function SecurityTxtSignModal({ opened, onClose, orgId, programId, progra
         )}
 
         <Group justify="flex-end" gap="sm">
-          <Button mih={44} variant="subtle" color="gray" onClick={close}>
+          <Button variant="subtle" color="gray" onClick={close}>
             Cancel
           </Button>
           <Button
-            mih={44}
             color="teal"
             leftSection={<LockIcon size={14} />}
             disabled={!canSign}
