@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NotificationStatus, MembershipRole } from '@prisma/client';
 import * as nodemailer from 'nodemailer';
 import { SlaAndNotificationsService } from './sla-and-notifications.service.js';
+import { encryptSlackWebhook } from '../crypto/secret-envelope.util.js';
 
 vi.mock('nodemailer', () => ({
   createTransport: vi.fn(),
@@ -337,6 +338,41 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
         expect(extractWhereClause(tx.$executeRaw.mock.calls[0] as unknown[])).toContain('claim_expires_at =');
       } finally {
         process.env.NODE_ENV = prevNodeEnv;
+        if (prevHost !== undefined) process.env.EMAIL_HOST = prevHost;
+      }
+    });
+
+    it('BR-5.3: with SMTP unconfigured, email rows still fail closed while Slack rows are posted and marked SENT', async () => {
+      const { service, tx } = createMocks();
+      const hook = 'https://hooks.slack.com/services/T0ABCDEF/B0ABCDEF/abcdefghijklmnopqrstuvwx';
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('ok', { status: 200 }));
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevHost = process.env.EMAIL_HOST;
+      const prevKey = process.env.GITHUB_TOKEN_ENCRYPTION_KEY;
+      process.env.NODE_ENV = 'production';
+      process.env.GITHUB_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64'); // throwaway test key
+      delete process.env.EMAIL_HOST;
+      try {
+        tx.$queryRaw.mockResolvedValueOnce([{ id: 'out-email' }, { id: 'out-slack' }]);
+        tx.notificationOutbox.findMany.mockResolvedValueOnce([
+          { id: 'out-email', channel: 'EMAIL', eventType: 'REPORT_STATE_CHANGED', recipientEmail: 'h@research.test', payloadJson: '{}', retryCount: 0 },
+          { id: 'out-slack', channel: 'SLACK', eventType: 'REPORT_STATE_CHANGED', recipientEmail: null, payloadJson: '{"displayId":"BBT-1"}', retryCount: 0 },
+        ]);
+        tx.organization.findUnique.mockResolvedValueOnce({ slackWebhookCipher: encryptSlackWebhook(hook) } as never);
+
+        const res = await service.deliverPendingOutbox('org-1', 10);
+
+        expect(res).toEqual({ processed: 2, sent: 1, failed: 1, deliveryMode: 'unconfigured' });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(fetchSpy.mock.calls[0][0]).toBe(hook);
+        // One lease release with lastError for the email row, one owned SENT update for the Slack row.
+        expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+        expect(extractWhereClause(tx.$executeRaw.mock.calls[1] as unknown[])).toContain('claim_expires_at =');
+      } finally {
+        fetchSpy.mockRestore();
+        process.env.NODE_ENV = prevNodeEnv;
+        if (prevKey !== undefined) process.env.GITHUB_TOKEN_ENCRYPTION_KEY = prevKey;
+        else delete process.env.GITHUB_TOKEN_ENCRYPTION_KEY;
         if (prevHost !== undefined) process.env.EMAIL_HOST = prevHost;
       }
     });
