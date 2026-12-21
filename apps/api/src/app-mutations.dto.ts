@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateProgramDto {
   @IsOptional()
@@ -19,9 +19,20 @@ export class CreateProgramDto {
   @MaxLength(10000)
   safeHarborPolicy?: string;
 
+  // FR-2.4 structured scope: one asset per entry (URL, host, app identifier or description).
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
   inScope?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
+  outOfScope?: string[];
 
   @IsOptional()
   @IsString()

@@ -205,7 +205,10 @@ describe('AppService (complete line coverage)', () => {
       prisma.program.create.mockResolvedValueOnce({ id: 'p-db', slug: 'core', organizationId: orgId });
 
       const dbRes = await service.createProgram(
-        { organizationId: orgId, slug: 'CORE', visibility: 'INVITE_ONLY', safeHarborPolicy: 'Custom', recoveryPublicKey: 'attacker-key' },
+        {
+          organizationId: orgId, slug: 'CORE', visibility: 'INVITE_ONLY', safeHarborPolicy: 'Custom', recoveryPublicKey: 'attacker-key',
+          inScope: [' https://app.acme.com ', '', 'https://app.acme.com', 'api.acme.com'], outOfScope: ['Third-party SaaS'],
+        },
         userId,
       );
       expect(dbRes.success).toBe(true);
@@ -213,6 +216,15 @@ describe('AppService (complete line coverage)', () => {
       // FR-3.6: the organization's onboarding recovery key is reused; a request-supplied key is ignored.
       expect(prisma.program.create).toHaveBeenLastCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ recoveryPublicKey: orgRecoveryKey }) }),
+      );
+      // FR-2.4: scope lists are stored trimmed and de-duplicated.
+      expect(prisma.program.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            inScopeAssets: ['https://app.acme.com', 'api.acme.com'],
+            outOfScopeAssets: ['Third-party SaaS'],
+          }),
+        }),
       );
 
       prisma.program.create.mockRejectedValueOnce(new Error('db write fail'));
@@ -249,7 +261,8 @@ describe('AppService (complete line coverage)', () => {
           id: 'd-1',
           userId: 'u-1',
           role: 'TRIAGER',
-          user: { id: 'u-1', fullName: 'Owner', email: 'o@a.com', memberships: [{ role: 'ORG_OWNER' }] },
+          programId: 'p-1',
+          user: { id: 'u-1', fullName: 'Owner', email: 'o@a.com', memberships: [{ role: 'ORG_OWNER' }], keys: [{ fingerprint: 'f'.repeat(64) }] },
           program: { id: 'p-1', name: 'Core', slug: 'core' },
         },
         {
@@ -304,6 +317,9 @@ describe('AppService (complete line coverage)', () => {
       ]);
       expect(defenders[0].activeReportsAssigned).toBe(4);
       expect(defenders[0].avatarColor).toBe('teal');
+      // Key state is the member's real active key, never derived from the row id.
+      expect(defenders[0]).toMatchObject({ programId: 'p-1', keyStatus: 'Active key', keyFingerprint: 'f'.repeat(64) });
+      expect(defenders[1]).toMatchObject({ keyStatus: 'No key registered', keyFingerprint: '' });
       expect(defenders[1].name).toBe('admin');
       expect(defenders[5].name).toBe('Defender');
       expect(defenders[5].activeReportsAssigned).toBe(0);
@@ -640,7 +656,7 @@ describe('AppService (complete line coverage)', () => {
     });
   });
 
-  describe('assignDefender, revokeDefender, patchCvss', () => {
+  describe('assignDefender, patchCvss', () => {
     it('assigns active org member by email, rejects missing report (404) & non-member (403), handles no-op and unexpected errors', async () => {
       prisma.report.findFirst.mockResolvedValueOnce(null);
       prisma.report.findFirst.mockResolvedValueOnce(null);
@@ -675,19 +691,6 @@ describe('AppService (complete line coverage)', () => {
       await expect(service.assignDefender('COR-01', { defenderId: 'u-ok' }, orgId)).rejects.toThrow(
         InternalServerErrorException,
       );
-    });
-
-    it('revokes defender in DB, throws 404 when missing and 500 on DB errors', async () => {
-      prisma.userMembership.findFirst.mockResolvedValue({ userId });
-      prisma.programDefender.findFirst.mockResolvedValueOnce({ id: 'd-1', organizationId: orgId });
-      prisma.programDefender.update.mockResolvedValueOnce({ id: 'd-1', isActive: false });
-      expect((await service.revokeDefender('d-1', orgId, userId)).message).toContain('database');
-
-      prisma.programDefender.findFirst.mockResolvedValueOnce(null);
-      await expect(service.revokeDefender('d-missing', orgId, userId)).rejects.toThrow(NotFoundException);
-
-      prisma.programDefender.findFirst.mockRejectedValueOnce(new Error('db err'));
-      await expect(service.revokeDefender('d-err', orgId, userId)).rejects.toThrow(InternalServerErrorException);
     });
 
     it('patches CVSS in DB and throws 404/500 when missing or DB throws', async () => {

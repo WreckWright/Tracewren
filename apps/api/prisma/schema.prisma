@@ -324,6 +324,8 @@ model Program {
   recipientSetVersion Int               @default(1) @map("recipient_set_version")
   recoveryPublicKey   String            @map("recovery_public_key") // Armored Curve25519 offline org recovery key
   policyMarkdown      String            @map("policy_markdown") // Hosted Safe Harbor policy (FR-2.4)
+  inScopeAssets       String[]          @default([]) @map("in_scope_assets") // FR-2.4 IN_SCOPE asset table
+  outOfScopeAssets    String[]          @default([]) @map("out_of_scope_assets") // FR-2.4 OUT_OF_SCOPE asset table
 
   // Signed RFC 9116 security.txt manifest (FR-2.1/2.2/2.3): cleartext-signed in the owner's browser
   securityTxtCleartext         String?   @map("security_txt_cleartext")

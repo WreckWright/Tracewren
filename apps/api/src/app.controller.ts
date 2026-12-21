@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, NotFoundException, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AppService } from './app.service.js';
 import { SessionAuthGuard } from './auth/guards/session-auth.guard.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
@@ -45,7 +45,9 @@ export class AppController {
   @Get('v1/public/programs/:slug')
   @Public()
   async getPublicProgramBySlug(@Param('slug') slug: string) {
-    return this.appService.getPublicProgramBySlug(slug);
+    const program = await this.appService.getPublicProgramBySlug(slug);
+    if (!program) throw new NotFoundException('No public program with this address.');
+    return program;
   }
 
   @Get('v1/programs')
@@ -67,13 +69,6 @@ export class AppController {
   @Get('v1/defenders')
   async getDefenders(@CurrentOrganization('id') orgId: string) {
     return this.appService.getDefenders(orgId);
-  }
-
-  // FR-1.3c (3): removing a member requires a fresh TOTP step-up.
-  @Delete('v1/defenders/:id')
-  @RequireStepUpMfa()
-  async revokeDefender(@Param('id') id: string, @CurrentUser('id') userId: string, @CurrentOrganization('id') orgId: string) {
-    return this.appService.revokeDefender(id, orgId, userId);
   }
 
   @Get('v1/reports')

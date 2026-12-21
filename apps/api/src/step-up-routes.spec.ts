@@ -18,11 +18,10 @@ describe('FR-1.3c step-up coverage', () => {
   it.each([
     [AppController, 'createProgram', '(1) activating a program'],
     [KeysController, 'rotateRecoveryKey', '(1) rotating the recovery key'],
-    [AppController, 'revokeDefender', '(3) removing a member'],
     [EmailController, 'sendInvitation', '(3) adding a member'],
     [KeysController, 'offboardDefender', '(3) offboarding a program defender'],
     [AppController, 'saveOrgGithub', '(5) configuring the GitHub PAT'],
-  ])('%o.%s requires step-up: %s', (controller, method) => {
+  ])('%o.%s requires step-up: %s', (controller, method, _label) => {
     expect(methodGuards(controller, method)).toContain(StepUpMfaGuard);
   });
 

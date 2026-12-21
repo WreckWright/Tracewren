@@ -19,6 +19,7 @@ import { AuditService } from './audit/audit.service.js';
 import { VerifyGithubCommitInput } from './crypto/github-verify.helper.js';
 import { decryptStoredGithubPat, loadOrgGithubConfig, persistOrgGithubConfig, verifyGithubCommitWithStoredPat } from './app-github.helper.js';
 import { slaTriageDueFor } from './reports/sla-policy.js';
+import { cleanScopeList } from './program-scope.js';
 
 export function computeReportDisplayId(progNameOrSlug?: string, orgNameOrSlug?: string, seq = 1): string {
   const base = (progNameOrSlug || orgNameOrSlug || 'BBT').trim();
@@ -165,6 +166,8 @@ export class AppService {
           recipientSetVersion: p.recipientSetVersion,
           recoveryPublicKey: p.recoveryPublicKey,
           policyMarkdown: p.policyMarkdown,
+          inScope: p.inScopeAssets ?? [],
+          outOfScope: p.outOfScopeAssets ?? [],
           createdAt: p.createdAt,
           updatedAt: p.updatedAt,
           organization: p.organization,
@@ -215,6 +218,8 @@ export class AppService {
             visibility,
             recoveryPublicKey: source.recoveryPublicKey,
             policyMarkdown,
+            inScopeAssets: cleanScopeList(body.inScope),
+            outOfScopeAssets: cleanScopeList(body.outOfScope),
           },
         });
       });
@@ -243,6 +248,12 @@ export class AppService {
                   memberships: {
                     where: { organizationId: orgId },
                     select: { role: true },
+                  },
+                  keys: {
+                    where: { isActive: true },
+                    select: { fingerprint: true },
+                    orderBy: { createdAt: 'desc' },
+                    take: 1,
                   },
                 },
               },
@@ -281,10 +292,12 @@ export class AppService {
             name: d.user?.fullName || d.user?.email.split('@')[0] || 'Defender',
             email: d.user?.email || '',
             role,
+            programId: d.programId,
             programName: d.program?.name || 'Security Program',
             programSlug: d.program?.slug || '',
-            keyStatus: 'Curve25519 Active Key',
-            keyFingerprint: `sha256:${d.id.replace(/-/g, '').substring(0, 16)}`,
+            // Real key state: the member's newest active OpenPGP key, or none registered yet.
+            keyStatus: d.user?.keys?.[0] ? 'Active key' : 'No key registered',
+            keyFingerprint: d.user?.keys?.[0]?.fingerprint ?? '',
             activeReportsAssigned: d.userId ? assignedMap.get(d.userId) || 0 : 0,
             avatarColor: orgRole === 'ORG_OWNER' ? 'teal' : 'blue',
           };
@@ -808,35 +821,6 @@ export class AppService {
       if (err instanceof HttpException || quotaCodeFromError(err)) throw err;
       this.logger.warn(`Failed to assign defender: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to assign defender.');
-    }
-  }
-
-  async revokeDefender(
-    defenderId: string,
-    organizationId: string,
-    userId: string,
-  ): Promise<{ success: boolean; message: string }> {
-    await this.assertOrganizationRole(userId, organizationId, ['ORG_OWNER', 'ORG_ADMIN']);
-    try {
-      return await this.runWithTenant(organizationId, async (tx) => {
-        await markQuotaPriority0(tx); // FR-3.8a revocation is on the Priority-0 allowlist
-        const def = await tx.programDefender.findFirst({
-          where: { id: defenderId, organizationId },
-        });
-        if (!def) {
-          throw new NotFoundException(`Defender ${defenderId} not found in organization.`);
-        }
-        await tx.programDefender.update({
-          where: { id: defenderId },
-          data: { isActive: false },
-        });
-        this.logger.log(`Deactivated defender [${defenderId}]`);
-        return { success: true, message: 'Defender access revoked in database.' };
-      });
-    } catch (err: unknown) {
-      if (err instanceof HttpException || quotaCodeFromError(err)) throw err;
-      this.logger.warn(`Failed to revoke defender in DB: ${err instanceof Error ? err.message : String(err)}`);
-      throw new InternalServerErrorException('Failed to revoke defender.');
     }
   }
 

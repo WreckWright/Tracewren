@@ -159,7 +159,10 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       .post('/api/v1/programs')
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
-      .send({ name: 'Core Runtime Program', slug: 'runtime-core', visibility: 'PUBLIC', recoveryPublicKey: 'attacker-key' });
+      .send({
+        name: 'Core Runtime Program', slug: 'runtime-core', visibility: 'PUBLIC', recoveryPublicKey: 'attacker-key',
+        inScope: ['https://app.runtime-a.test'], outOfScope: ['Third-party status page'],
+      });
     expect(createdProg.status).toBe(201);
     expect(createdProg.body.success).toBe(true);
     expect(createdProg.body.program.recoveryPublicKey).toBe(orgRecovery.publicKey.armor());
@@ -170,6 +173,27 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       .set('x-organization-id', ORG_A);
     expect(programs.status).toBe(200);
     expect(programs.body.some((p: any) => p.slug === 'runtime-core')).toBe(true);
+
+    // FR-1.5a / FR-2.4: public discovery works for an anonymous visitor under the runtime role
+    // (no tenant context) through the definer directory, with structured scope and no counts.
+    await superDb.program.create({
+      data: {
+        organizationId: ORG_A, name: 'Private Program', slug: 'runtime-private', visibility: 'INVITE_ONLY',
+        recoveryPublicKey: orgRecovery.publicKey.armor(), policyMarkdown: 'Private.',
+      },
+    });
+    const directory = await request(app.getHttpServer()).get('/api/v1/public/programs').expect(200);
+    const listed = directory.body.find((p: any) => p.slug === 'runtime-core');
+    expect(listed).toMatchObject({
+      inScope: ['https://app.runtime-a.test'],
+      outOfScope: ['Third-party status page'],
+      organization: { slug: 'runtime-a' },
+    });
+    expect(directory.body.some((p: any) => p.slug === 'runtime-private')).toBe(false);
+    expect(JSON.stringify(directory.body)).not.toMatch(/recoveryPublicKey|activeReportsCount/);
+    const one = await request(app.getHttpServer()).get('/api/v1/public/programs/RUNTIME-CORE').expect(200);
+    expect(one.body.slug).toBe('runtime-core');
+    await request(app.getHttpServer()).get('/api/v1/public/programs/runtime-private').expect(404);
 
     // Create & read report in ORG_A
     const createdRep = await request(app.getHttpServer())

@@ -1,67 +1,67 @@
 import type { PrismaService } from './database/prisma.service.js';
 
-interface PublicProgramDefinerRow {
-  id: string;
+/**
+ * FR-1.5a / FR-2.4 public program discovery. Public pages carry no tenant context, so under FORCE RLS
+ * the runtime role reads programs only through bbt_core.fn_public_program_directory, which returns
+ * public-safe columns of PUBLIC programs of onboarded organizations (no report or member counts).
+ */
+interface DirectoryRow {
+  program_id: string;
   organization_id: string;
   name: string;
   slug: string;
-  visibility: string;
   policy_markdown: string;
+  in_scope_assets: string[] | null;
+  out_of_scope_assets: string[] | null;
   created_at: Date;
-  org_id: string;
   org_name: string;
   org_slug: string;
   org_domain: string | null;
   org_domain_verified: boolean;
-  active_reports_count: bigint | number;
-  defenders_count: bigint | number;
 }
 
-function mapPublicProgramRow(row: PublicProgramDefinerRow) {
+export interface PublicProgram {
+  id: string;
+  organizationId: string;
+  name: string;
+  slug: string;
+  visibility: 'PUBLIC';
+  policyMarkdown: string;
+  inScope: string[];
+  outOfScope: string[];
+  createdAt: Date;
+  organization: { id: string; name: string; slug: string; domain: string | null; domainVerified: boolean };
+}
+
+export function mapDirectoryRow(row: DirectoryRow): PublicProgram {
   return {
-    id: row.id,
+    id: row.program_id,
     organizationId: row.organization_id,
     name: row.name,
     slug: row.slug,
-    visibility: row.visibility,
+    visibility: 'PUBLIC',
     policyMarkdown: row.policy_markdown,
+    inScope: row.in_scope_assets ?? [],
+    outOfScope: row.out_of_scope_assets ?? [],
     createdAt: row.created_at,
     organization: {
-      id: row.org_id,
+      id: row.organization_id,
       name: row.org_name,
       slug: row.org_slug,
       domain: row.org_domain,
       domainVerified: row.org_domain_verified,
     },
-    activeReportsCount: Number(row.active_reports_count ?? 0),
-    defendersCount: Number(row.defenders_count ?? 0),
   };
 }
 
-/**
- * BYP-018 / FR-8.2c: Reads PUBLIC programs via hardened SECURITY DEFINER function
- * owned by bbt_fn_owner so bbt_app_runtime works under FORCE RLS without exposing
- * private programs or swallowing database failures.
- */
-export async function fetchPublicPrograms(prisma: PrismaService): Promise<ReturnType<typeof mapPublicProgramRow>[]> {
-  const rows = await prisma.$queryRaw<PublicProgramDefinerRow[]>`
-    SELECT * FROM bbt_core.fn_list_public_programs()
-  `;
-  return rows.map(mapPublicProgramRow);
+export async function fetchPublicPrograms(prisma: PrismaService): Promise<PublicProgram[]> {
+  const rows = await prisma.$queryRaw<DirectoryRow[]>`SELECT * FROM bbt_core.fn_public_program_directory(NULL)`;
+  return rows.map(mapDirectoryRow);
 }
 
-/**
- * BYP-018 / FR-8.2c: Fetches a single PUBLIC program by slug via SECURITY DEFINER.
- * Propagates database errors instead of masking them as null.
- */
-export async function fetchPublicProgramBySlug(
-  prisma: PrismaService,
-  slug: string,
-): Promise<ReturnType<typeof mapPublicProgramRow> | null> {
-  const cleanSlug = slug.toLowerCase().trim();
-  if (!cleanSlug) return null;
-  const rows = await prisma.$queryRaw<PublicProgramDefinerRow[]>`
-    SELECT * FROM bbt_core.fn_get_public_program_by_slug(${cleanSlug})
-  `;
-  return rows[0] ? mapPublicProgramRow(rows[0]) : null;
+export async function fetchPublicProgramBySlug(prisma: PrismaService, slug: string): Promise<PublicProgram | null> {
+  const clean = typeof slug === 'string' ? slug.toLowerCase().trim() : '';
+  if (!clean) return null;
+  const rows = await prisma.$queryRaw<DirectoryRow[]>`SELECT * FROM bbt_core.fn_public_program_directory(${clean})`;
+  return rows[0] ? mapDirectoryRow(rows[0]) : null;
 }

@@ -9,7 +9,6 @@ describe('AppController (all route delegations)', () => {
     getPrograms: vi.fn().mockResolvedValue([]),
     createProgram: vi.fn().mockResolvedValue({ success: true, program: {} }),
     getDefenders: vi.fn().mockResolvedValue([]),
-    revokeDefender: vi.fn().mockResolvedValue({ success: true, message: 'ok' }),
     getReports: vi.fn().mockResolvedValue([]),
     createReport: vi.fn().mockResolvedValue({ success: true, report: {} }),
     patchCvss: vi.fn().mockResolvedValue({ success: true, report: {} }),
@@ -48,8 +47,8 @@ describe('AppController (all route delegations)', () => {
     await controller.getDefenders('org-1');
     expect(appService.getDefenders).toHaveBeenCalledWith('org-1');
 
-    await controller.revokeDefender('def-1', 'user-1', 'org-1');
-    expect(appService.revokeDefender).toHaveBeenCalledWith('def-1', 'org-1', 'user-1');
+    // Member removal goes through the audited key-lifecycle offboard route (FR-3.8a), not a bare DELETE.
+    expect((controller as unknown as Record<string, unknown>).revokeDefender).toBeUndefined();
 
     await controller.getReports('org-1');
     expect(appService.getReports).toHaveBeenCalledWith('org-1');
