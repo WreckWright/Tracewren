@@ -239,6 +239,37 @@ describe('SlaAndNotificationsService (FR-5.3, FR-5.4, FR-7.5)', () => {
       });
       expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
       expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      const updateSql = ((tx.$executeRaw.mock.calls[0] as unknown[])[0] as string[]).join(' ');
+      expect(updateSql).toContain('claim_expires_at =');
+    });
+
+    it('Audit #135 N12: does not count row as SENT when Phase 3 ownership guard returns 0 affected rows', async () => {
+      const { service, tx } = createMocks();
+      tx.$queryRaw.mockResolvedValueOnce([{ id: 'out-stolen' }]);
+      tx.notificationOutbox.findMany.mockResolvedValueOnce([
+        {
+          id: 'out-stolen',
+          organizationId: 'org-1',
+          eventType: 'REPORT_DUPLICATE',
+          recipientEmail: 'sec@acme.test',
+          payloadJson: '{"eventType":"REPORT_DUPLICATE"}',
+          status: NotificationStatus.PENDING,
+          retryCount: 0,
+        },
+      ]);
+      // Simulate lease taken over mid-flight by another dispatcher: ownership-guarded UPDATE matches 0 rows.
+      tx.$executeRaw.mockResolvedValueOnce(0);
+
+      const res = await service.dispatchPendingOutbox('org-1', MembershipRole.ORG_OWNER, 10);
+
+      expect(res).toEqual({
+        processed: 1,
+        sent: 0,
+        failed: 0,
+        deliveryMode: 'dry_run',
+      });
+      const updateSql = ((tx.$executeRaw.mock.calls[0] as unknown[])[0] as string[]).join(' ');
+      expect(updateSql).toContain('claim_expires_at =');
     });
 
     it('skips dispatch when $queryRaw returns 0 unclaimed rows (active lease held by another worker)', async () => {

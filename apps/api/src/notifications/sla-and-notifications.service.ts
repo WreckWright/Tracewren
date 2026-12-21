@@ -40,10 +40,15 @@ const ADMIN_ROLES: ReadonlySet<MembershipRole> = new Set<MembershipRole>([
   MembershipRole.ORG_ADMIN,
 ]);
 
-/** Max outbox rows per dispatch batch; bounded so worst-case SMTP timeouts stay well inside the 10-minute lease. */
+/** Max outbox rows per dispatch batch. */
 const MAX_OUTBOX_BATCH_SIZE = 20;
-/** Lease duration in milliseconds (10 minutes > 20 * 15s socketTimeout + connection/greeting margin). */
+/** Lease duration in milliseconds (10 minutes). */
 const OUTBOX_LEASE_MS = 10 * 60 * 1000;
+/** Stop starting new sends once within 60 seconds of lease expiry so Phase 2 + Phase 3 cannot outlive the lease. */
+const BATCH_LEASE_SAFETY_MARGIN_MS = 60 * 1000;
+/** Hard wall-clock deadline per email (caps slow/trickling SMTP servers regardless of socket inactivity timeouts). */
+const PER_EMAIL_HARD_DEADLINE_MS = 20_000;
+const SMTP_DNS_TIMEOUT_MS = 5_000;
 const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
 const SMTP_GREETING_TIMEOUT_MS = 10_000;
 const SMTP_SOCKET_TIMEOUT_MS = 15_000;
@@ -56,12 +61,26 @@ export class SlaAndNotificationsService {
   ) {}
 
   private resolveAppBaseUrl(): string {
-    const raw = process.env.APP_URL?.trim().replace(/\/+$/, '');
+    const raw = process.env.APP_URL?.trim();
     if (raw) {
-      if (!/^https?:\/\/[^/\s]+/i.test(raw)) {
-        throw new InternalServerErrorException('APP_URL must be an absolute http(s) origin.');
+      let parsed: URL;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        throw new InternalServerErrorException('APP_URL must be a valid absolute URL.');
       }
-      return raw;
+      const isProd = process.env.NODE_ENV === 'production';
+      const validProtocol = isProd
+        ? parsed.protocol === 'https:'
+        : parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      if (!validProtocol || parsed.username || parsed.password || parsed.search || parsed.hash) {
+        throw new InternalServerErrorException(
+          isProd
+            ? 'APP_URL must be an https:// origin without credentials, query, or fragment in production.'
+            : 'APP_URL must be an http(s):// origin without credentials, query, or fragment.',
+        );
+      }
+      return parsed.origin;
     }
     if (process.env.NODE_ENV === 'test') {
       return 'http://localhost:3000';
@@ -69,6 +88,26 @@ export class SlaAndNotificationsService {
     throw new InternalServerErrorException(
       'APP_URL must be configured to build notification portal links (FR-5.3).',
     );
+  }
+
+  private async sendWithHardDeadline(
+    transporter: nodemailer.Transporter,
+    mailOptions: nodemailer.SendMailOptions,
+    timeoutMs: number,
+  ): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        transporter.sendMail(mailOptions),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`SMTP send exceeded hard wall-clock deadline (${timeoutMs}ms)`));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**
@@ -251,9 +290,11 @@ export class SlaAndNotificationsService {
    * Delivers one tenant's PENDING outbox rows; used by admins and the hourly cron (FR-5.4).
    * - Phase 1 atomically claims and leases rows with an exact per-run `leaseExpiresAt` timestamp
    *   via `FOR UPDATE SKIP LOCKED` (no unleased fallback).
-   * - Phase 2 performs SMTP network I/O outside any DB transaction with explicit bounded timeouts
-   *   (`connectionTimeout`, `greetingTimeout`, `socketTimeout`) and batch size <= 20 so a single
-   *   batch cannot outlive the 10-minute lease.
+   * - Phase 2 performs SMTP network I/O outside any DB transaction with explicit Nodemailer
+   *   timeouts (`dnsTimeout`, `connectionTimeout`, `greetingTimeout`, `socketTimeout`), a hard
+   *   per-email wall-clock deadline (`PER_EMAIL_HARD_DEADLINE_MS`), and a hard batch cutoff
+   *   60 seconds before `leaseExpiresAt` so a batch cannot outlive its lease even against a
+   *   slow/trickling SMTP server.
    * - Phase 3 updates status and releases `claim_expires_at` strictly conditioned on
    *   `status = 'PENDING' AND claim_expires_at = leaseExpiresAt` (lease ownership check).
    */
@@ -267,6 +308,7 @@ export class SlaAndNotificationsService {
           host: smtpHost,
           port: Number(process.env.EMAIL_PORT || 587),
           secure: process.env.EMAIL_SECURE === 'true',
+          dnsTimeout: SMTP_DNS_TIMEOUT_MS,
           connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
           greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
           socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
@@ -279,6 +321,7 @@ export class SlaAndNotificationsService {
 
     // Exact millisecond-precision lease timestamp owned by this invocation (matches TIMESTAMPTZ(3)).
     const leaseExpiresAt = new Date(Date.now() + OUTBOX_LEASE_MS);
+    const batchHardStopAtMs = leaseExpiresAt.getTime() - BATCH_LEASE_SAFETY_MARGIN_MS;
 
     // Phase 1: Short RLS transaction that atomically claims and leases PENDING rows.
     const pending = await this.prisma.withTenantContext(organizationId, async (tx) => {
@@ -343,22 +386,33 @@ export class SlaAndNotificationsService {
       };
     }
 
-    // Phase 2: Perform SMTP delivery OUTSIDE any database transaction.
-    const outcomes: Array<{ id: string; ok: boolean; retryCount: number; error: string | null }> = [];
+    // Phase 2: Perform SMTP delivery OUTSIDE any database transaction, respecting hard wall-clock deadlines.
+    const outcomes: Array<{ id: string; status: 'sent' | 'failed' | 'deferred'; retryCount: number; error: string | null }> = [];
     for (const item of pending) {
+      const remainingMs = batchHardStopAtMs - Date.now();
+      if (remainingMs <= 0) {
+        // Hard batch cutoff reached before lease expiry: release lease cleanly without burning retryCount.
+        outcomes.push({ id: item.id, status: 'deferred', retryCount: item.retryCount, error: null });
+        continue;
+      }
       try {
         if (transporter) {
-          await transporter.sendMail({
-            from: process.env.EMAIL_FROM || 'noreply@bugbountytracker.local',
-            to: item.recipientEmail,
-            subject: `[BugBountyTracker] ${item.eventType}`,
-            text: item.payloadJson,
-          });
+          const perEmailDeadline = Math.min(PER_EMAIL_HARD_DEADLINE_MS, remainingMs);
+          await this.sendWithHardDeadline(
+            transporter,
+            {
+              from: process.env.EMAIL_FROM || 'noreply@bugbountytracker.local',
+              to: item.recipientEmail,
+              subject: `[BugBountyTracker] ${item.eventType}`,
+              text: item.payloadJson,
+            },
+            perEmailDeadline,
+          );
         }
-        outcomes.push({ id: item.id, ok: true, retryCount: item.retryCount, error: null });
+        outcomes.push({ id: item.id, status: 'sent', retryCount: item.retryCount, error: null });
       } catch (err) {
         const message = err instanceof Error ? err.message.slice(0, 500) : 'SMTP dispatch error';
-        outcomes.push({ id: item.id, ok: false, retryCount: item.retryCount, error: message });
+        outcomes.push({ id: item.id, status: 'failed', retryCount: item.retryCount, error: message });
       }
     }
 
@@ -367,7 +421,7 @@ export class SlaAndNotificationsService {
     let failed = 0;
     await this.prisma.withTenantContext(organizationId, async (tx) => {
       for (const outcome of outcomes) {
-        if (outcome.ok) {
+        if (outcome.status === 'sent') {
           const affected = await tx.$executeRaw`
             UPDATE bbt_core.notification_outbox
             SET status = 'SENT'::bbt_core.notification_status,
@@ -380,7 +434,7 @@ export class SlaAndNotificationsService {
               AND claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
           `;
           if (Number(affected) === 1) sent += 1;
-        } else {
+        } else if (outcome.status === 'failed') {
           const nextRetry = outcome.retryCount + 1;
           const nextStatus = nextRetry >= 5 ? NotificationStatus.FAILED : NotificationStatus.PENDING;
           const affected = await tx.$executeRaw`
@@ -395,6 +449,16 @@ export class SlaAndNotificationsService {
               AND claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
           `;
           if (Number(affected) === 1) failed += 1;
+        } else {
+          // Deferred before lease expiry: release our owned lease without incrementing retryCount.
+          await tx.$executeRaw`
+            UPDATE bbt_core.notification_outbox
+            SET claim_expires_at = NULL
+            WHERE id = ${outcome.id}::uuid
+              AND organization_id = ${organizationId}::uuid
+              AND status = 'PENDING'::bbt_core.notification_status
+              AND claim_expires_at = ${leaseExpiresAt}::timestamptz(3)
+          `;
         }
       }
     });

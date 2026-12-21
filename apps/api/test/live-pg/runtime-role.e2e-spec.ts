@@ -13,6 +13,7 @@ import * as crypto from 'crypto';
 import * as openpgp from 'openpgp';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module.js';
+import { PrismaService } from '../../src/database/prisma.service.js';
 import { PgThrottlerStorage } from '../../src/database/pg-throttler.storage.js';
 import { generateTotpCode } from '../../src/auth/totp.util.js';
 import { parseOpenPgpV6EncryptedMessage } from '../../src/crypto/openpgp-envelope.helper.js';
@@ -774,6 +775,59 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       WHERE id = ${leasedRow.id}::uuid
     `;
     expect(afterLease[0]).toEqual({ status: 'SENT', claim_expires_at: null });
+
+    // --- Audit #135 N12: Live PostgreSQL mid-flight lease takeover cannot be overwritten by stale worker ---
+    const stolenRow = await superDb.notificationOutbox.create({
+      data: {
+        organizationId: ORG_A,
+        reportId: repDup.id,
+        eventType: 'REPORT_DUPLICATE',
+        recipientEmail: 'takeover-check@tenant.test',
+        payloadJson: '{"eventType":"REPORT_DUPLICATE"}',
+        status: 'PENDING',
+      },
+      select: { id: true },
+    });
+    const newOwnerLease = new Date(Date.now() + 30 * 60 * 1000);
+    const prismaSvc = app.get(PrismaService);
+    const origWithTenant = prismaSvc.withTenantContext.bind(prismaSvc);
+    let interceptedFirstCall = false;
+    const takeoverSpy = vi
+      .spyOn(prismaSvc, 'withTenantContext')
+      .mockImplementation(async (orgId: string, fn: any) => {
+        const result = await origWithTenant(orgId, fn);
+        if (!interceptedFirstCall && Array.isArray(result) && result.some((r: any) => r?.id === stolenRow.id)) {
+          interceptedFirstCall = true;
+          // Simulate another dispatcher taking over the lease right after Phase 1 commits.
+          await superDb.$executeRaw`
+            UPDATE bbt_core.notification_outbox
+            SET claim_expires_at = ${newOwnerLease}::timestamptz(3)
+            WHERE id = ${stolenRow.id}::uuid
+          `;
+        }
+        return result;
+      });
+    try {
+      const staleDispatch = await request(app.getHttpServer())
+        .post('/api/v1/notifications/dispatch')
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', ORG_A)
+        .send({ limit: 10 })
+        .expect(200);
+      expect(staleDispatch.body.processed).toBe(1);
+      expect(staleDispatch.body.sent).toBe(0);
+    } finally {
+      takeoverSpy.mockRestore();
+    }
+    const afterTakeover = await superDb.$queryRaw<Array<{ status: string; claim_expires_at: Date | null }>>`
+      SELECT status::text AS status, claim_expires_at
+      FROM bbt_core.notification_outbox
+      WHERE id = ${stolenRow.id}::uuid
+    `;
+    expect(afterTakeover[0].status).toBe('PENDING');
+    expect(afterTakeover[0].claim_expires_at?.getTime()).toBe(newOwnerLease.getTime());
+    // Clean up stolenRow so subsequent assertions see clean state
+    await superDb.notificationOutbox.delete({ where: { id: stolenRow.id } });
 
     // The admin dispatch route still works and finds nothing left to send.
     const dispatchRes = await request(app.getHttpServer())
