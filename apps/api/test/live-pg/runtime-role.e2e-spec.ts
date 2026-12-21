@@ -125,14 +125,44 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(login.status).toBe(200);
     const token = login.body.token as string;
 
-    // Create & read program in ORG_A
+    // FR-3.6: onboarding left ORG_A with a program holding the real organization recovery key.
+    const orgRecovery = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'Runtime Org Recovery' }],
+      format: 'object',
+      config: { v6Keys: true, aeadProtect: true },
+    });
+    await superDb.program.create({
+      data: {
+        organizationId: ORG_A,
+        name: 'Onboarding Program',
+        slug: 'runtime-onboarding',
+        recoveryPublicKey: orgRecovery.publicKey.armor(),
+        policyMarkdown: 'Safe harbor.',
+      },
+    });
+
+    // FR-1.3c (1): activating a program without a fresh TOTP step-up is refused.
+    const noStepUp = await request(app.getHttpServer())
+      .post('/api/v1/programs')
+      .set('Authorization', `Bearer ${token}`)
+      .set('x-organization-id', ORG_A)
+      .send({ name: 'Core Runtime Program', slug: 'runtime-core', visibility: 'PUBLIC', recoveryPublicKey: 'attacker-key' });
+    expect(noStepUp.status).toBe(403);
+    expect(noStepUp.body.code).toBe('MFA_STEP_UP_REQUIRED');
+    expect(await superDb.program.count({ where: { slug: 'runtime-core' } })).toBe(0);
+
+    await superDb.session.updateMany({ where: { userId: USER_A }, data: { mfaVerifiedAt: new Date() } });
+
+    // Create & read program in ORG_A (it inherits the org recovery key; the request key is ignored)
     const createdProg = await request(app.getHttpServer())
       .post('/api/v1/programs')
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
-      .send({ name: 'Core Runtime Program', slug: 'runtime-core', visibility: 'PUBLIC' });
+      .send({ name: 'Core Runtime Program', slug: 'runtime-core', visibility: 'PUBLIC', recoveryPublicKey: 'attacker-key' });
     expect(createdProg.status).toBe(201);
     expect(createdProg.body.success).toBe(true);
+    expect(createdProg.body.program.recoveryPublicKey).toBe(orgRecovery.publicKey.armor());
 
     const programs = await request(app.getHttpServer())
       .get('/api/v1/programs')

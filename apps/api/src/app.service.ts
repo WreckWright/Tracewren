@@ -196,18 +196,28 @@ export class AppService {
     await this.assertOrganizationRole(userId, targetOrgId, ['ORG_OWNER', 'ORG_ADMIN']);
 
     try {
-      const prog = await this.runWithTenant(targetOrgId, (tx) =>
-        tx.program.create({
+      const prog = await this.runWithTenant(targetOrgId, async (tx) => {
+        // FR-3.6: every program encrypts to the organization's Master Recovery Key set up during
+        // onboarding. The key is never taken from the request (rotation is its own MFA-gated flow).
+        const source = await tx.program.findFirst({
+          where: { organizationId: targetOrgId, recoveryPublicKey: { contains: '-----BEGIN PGP PUBLIC KEY BLOCK-----' } },
+          orderBy: { createdAt: 'asc' },
+          select: { recoveryPublicKey: true },
+        });
+        if (!source?.recoveryPublicKey) {
+          throw new ConflictException('Finish onboarding and set up the organization recovery key before creating a program.');
+        }
+        return tx.program.create({
           data: {
             organizationId: targetOrgId,
             name,
             slug,
             visibility,
-            recoveryPublicKey: body.recoveryPublicKey || 'Curve25519-Offline-Recovery-Key',
+            recoveryPublicKey: source.recoveryPublicKey,
             policyMarkdown,
           },
-        }),
-      );
+        });
+      });
       this.logger.log(`Created program [${prog.slug}] in database for tenant [${targetOrgId}]`);
       return { success: true, program: prog };
     } catch (err: unknown) {
@@ -936,7 +946,8 @@ export class AppService {
     if (!UUID_RE.test(orgId || '')) {
       throw new BadRequestException('A valid organization id is required.');
     }
-    await this.assertOrganizationRole(userId, orgId, ['ORG_OWNER', 'ORG_ADMIN']);
+    // FR-6.4: only ORG_OWNER (with step-up, enforced by the route) may configure or rotate the PAT.
+    await this.assertOrganizationRole(userId, orgId, ['ORG_OWNER']);
     return persistOrgGithubConfig(this.prisma, this.logger, orgId, body);
   }
 
@@ -948,9 +959,9 @@ export class AppService {
 
   /** Verifies a GitHub commit server-side using the stored AES-256-GCM PAT (fails closed on resolver/RLS errors). */
   async verifyOrgGithubCommit(orgId: string, userId: string, body: VerifyGithubCommitInput) {
-    if (!body.githubToken?.trim()) {
-      await this.assertOrganizationRole(userId, orgId, ['ORG_OWNER', 'ORG_ADMIN', 'ORG_DEFENDER']);
-    }
+    // Membership is required whether or not the caller supplies their own token: the route is
+    // organization-scoped and must not act as an open GitHub proxy for non-members.
+    await this.assertOrganizationRole(userId, orgId, ['ORG_OWNER', 'ORG_ADMIN', 'ORG_DEFENDER']);
     return verifyGithubCommitWithStoredPat(this.prisma, orgId, body);
   }
 

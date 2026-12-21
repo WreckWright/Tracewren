@@ -199,15 +199,21 @@ describe('AppService (complete line coverage)', () => {
     });
 
     it('creates program in DB when authorized, and fails closed (500) on DB failure without fake success', async () => {
+      const orgRecoveryKey = '-----BEGIN PGP PUBLIC KEY BLOCK-----\norg-recovery\n-----END PGP PUBLIC KEY BLOCK-----';
       prisma.userMembership.findFirst.mockResolvedValue({ userId });
+      prisma.program.findFirst.mockResolvedValue({ recoveryPublicKey: orgRecoveryKey });
       prisma.program.create.mockResolvedValueOnce({ id: 'p-db', slug: 'core', organizationId: orgId });
 
       const dbRes = await service.createProgram(
-        { organizationId: orgId, slug: 'CORE', visibility: 'INVITE_ONLY', safeHarborPolicy: 'Custom' },
+        { organizationId: orgId, slug: 'CORE', visibility: 'INVITE_ONLY', safeHarborPolicy: 'Custom', recoveryPublicKey: 'attacker-key' },
         userId,
       );
       expect(dbRes.success).toBe(true);
       expect(dbRes.program.id).toBe('p-db');
+      // FR-3.6: the organization's onboarding recovery key is reused; a request-supplied key is ignored.
+      expect(prisma.program.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ recoveryPublicKey: orgRecoveryKey }) }),
+      );
 
       prisma.program.create.mockRejectedValueOnce(new Error('db write fail'));
       await expect(
@@ -218,6 +224,14 @@ describe('AppService (complete line coverage)', () => {
 
       prisma.program.findMany.mockRejectedValueOnce(new Error('db down'));
       await expect(service.getPrograms(orgId)).rejects.toThrow(InternalServerErrorException);
+    });
+
+    it('refuses (409) to create a program before the organization has a real recovery key', async () => {
+      prisma.userMembership.findFirst.mockResolvedValue({ userId });
+      prisma.program.findFirst.mockResolvedValueOnce(null);
+      prisma.program.create.mockClear();
+      await expect(service.createProgram({ organizationId: orgId, slug: 'core' }, userId)).rejects.toThrow(ConflictException);
+      expect(prisma.program.create).not.toHaveBeenCalled();
     });
 
     it('throws ForbiddenException when caller lacks admin role on createProgram', async () => {

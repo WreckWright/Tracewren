@@ -3,6 +3,7 @@ import { AppService } from './app.service.js';
 import { SessionAuthGuard } from './auth/guards/session-auth.guard.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
 import { Public } from './auth/decorators/public.decorator.js';
+import { RequireStepUpMfa } from './auth/decorators/step-up-mfa.decorator.js';
 import { CurrentOrganization } from './auth/decorators/current-org.decorator.js';
 import { CurrentUser } from './auth/decorators/current-user.decorator.js';
 import {
@@ -52,7 +53,9 @@ export class AppController {
     return this.appService.getPrograms(orgId);
   }
 
+  // FR-1.3c (1): activating a program is a privileged owner action.
   @Post('v1/programs')
+  @RequireStepUpMfa()
   async createProgram(
     @CurrentUser('id') userId: string,
     @CurrentOrganization('id') orgId: string,
@@ -66,7 +69,9 @@ export class AppController {
     return this.appService.getDefenders(orgId);
   }
 
+  // FR-1.3c (3): removing a member requires a fresh TOTP step-up.
   @Delete('v1/defenders/:id')
+  @RequireStepUpMfa()
   async revokeDefender(@Param('id') id: string, @CurrentUser('id') userId: string, @CurrentOrganization('id') orgId: string) {
     return this.appService.revokeDefender(id, orgId, userId);
   }
@@ -126,7 +131,9 @@ export class AppController {
     return this.appService.getOrgGithub(orgId, userId);
   }
 
+  // FR-1.3c (5) / FR-6.4: configuring or rotating the GitHub PAT requires a fresh TOTP step-up.
   @Post('v1/organizations/:id/github')
+  @RequireStepUpMfa()
   async saveOrgGithub(@Param('id') orgId: string, @CurrentUser('id') userId: string, @Body() body: SaveOrgGithubDto) {
     return this.appService.saveOrgGithub(orgId, body, userId);
   }
