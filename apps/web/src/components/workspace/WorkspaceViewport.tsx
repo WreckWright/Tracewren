@@ -21,6 +21,8 @@ import { TriageMembersView } from "./views/TriageMembersView";
 import { DiscussionsDirectoryView } from "./views/DiscussionsDirectoryView";
 import { ReportDetailView } from "./report/ReportDetailView";
 import { CvssCalculatorPageView } from "./views/CvssCalculatorPageView";
+import type { ReportTransitionResult } from "./report/ReportTriagePanel";
+import type { CvssAssessmentResult } from "./report/ReportCvssRescore";
 
 export interface WorkspaceViewportProps {
   viewMode: ViewMode;
@@ -69,6 +71,11 @@ export interface WorkspaceViewportProps {
   showRawOpenPgpArmor: boolean;
   setShowRawOpenPgpArmor: (show: boolean) => void;
   onAssignDefender: (d: TriageMemberItem) => void;
+  /** Real organization id for encrypted triage decisions; null until the session resolves. */
+  triageOrganizationId: string | null;
+  isOrgOwner: boolean;
+  onReportTransitioned: (result: ReportTransitionResult) => void;
+  onReportRescored: (result: CvssAssessmentResult) => void;
   remediationProps: {
     currentOrgId: string;
     remediationFeedback: string | null;
@@ -115,6 +122,7 @@ export function WorkspaceViewport(props: WorkspaceViewportProps) {
     onPostDiscussionMessage, onDeleteDiscussion, copiedId, onCopyReportId, activeTab, setActiveTab,
     socketLatency, showRawOpenPgpArmor,
     setShowRawOpenPgpArmor, onAssignDefender, remediationProps,
+    triageOrganizationId, isOrgOwner, onReportTransitioned, onReportRescored,
   } = props;
 
   return (
@@ -234,6 +242,10 @@ export function WorkspaceViewport(props: WorkspaceViewportProps) {
           onToggleShowRawOpenPgpArmor={() => setShowRawOpenPgpArmor(!showRawOpenPgpArmor)}
           triageMembers={triageMembers}
           onAssignDefender={onAssignDefender}
+          organizationId={triageOrganizationId}
+          isOwner={isOrgOwner}
+          onReportTransitioned={onReportTransitioned}
+          onReportRescored={onReportRescored}
         />
       )}
     </Box>

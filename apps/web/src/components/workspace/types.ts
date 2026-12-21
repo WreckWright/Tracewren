@@ -67,6 +67,15 @@ export interface ReportItem {
   state?: string;
   remediationAttemptNo?: number;
   retestTimeoutDue?: string | null;
+  /** FR-5.4 / FR-7.5 clocks (ISO); null when the clock is not running. */
+  slaTriageDue?: string | null;
+  slaRemediationDue?: string | null;
+  infoTimeoutDue?: string | null;
+  capacityDeadlinePaused?: boolean;
+  cvssVector?: string | null;
+  /** False while the list shows a display fallback instead of a real score. */
+  cvssScored?: boolean;
+  duplicateOfReportId?: string | null;
   latestRemediation?: {
     id: string;
     attemptNo: number;

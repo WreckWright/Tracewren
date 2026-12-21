@@ -11,6 +11,7 @@ import {
   Table,
   Text,
 } from "@mantine/core";
+import { SlaClockBadges } from "../report/SlaClockBadges";
 import { ProgramItem, ReportItem, ViewMode } from "../types";
 import { ArrowRightIcon, CheckIcon } from "../icons";
 
@@ -368,6 +369,9 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                     >
                       {r.status}
                     </Badge>
+                    <Box mt={4}>
+                      <SlaClockBadges report={r} size="xs" />
+                    </Box>
                   </Table.Td>
                   <Table.Td>
                     {(() => {

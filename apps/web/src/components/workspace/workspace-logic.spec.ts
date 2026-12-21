@@ -23,7 +23,6 @@ import {
   fetchServerRemediation,
   postServerRemediation,
   offboardServerDefender,
-  patchServerCvss,
   fetchServerGithubConfig,
   saveServerGithubConfig,
 } from './storage';
@@ -247,11 +246,6 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     expect((fetchSpy.mock.calls.at(-1)?.[1]?.headers as Record<string, string>)['x-organization-id']).toBe('org-1');
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Invalid code' }), { status: 401 }));
     await expect(offboardServerDefender({ orgId: 'org-1', programId: 'p1', defenderId: 'd1', totpCode: '000000' })).rejects.toThrow('Invalid code');
-
-    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
-    expect(await patchServerCvss('REP-1', 8.0, 'CVSS:3.1/...')).toBe(true);
-    fetchSpy.mockRejectedValueOnce(new Error('err'));
-    expect(await patchServerCvss('REP-1', 8.0, 'CVSS:3.1/...')).toBe(false);
 
     expect(await fetchServerGithubConfig(null)).toBeNull();
     expect(await fetchServerGithubConfig('org-acme-cyber')).toBeNull();

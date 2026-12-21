@@ -440,24 +440,6 @@ export async function offboardServerDefender(params: {
   );
 }
 
-export async function patchServerCvss(
-  reportId: string,
-  score: number,
-  vector: string
-): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/cvss`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ cvssScore: score, cvssVector: vector }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 export async function fetchServerGithubConfig(
   orgId?: string | null
 ): Promise<GithubConnectionState | null> {

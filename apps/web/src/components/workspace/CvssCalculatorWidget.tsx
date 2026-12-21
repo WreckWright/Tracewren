@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import {
   ActionIcon,
   Box,
@@ -22,15 +22,29 @@ export type UserInteraction = "N" | "R";
 export type Scope = "U" | "C";
 export type ImpactMetric = "N" | "L" | "H";
 
-export const CvssCalculatorWidget: React.FC = () => {
-  const [av, setAv] = useState<AttackVector>("N");
-  const [ac, setAc] = useState<AttackComplexity>("L");
-  const [pr, setPr] = useState<PrivilegesRequired>("N");
-  const [ui, setUi] = useState<UserInteraction>("N");
-  const [scope, setScope] = useState<Scope>("U");
-  const [c, setC] = useState<ImpactMetric>("H");
-  const [i, setI] = useState<ImpactMetric>("H");
-  const [a, setA] = useState<ImpactMetric>("H");
+export interface CvssCalculatorWidgetProps {
+  /** Starting CVSS 3.1 base vector, e.g. the report's current one. Invalid or missing metrics use the defaults. */
+  initialVector?: string | null;
+  /** Called with the vector and the preview score whenever a metric changes. The server recalculates on save. */
+  onVectorChange?: (vector: string, previewScore: number) => void;
+}
+
+/** Reads one metric from a CVSS 3.1 vector, falling back when it is missing or not an allowed value. */
+function metricFrom<T extends string>(vector: string | null | undefined, key: string, allowed: readonly T[], fallback: T): T {
+  const match = vector?.match(new RegExp(`(?:^|/)${key}:([A-Z])(?:/|$)`));
+  const value = match?.[1] as T | undefined;
+  return value && allowed.includes(value) ? value : fallback;
+}
+
+export const CvssCalculatorWidget: React.FC<CvssCalculatorWidgetProps> = ({ initialVector, onVectorChange }) => {
+  const [av, setAv] = useState<AttackVector>(() => metricFrom(initialVector, "AV", ["N", "A", "L", "P"] as const, "N"));
+  const [ac, setAc] = useState<AttackComplexity>(() => metricFrom(initialVector, "AC", ["L", "H"] as const, "L"));
+  const [pr, setPr] = useState<PrivilegesRequired>(() => metricFrom(initialVector, "PR", ["N", "L", "H"] as const, "N"));
+  const [ui, setUi] = useState<UserInteraction>(() => metricFrom(initialVector, "UI", ["N", "R"] as const, "N"));
+  const [scope, setScope] = useState<Scope>(() => metricFrom(initialVector, "S", ["U", "C"] as const, "U"));
+  const [c, setC] = useState<ImpactMetric>(() => metricFrom(initialVector, "C", ["N", "L", "H"] as const, "H"));
+  const [i, setI] = useState<ImpactMetric>(() => metricFrom(initialVector, "I", ["N", "L", "H"] as const, "H"));
+  const [a, setA] = useState<ImpactMetric>(() => metricFrom(initialVector, "A", ["N", "L", "H"] as const, "H"));
 
   const [copied, setCopied] = useState(false);
 
@@ -88,6 +102,10 @@ export const CvssCalculatorWidget: React.FC = () => {
 
     return { score, severity, triage, sla };
   }, [av, ac, pr, ui, scope, c, i, a]);
+
+  useEffect(() => {
+    onVectorChange?.(vectorString, calculation.score);
+  }, [vectorString, calculation.score, onVectorChange]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(vectorString);

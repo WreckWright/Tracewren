@@ -41,6 +41,9 @@ import {
   type OffboardResult,
   fetchServerGithubConfig,
 } from "@/components/workspace/storage";
+import type { ReportTransitionResult } from "@/components/workspace/report/ReportTriagePanel";
+import type { CvssAssessmentResult } from "@/components/workspace/report/ReportCvssRescore";
+import { queueStatusForState } from "@/components/workspace/report/triage-actions";
 import {
   createWorkspaceApi,
   verifyGitHubCommitApi,
@@ -478,6 +481,34 @@ export default function WorkspacePage() {
     setVerifyingCommit(false);
   };
 
+  const handleReportTransitioned = (result: ReportTransitionResult) => {
+    setReportsList((prev) => {
+      const next = prev.map((r) =>
+        r.uuid === result.reportUuid
+          ? { ...r, state: result.toState, stateVersion: result.stateVersion, status: queueStatusForState(result.toState), updatedAt: "Just now" }
+          : r,
+      );
+      saveReports(next, currentOrgId);
+      return next;
+    });
+    // Deadlines (fix SLA, clarification window) are set by the server: refresh to show them.
+    fetchServerReports(currentOrgId, currentOrgSlug).then((serverReps) => {
+      if (!Array.isArray(serverReps)) return;
+      setReportsList(serverReps);
+      saveReports(serverReps, currentOrgId);
+    });
+  };
+
+  const handleReportRescored = (result: CvssAssessmentResult) => {
+    setReportsList((prev) => {
+      const next = prev.map((r) =>
+        r.uuid === result.reportUuid ? { ...r, cvss: result.baseScore, cvssVector: result.vector, cvssScored: true, updatedAt: "Just now" } : r,
+      );
+      saveReports(next, currentOrgId);
+      return next;
+    });
+  };
+
   const handleAssignDefender = async (defender: TriageMemberItem) => {
     try {
       const res = await assignReportDefenderApi(selectedReportId, {
@@ -765,6 +796,10 @@ export default function WorkspacePage() {
           showRawOpenPgpArmor={showRawOpenPgpArmor}
           setShowRawOpenPgpArmor={setShowRawOpenPgpArmor}
           onAssignDefender={handleAssignDefender}
+          triageOrganizationId={activeOrg?.organizationId ?? null}
+          isOrgOwner={isOrgOwner}
+          onReportTransitioned={handleReportTransitioned}
+          onReportRescored={handleReportRescored}
           remediationProps={{
             currentOrgId,
             remediationFeedback,

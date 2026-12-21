@@ -24,7 +24,8 @@ import { ReportEvidenceTab } from "./tabs/ReportEvidenceTab";
 import { ReportRemediationTab, ReportRemediationTabProps } from "./tabs/ReportRemediationTab";
 import { ReportDiscussionsTab } from "./tabs/ReportDiscussionsTab";
 import { ReportActivityTab } from "./tabs/ReportActivityTab";
-import { CvssCalculatorWidget } from "../CvssCalculatorWidget";
+import { ReportTriagePanel, type ReportTransitionResult } from "./ReportTriagePanel";
+import { ReportCvssRescore, type CvssAssessmentResult } from "./ReportCvssRescore";
 
 export interface ReportDetailViewProps {
   activeReport: ReportItem;
@@ -55,6 +56,10 @@ export interface ReportDetailViewProps {
   onToggleShowRawOpenPgpArmor: () => void;
   triageMembers?: TriageMemberItem[];
   onAssignDefender?: (defender: TriageMemberItem) => void;
+  organizationId?: string | null;
+  isOwner?: boolean;
+  onReportTransitioned?: (result: ReportTransitionResult) => void;
+  onReportRescored?: (result: CvssAssessmentResult) => void;
 }
 
 export function ReportDetailView({
@@ -82,6 +87,10 @@ export function ReportDetailView({
   onToggleShowRawOpenPgpArmor,
   triageMembers = [],
   onAssignDefender,
+  organizationId = null,
+  isOwner = false,
+  onReportTransitioned,
+  onReportRescored,
 }: ReportDetailViewProps) {
   const [decryptedByReport, setDecryptedByReport] = useState<
     Record<string, { title: string; summary: string; messages: Record<string, string> }>
@@ -292,6 +301,16 @@ export function ReportDetailView({
           </Group>
         </Group>
 
+        {activeReport.uuid && onReportTransitioned && (
+          <ReportTriagePanel
+            report={activeReport}
+            reports={reportsList}
+            organizationId={organizationId}
+            isOwner={isOwner}
+            onTransitioned={onReportTransitioned}
+          />
+        )}
+
         {/* Notice Banner */}
         <Box
           style={{
@@ -401,7 +420,12 @@ export function ReportDetailView({
       <Box px={{ base: "md", md: 32 }} pb={{ base: 40, md: 60 }} pt={{ base: "md", md: 28 }} style={{ flex: 1 }}>
         {activeTab === "cvss" ? (
           <Box style={{ maxWidth: 980, margin: "0 auto" }}>
-            <CvssCalculatorWidget />
+            <ReportCvssRescore
+              key={activeReport.uuid ?? activeReport.id}
+              report={activeReport}
+              organizationId={organizationId}
+              onRescored={(r) => onReportRescored?.(r)}
+            />
           </Box>
         ) : activeTab === "remediation" ? (
           <ReportRemediationTab {...remediationProps} programSlug={activeReport.programSlug} />
