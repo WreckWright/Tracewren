@@ -369,7 +369,7 @@ export const ReportsQueueView: React.FC<ReportsQueueViewProps> = ({
                     >
                       {r.status}
                     </Badge>
-                    <Box mt={4}>
+                    <Box mt="var(--space-1)">
                       <SlaClockBadges report={r} size="xs" />
                     </Box>
                   </Table.Td>

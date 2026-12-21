@@ -518,12 +518,12 @@
   --input-right-section-width: 44px;
 }
 .mantine-PasswordInput-visibilityToggle {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--target-min-height);
+  min-height: var(--target-min-height);
 }
 .mantine-PasswordInput-input,
 .mantine-PasswordInput-innerInput {
-  min-height: 44px;
+  min-height: var(--target-min-height);
 }
 
 /* Sidebar navigation items are real buttons (keyboard reachable); reset native button chrome. */
@@ -534,7 +534,7 @@
   font: inherit;
   text-align: left;
   width: 100%;
-  min-height: 44px;
+  min-height: var(--target-min-height);
 }
 .ws-nav-button:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -545,7 +545,7 @@
 .touch-link {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--target-min-height);
 }
 
 /* --------------------------------------------------------------------------
@@ -555,7 +555,7 @@
 .mantine-Button-root,
 .mantine-Tabs-tab,
 .mantine-SegmentedControl-control {
-  min-height: 44px;
+  min-height: var(--target-min-height);
 }
 /* The segment label (and the active indicator Mantine sizes from it) fills the 44px control,
    so the selected segment has no empty strip beneath it. */
@@ -563,22 +563,22 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--target-min-height);
 }
 .mantine-ActionIcon-root {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--target-min-height);
+  min-height: var(--target-min-height);
 }
 /* The label is part of the checkbox's hit area; make the whole row at least 44px tall. */
 .mantine-Checkbox-body {
-  min-height: 44px;
+  min-height: var(--target-min-height);
   align-items: center;
 }
 
 /* Landing: every button-like control meets the 44px floor, including ones sized inline. */
 .landing-root button,
 .landing-root [role="button"] {
-  min-height: 44px !important;
+  min-height: var(--target-min-height) !important;
 }
 
 /* Full-cover play target over the landing video poster. */

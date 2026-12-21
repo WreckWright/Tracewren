@@ -383,12 +383,12 @@ function PublicProgramSubmissionContent() {
 
       <Box
         component="main"
-        style={{ flex: 1, padding: "clamp(2rem, 4vw, 3.5rem) 0" }}
+        style={{ flex: 1, padding: "var(--page-pad-y) 0" }}
       >
         <Container
-          size="1600px"
+          size="var(--container-max-width)"
           px={{ base: "md", md: "xl" }}
-          style={{ maxWidth: "1600px" }}
+          style={{ maxWidth: "var(--container-max-width)" }}
         >
           {loading ? (
             <Box py="xl" style={{ display: "flex", justifyContent: "center" }}>
@@ -748,8 +748,8 @@ function PublicProgramSubmissionContent() {
                           loading={submitting}
                           size="md"
                           style={{
-                            backgroundColor: "var(--color-primary, #0B2E22)",
-                            color: "#FFFFFF",
+                            backgroundColor: "var(--color-primary)",
+                            color: "var(--color-primary-contrast)",
                           }}
                         >
                           {signedIn

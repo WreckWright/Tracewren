@@ -26,7 +26,7 @@ interface AuthFrameProps {
  */
 export function AuthFrame({ title, subtitle, children, footer, width = "narrow", audience = "researcher" }: AuthFrameProps) {
   const lines = Array.isArray(title) ? title : [title];
-  const formStyle = { "--form-w": width === "wide" ? "460px" : "400px" } as CSSProperties;
+  const formStyle = { "--form-w": width === "wide" ? "var(--auth-form-wide)" : "var(--auth-form-narrow)" } as CSSProperties;
 
   return (
     <div className={styles.page}>

@@ -137,7 +137,7 @@ export function KeysSettings({ userName, userEmail, onRewrapNeeded }: KeysSettin
       {keys && keys.length === 0 && !error && <Text size="sm" c="dimmed">You have no encryption keys yet.</Text>}
 
       {revoking && (
-        <Stack role="group" aria-label="Confirm key revocation" gap="sm" p="md" style={{ border: "1px solid var(--border-subtle)", borderRadius: 8 }}>
+        <Stack role="group" aria-label="Confirm key revocation" gap="sm" p="md" style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)" }}>
           <Text size="sm">
             Revoke only if the key or its passphrase is lost or exposed. It will be removed from every report it can read in all
             your organizations, and those reports will need re-encrypting.

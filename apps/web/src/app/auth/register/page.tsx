@@ -123,7 +123,7 @@ export default function RegisterPage() {
               autoComplete="new-password"
               required
             />
-            <Stack gap="sm" mt={4}>
+            <Stack gap="sm" mt="var(--space-1)">
               <Button type="submit" fullWidth>
                 Continue
               </Button>
@@ -169,7 +169,7 @@ export default function RegisterPage() {
             autoComplete="new-password"
             required
           />
-          <Group gap="sm" grow mt={4}>
+          <Group gap="sm" grow mt="var(--space-1)">
             <Button
               variant="default"
               onClick={() => {

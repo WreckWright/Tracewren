@@ -151,26 +151,70 @@
   /* Touch / Click Accessibility Invariant */
   --target-min-height: 44px;
 
-  /* Auth Split-Screen & Editorial Showcase Tokens (Light) */
-  --auth-bg: #FFFFFF;
-  --auth-field: #F2F4F3;
-  --auth-input-bg: #FFFFFF;
-  --auth-input-border: #D9DEDB;
-  --auth-input-hover: #B8C4C1;
-  --auth-focus-ring: rgba(24, 96, 93, 0.14);
-  --auth-panel-bg: linear-gradient(160deg, #134441 0%, #0D2F2D 55%, #091F1E 100%);
-  --auth-panel-border: rgba(161, 206, 197, 0.14);
-  --auth-panel-ink: #F7F8F7;
-  --auth-panel-muted: rgba(247, 248, 247, 0.76);
-  --auth-pill-bg: rgba(255, 255, 255, 0.08);
-  --auth-pill-border: rgba(161, 206, 197, 0.24);
-  --auth-pill-ink: #E6F2EF;
+  /* Spacing scale (4px grid with 2px half-steps; px so it does not shrink with Mantine's 15px root) */
+  --space-px: 1px;
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-3-5: 14px;
+  --space-4: 16px;
+  --space-4-5: 18px;
+  --space-5: 20px;
+  --space-5-5: 22px;
+  --space-6: 24px;
+  --space-6-5: 26px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Small type steps and radii used by forms, settings and the auth frame */
+  --type-micro: 0.75rem;
+  --type-small: 0.8125rem;
+  --type-ui: 0.9375rem;
+  --type-ui-lg: 1.0625rem;
+  --type-title-sm: 1.125rem;
+  --type-h4: 1.05rem;
+  --page-pad-y: clamp(2rem, 4vw, 3.5rem);
+  --auth-form-narrow: 400px;
+  --auth-form-wide: 460px;
+  --type-auth-title: clamp(1.75rem, 1.2rem + 1.6vw, 2.375rem);
+  --type-showcase-title: clamp(1.625rem, 1rem + 1.3vw, 2.125rem);
+  --radius-2xs: 2px;
+  --radius-card: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+
+  /* Auth frame (light) */
+  --auth-field: #F1F5F4;
+  --auth-field-hover: #EAF0EF;
+  --auth-focus: rgba(24, 96, 93, 0.16);
+  --auth-selection: rgba(24, 96, 93, 0.2);
   --auth-qr-bg: #FFFFFF;
-  --auth-art-card-1: #184744;
-  --auth-art-card-2: #0F2E2C;
-  --auth-art-card-back: #113533;
-  --auth-art-deep: #0D2624;
-  --auth-art-glow-end: #0E312F;
+
+  /* Auth showcase panel: the landing page's deep teal band (same in both schemes, card flips) */
+  --showcase-bg:
+    radial-gradient(circle at 85% 10%, rgba(16, 185, 129, 0.2) 0%, transparent 45%),
+    radial-gradient(circle at 10% 95%, rgba(14, 165, 233, 0.12) 0%, transparent 50%),
+    linear-gradient(150deg, #061F17 0%, #0A2F24 55%, #0D3E30 100%);
+  --showcase-ink: #F2F8F6;
+  --showcase-muted: #B4D3CC;          /* 8.9:1 on #0A2F24 */
+  --showcase-line: rgba(255, 255, 255, 0.14);
+  --showcase-accent: #5FD0B3;
+  --showcase-edge: none;
+  --showcase-card: #FFFFFF;
+  --showcase-card-ink: #0E2A25;
+  --showcase-card-muted: #4C6660;     /* 5.9:1 on white */
+  --showcase-card-line: #E3ECEA;
+  --showcase-card-shadow: 0 28px 60px -28px rgba(0, 0, 0, 0.55), 0 4px 12px -4px rgba(0, 0, 0, 0.2);
+  --showcase-sev-ink: #9A3412;
+  --showcase-sev-bg: #FFEDD5;
+  --showcase-dot-bg: var(--color-primary);
+  --showcase-dot-ring: var(--color-primary);
 
   /* Responsive Spatial Grid (Max width 1600px) */
   --sidebar-width: 260px;
@@ -181,13 +225,18 @@
 }
 
 [data-mantine-color-scheme="dark"] {
-  --auth-bg: #0C1214;
-  --auth-field: #162226;
-  --auth-input-bg: #121C20;
-  --auth-input-border: #25363D;
-  --auth-input-hover: #38515B;
-  --auth-focus-ring: rgba(161, 206, 197, 0.18);
-  --auth-panel-bg: linear-gradient(160deg, #102A29 0%, #0A1B1B 60%, #071213 100%);
+  --auth-field: #1A272B;
+  --auth-field-hover: #1F2F34;
+  --auth-focus: rgba(74, 157, 147, 0.24);
+  --showcase-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --showcase-card: #13211F;
+  --showcase-card-ink: #EAF4F1;
+  --showcase-card-muted: #A6C4BD;
+  --showcase-card-line: rgba(255, 255, 255, 0.1);
+  --showcase-sev-ink: #FDBA74;
+  --showcase-sev-bg: rgba(251, 146, 60, 0.14);
+  --showcase-dot-bg: #2F8F84;
+  --showcase-dot-ring: #5FD0B3;
 }
 
 /* --------------------------------------------------------------------------

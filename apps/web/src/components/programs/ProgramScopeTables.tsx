@@ -10,7 +10,7 @@ export interface ProgramScopeTablesProps {
 function ScopeTable({ caption, rows, empty }: { caption: string; rows: string[]; empty: string }) {
   return (
     <Box>
-      <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb={6} style={{ letterSpacing: "0.06em" }}>
+      <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb="var(--space-1-5)" style={{ letterSpacing: "0.06em" }}>
         {caption}
       </Text>
       {rows.length === 0 ? (
@@ -26,7 +26,7 @@ function ScopeTable({ caption, rows, empty }: { caption: string; rows: string[];
           <Table.Tbody>
             {rows.map((asset) => (
               <Table.Tr key={asset}>
-                <Table.Td style={{ fontFamily: "var(--font-mono, monospace)", fontSize: "0.8125rem", wordBreak: "break-all", color: "var(--text-primary)" }}>
+                <Table.Td style={{ fontFamily: "var(--font-mono)", fontSize: "var(--type-small)", wordBreak: "break-all", color: "var(--text-primary)" }}>
                   {asset}
                 </Table.Td>
               </Table.Tr>

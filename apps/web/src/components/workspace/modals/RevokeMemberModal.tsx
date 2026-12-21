@@ -74,7 +74,7 @@ export function RevokeMemberModal({ removeMemberTarget, organizationId, onClose,
           Remove <strong>{removeMemberTarget?.name}</strong> ({removeMemberTarget?.email}) from{" "}
           <strong>{removeMemberTarget?.programName}</strong>?
         </Text>
-        <Box p="sm" style={{ backgroundColor: "var(--surface-subtle)", borderRadius: 8, border: "1px solid var(--border-subtle)" }}>
+        <Box p="sm" style={{ backgroundColor: "var(--surface-subtle)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)" }}>
           <Text size="xs" c="dimmed" style={{ lineHeight: 1.5 }}>
             They lose access straight away and are left out of new reports. Existing reports they could read
             still need re-encrypting without their key: Settings, Keys, Re-encrypt reports.

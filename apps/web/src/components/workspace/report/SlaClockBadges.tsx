@@ -21,7 +21,7 @@ export function SlaClockBadges({ report, size = "sm" }: SlaClockBadgesProps) {
   const clocks = runningClocks(report, now);
   if (clocks.length === 0 && !report.capacityDeadlinePaused) return null;
   return (
-    <Group gap={6} wrap="wrap" data-testid="sla-clocks">
+    <Group gap="var(--space-1-5)" wrap="wrap" data-testid="sla-clocks">
       {clocks.map((c) => (
         <Tooltip key={c.kind} label={`Due ${new Date(c.dueAt).toLocaleString()}`} withArrow>
           <Badge size={size} variant="light" color={c.overdue ? "red" : c.dueSoon ? "orange" : "gray"} radius="sm">

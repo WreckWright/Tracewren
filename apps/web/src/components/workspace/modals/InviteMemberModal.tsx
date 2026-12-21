@@ -95,9 +95,9 @@ export function InviteMemberModal({ opened, onClose, organizationId, programsLis
                 : `An invitation for ${result.email} was queued for delivery.`)}
           </Alert>
           {result.response.onboardingUrl && (
-            <Box p="sm" style={{ backgroundColor: "var(--surface-subtle)", borderRadius: 8, border: "1px solid var(--border-subtle)" }}>
-              <Text size="xs" fw={700} c="dimmed" mb={4}>Invitation link</Text>
-              <Code block style={{ wordBreak: "break-all", fontSize: 12, marginBottom: 8 }}>{result.response.onboardingUrl}</Code>
+            <Box p="sm" style={{ backgroundColor: "var(--surface-subtle)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)" }}>
+              <Text size="xs" fw={700} c="dimmed" mb="var(--space-1)">Invitation link</Text>
+              <Code block style={{ wordBreak: "break-all", fontSize: "var(--type-micro)", marginBottom: "var(--space-2)" }}>{result.response.onboardingUrl}</Code>
               <Group justify="space-between" align="center" wrap="wrap">
                 <Text size="xs" c="dimmed">Share it with the invitee if the email does not arrive.</Text>
                 <CopyButton value={result.response.onboardingUrl}>

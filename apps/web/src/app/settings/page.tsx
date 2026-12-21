@@ -79,7 +79,7 @@ export default function SettingsPage() {
               <Anchor component={Link} href="/workspace" size="sm" c="dimmed">
                 Back to workspace
               </Anchor>
-              <Title order={1} mt={4} style={{ fontSize: "var(--type-h2, 1.6rem)", color: "var(--text-primary)" }}>
+              <Title order={1} mt="var(--space-1)" style={{ fontSize: "var(--type-h2)", color: "var(--text-primary)" }}>
                 Settings
               </Title>
             </Box>

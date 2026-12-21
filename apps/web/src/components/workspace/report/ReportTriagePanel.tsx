@@ -122,8 +122,8 @@ export function ReportTriagePanel({ report, reports, organizationId, isOwner, on
       component="section"
       aria-label="Triage decision"
       p="md"
-      mb={18}
-      style={{ border: "1px solid var(--border-subtle)", borderRadius: 8, backgroundColor: "var(--surface-card)" }}
+      mb="var(--space-4-5)"
+      style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", backgroundColor: "var(--surface-card)" }}
     >
       <Group justify="space-between" align="center" wrap="wrap" gap="sm" mb={actions.length || done ? "sm" : 0}>
         <Group gap="sm" align="center">

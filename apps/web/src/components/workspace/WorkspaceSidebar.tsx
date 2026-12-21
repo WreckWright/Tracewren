@@ -694,7 +694,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     <Text size="10px" c="dimmed" truncate>{formatRole(activeOrg?.role)}</Text>
                   </Box>
                 </Group>
-                <Group gap={2} wrap="nowrap">
+                <Group gap="var(--space-0-5)" wrap="nowrap">
                 <ActionIcon component="a" href="/settings" variant="subtle" color="gray" size={44} title="Settings" aria-label="Settings" style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}>
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                     <circle cx="12" cy="12" r="3" />

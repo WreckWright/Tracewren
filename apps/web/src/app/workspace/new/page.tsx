@@ -225,7 +225,7 @@ export default function CreateWorkspacePage() {
                   }}
                   classNames={{ input: styles.mono }}
                 />
-                <Text size="xs" mt={8} className={styles.slugPreview}>
+                <Text size="xs" mt="var(--space-2)" className={styles.slugPreview}>
                   Researchers report at /programs/{slug || "your-slug"}
                 </Text>
               </Box>
@@ -237,7 +237,7 @@ export default function CreateWorkspacePage() {
                 onChange={(e) => setDomain(e.currentTarget.value)}
                 classNames={{ input: styles.mono }}
               />
-              <Button type="submit" fullWidth mt={4}>
+              <Button type="submit" fullWidth mt="var(--space-1)">
                 Continue
               </Button>
             </>
@@ -293,7 +293,7 @@ export default function CreateWorkspacePage() {
                   </Text>
                 }
               />
-              <Group gap="sm" grow mt={4}>
+              <Group gap="sm" grow mt="var(--space-1)">
                 <Button variant="default" onClick={back(1)}>
                   Back
                 </Button>
@@ -315,7 +315,7 @@ export default function CreateWorkspacePage() {
                     </Text>
                   )}
                 </div>
-                <Stack gap={8} className={styles.pairingText}>
+                <Stack gap="var(--space-2)" className={styles.pairingText}>
                   <Text size="sm" fw={600}>
                     Scan with your authenticator
                   </Text>
@@ -355,7 +355,7 @@ export default function CreateWorkspacePage() {
                 classNames={{ input: styles.code }}
               />
 
-              <Group gap="sm" grow mt={4}>
+              <Group gap="sm" grow mt="var(--space-1)">
                 <Button variant="default" onClick={back(2)} disabled={loading}>
                   Back
                 </Button>

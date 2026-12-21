@@ -128,7 +128,7 @@ export function RewrapSettings({ organizationId, queuedReportIds }: RewrapSettin
                 autosize={false}
                 value={privateKey}
                 onChange={(e) => setPrivateKey(e.currentTarget.value)}
-                styles={{ input: { fontFamily: "var(--font-mono, monospace)", fontSize: 12 } }}
+                styles={{ input: { fontFamily: "var(--font-mono)", fontSize: "var(--type-micro)" } }}
               />
               <PasswordInput label="Key passphrase" value={passphrase} onChange={(e) => setPassphrase(e.currentTarget.value)} autoComplete="current-password" />
               <Group>

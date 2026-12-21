@@ -107,7 +107,7 @@ export default function LoginPage() {
       title="Welcome back"
       subtitle="Sign in to access encrypted vulnerability reports, fixes, and verified retests."
       footer={
-        <Stack gap={6} align="center">
+        <Stack gap="var(--space-1-5)" align="center">
           <span>
             New organization? <Link href="/workspace/new">Create workspace</Link>
           </span>
@@ -172,7 +172,7 @@ export default function LoginPage() {
           />
 
           <Box>
-            <Group justify="space-between" align="center" mb={4}>
+            <Group justify="space-between" align="center" mb="var(--space-1)">
               <Text component="label" htmlFor="login-password" size="xs" fw={600}>
                 Password
               </Text>
@@ -238,7 +238,7 @@ export default function LoginPage() {
             />
           )}
 
-          <Button type="submit" fullWidth loading={loading} mt={4}>
+          <Button type="submit" fullWidth loading={loading} mt="var(--space-1)">
             {loading ? "Authenticating..." : "Sign in"}
           </Button>
 
