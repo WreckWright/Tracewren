@@ -28,6 +28,7 @@ import {
   parseProgramKeyringArmor,
   signGuestPopPayload,
 } from "@/lib/openpgp-v6";
+import { listEncryptedKeys } from "@/lib/key-vault";
 import { SafeMarkdown } from "@/components/SafeMarkdown";
 
 interface GuestDiscussion {
@@ -108,7 +109,8 @@ export default function GuestReportTrackPage() {
     [reportId],
   );
 
-  // FR-1.6a: Extract #token= from URI fragment and scrub immediately via history.replaceState
+  // FR-1.6a / FR-1.6b: Extract #token= from URI fragment, scrub immediately via history.replaceState,
+  // and load the guest's Argon2id-protected OpenPGP v6 private key from IndexedDB (zero sessionStorage).
   useEffect(() => {
     if (typeof window === "undefined" || !reportId) return;
     let cancelled = false;
@@ -127,24 +129,20 @@ export default function GuestReportTrackPage() {
         window.history.replaceState(null, "", window.location.pathname);
       }
 
-      const stored = window.sessionStorage.getItem(`bbt_guest_session_${reportId}`);
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored) as {
-            accessToken?: string;
-            privateKeyArmored?: string;
-          };
-          if (!initialToken && parsed.accessToken) initialToken = parsed.accessToken;
-          if (parsed.privateKeyArmored) setPrivateKeyArmored(parsed.privateKeyArmored);
-        } catch {
-          // Ignore malformed session entry
-        }
-      }
-
       if (initialToken) {
         setAccessToken(initialToken);
         void loadReport(initialToken);
       }
+
+      void listEncryptedKeys(`guest:${reportId}`)
+        .then((records) => {
+          if (!cancelled && records.length > 0 && records[0].privateKeyArmored) {
+            setPrivateKeyArmored(records[0].privateKeyArmored);
+          }
+        })
+        .catch(() => {
+          // IndexedDB may be unavailable in restricted contexts; user can still paste their key manually.
+        });
     });
     return () => {
       cancelled = true;

@@ -21,6 +21,7 @@ import {
   GuestRecoveryBundleInner,
   GuestRecoveryPackage,
 } from "@/lib/openpgp-v6";
+import { saveEncryptedKey } from "@/lib/key-vault";
 
 export default function GuestReportRestorePage() {
   const router = useRouter();
@@ -58,17 +59,26 @@ export default function GuestReportRestorePage() {
         throw new Error("Invalid .bbt-recovery.json package format.");
       }
       const inner = await decryptGuestRecoveryPackage(parsed, passphrase);
-      if (typeof window !== "undefined") {
-        window.sessionStorage.setItem(
-          `bbt_guest_session_${inner.report_id}`,
-          JSON.stringify({
-            reportId: inner.report_id,
-            guestActorId: inner.guest_actor_id,
-            accessToken: inner.access_token,
-            privateKeyArmored: inner.armored_private_key,
-          }),
-        );
+
+      // FR-1.6b / FR-3.2: Persist ONLY the Argon2id-protected OpenPGP v6 private key in IndexedDB.
+      // Never write the guest bearer token or private key into sessionStorage/localStorage.
+      let fingerprint = (parsed.key_fingerprint || "").trim().toLowerCase();
+      let publicKeyArmored = "";
+      if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+        const openpgp = await import("openpgp");
+        const privKey = await openpgp.readPrivateKey({ armoredKey: inner.armored_private_key });
+        fingerprint = privKey.getFingerprint().toLowerCase();
+        publicKeyArmored = privKey.toPublic().armor();
       }
+      await saveEncryptedKey({
+        fingerprint,
+        userId: `guest:${inner.report_id}`,
+        label: `Guest report ${inner.report_id}`,
+        publicKeyArmored,
+        privateKeyArmored: inner.armored_private_key,
+        createdAt: new Date().toISOString(),
+      });
+
       setRestored(inner);
     } catch (err: unknown) {
       setError(
@@ -82,7 +92,7 @@ export default function GuestReportRestorePage() {
   };
 
   return (
-    <Box py={48} px="md" style={{ minHeight: "100vh", background: "var(--surface-canvas, #fafafa)" }}>
+    <Box py={48} px="md" style={{ minHeight: "100vh", background: "var(--canvas-bg)" }}>
       <Container size="sm">
         <Stack gap="lg">
           <Group justify="space-between" align="center">
@@ -164,12 +174,17 @@ export default function GuestReportRestorePage() {
                   Report ID: <code>{restored.report_id}</code>
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Your bearer token and OpenPGP v6 private key have been loaded into temporary browser sessionStorage for this tab.
+                  Your Argon2id-protected OpenPGP v6 private key has been stored in your browser&apos;s IndexedDB key vault.
+                  Your access token stays in memory and is passed via a scrubbed URL fragment — never written to sessionStorage.
                 </Text>
                 <Group>
                   <Button
                     color="teal"
-                    onClick={() => router.push(`/report/track/${restored.report_id}`)}
+                    onClick={() =>
+                      router.push(
+                        `/report/track/${encodeURIComponent(restored.report_id)}#token=${encodeURIComponent(restored.access_token)}`,
+                      )
+                    }
                   >
                     Open Guest Report Tracker
                   </Button>

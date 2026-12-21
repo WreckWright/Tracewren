@@ -4,11 +4,17 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import GuestReportRestorePage from "./restore/page";
 import GuestReportTrackPage from "./track/[id]/page";
+import { saveEncryptedKey, listEncryptedKeys } from "@/lib/key-vault";
 
 const pushMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
   useParams: () => ({ id: "11111111-1111-4111-8111-111111111111" }),
+}));
+
+vi.mock("@/lib/key-vault", () => ({
+  saveEncryptedKey: vi.fn(async (record: any) => ({ ...record, updatedAt: new Date().toISOString() })),
+  listEncryptedKeys: vi.fn(async () => []),
 }));
 
 vi.mock("@/lib/openpgp-v6", () => ({
@@ -34,8 +40,14 @@ vi.mock("@/lib/openpgp-v6", () => ({
     access_token: "rotated-bearer-token-999",
   })),
   computeUtf8Sha256Hex: vi.fn(async () => "a".repeat(64)),
-  encryptForRecipients: vi.fn(async () => ({ armored: "-----BEGIN PGP MESSAGE-----\nCIPHERTEXT\n-----END PGP MESSAGE-----", seipdv2BodySha256: "d".repeat(64) })),
-  parseProgramKeyringArmor: vi.fn(() => ({ publicKeys: ["-----BEGIN PGP PUBLIC KEY BLOCK-----\nPROGRAM\n-----END PGP PUBLIC KEY BLOCK-----"], recipientSetVersion: 4 })),
+  encryptForRecipients: vi.fn(async () => ({
+    armored: "-----BEGIN PGP MESSAGE-----\nCIPHERTEXT\n-----END PGP MESSAGE-----",
+    seipdv2BodySha256: "d".repeat(64),
+  })),
+  parseProgramKeyringArmor: vi.fn(() => ({
+    publicKeys: ["-----BEGIN PGP PUBLIC KEY BLOCK-----\nPROGRAM\n-----END PGP PUBLIC KEY BLOCK-----"],
+    recipientSetVersion: 4,
+  })),
   generateGuestNonceHex: vi.fn(() => "b".repeat(32)),
   signGuestPopPayload: vi.fn(async () => ({
     canonicalPayload: "{}",
@@ -47,15 +59,17 @@ function renderWithMantine(ui: React.ReactElement) {
   return render(<MantineProvider>{ui}</MantineProvider>);
 }
 
-describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
+describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     window.sessionStorage.clear();
+    window.localStorage.clear();
     window.history.replaceState(null, "", "/report/track/11111111-1111-4111-8111-111111111111");
   });
 
-  it("restores a .bbt-recovery.json package strictly in browser memory with zero network calls", async () => {
+  it("restores a .bbt-recovery.json package into IndexedDB (never sessionStorage) and navigates via #token= fragment with zero network calls", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const sessionSetSpy = vi.spyOn(Storage.prototype, "setItem");
     const pkg = {
       version: 1,
       format: "openpgp-symenc-seipdv2",
@@ -79,13 +93,41 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
       expect(screen.getByTestId("restored-session-card")).toBeTruthy();
     });
     expect(fetchSpy).not.toHaveBeenCalled();
-    const stored = JSON.parse(
-      window.sessionStorage.getItem("bbt_guest_session_11111111-1111-4111-8111-111111111111") || "{}",
+
+    // Audit #142 F2 / FR-1.6b: zero sessionStorage or localStorage writes
+    expect(sessionSetSpy).not.toHaveBeenCalled();
+    expect(window.sessionStorage.length).toBe(0);
+    expect(window.localStorage.length).toBe(0);
+
+    // Encrypted private key saved strictly to IndexedDB key vault
+    expect(saveEncryptedKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fingerprint: "c".repeat(64),
+        userId: "guest:11111111-1111-4111-8111-111111111111",
+        privateKeyArmored: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nMOCK\n-----END PGP PRIVATE KEY BLOCK-----",
+      }),
     );
-    expect(stored.accessToken).toBe("guest-bearer-token-xyz");
+
+    // Token is passed strictly via URL fragment for immediate replaceState scrubbing on the tracker
+    fireEvent.click(screen.getByRole("button", { name: /Open Guest Report Tracker/i }));
+    expect(pushMock).toHaveBeenCalledWith(
+      "/report/track/11111111-1111-4111-8111-111111111111#token=guest-bearer-token-xyz",
+    );
   });
 
-  it("scrubs #token= fragment via replaceState, decrypts OpenPGP v6 payload with SafeMarkdown, signs POST_COMMENT, and rotates token signature-only", async () => {
+  it("scrubs #token= fragment via replaceState, loads encrypted key from IndexedDB, decrypts with SafeMarkdown, signs POST_COMMENT, and rotates token signature-only", async () => {
+    vi.mocked(listEncryptedKeys).mockResolvedValueOnce([
+      {
+        fingerprint: "c".repeat(64),
+        userId: "guest:11111111-1111-4111-8111-111111111111",
+        label: "Guest report 11111111-1111-4111-8111-111111111111",
+        publicKeyArmored: "",
+        privateKeyArmored: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nFROM_IDB\n-----END PGP PRIVATE KEY BLOCK-----",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+
     window.history.replaceState(
       null,
       "",
@@ -137,15 +179,18 @@ describe("Guest Report Restore & Track Pages (FR-1.6e–f, FR-8.1)", () => {
       expect(screen.getByTestId("guest-report-view")).toBeTruthy();
     });
 
-    // Fragment was scrubbed immediately
+    // Fragment was scrubbed immediately and encrypted key was loaded from IndexedDB
     expect(replaceSpy).toHaveBeenCalledWith(null, "", "/report/track/11111111-1111-4111-8111-111111111111");
     expect(window.location.hash).toBe("");
     expect(window.location.search).toBe(""); // FR-1.6d: bare pathname only
-
-    // Unlock and decrypt OpenPGP v6 report in browser
-    fireEvent.change(screen.getByLabelText(/Guest OpenPGP v6 Private Key/i), {
-      target: { value: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nMOCK\n-----END PGP PRIVATE KEY BLOCK-----" },
+    expect(listEncryptedKeys).toHaveBeenCalledWith("guest:11111111-1111-4111-8111-111111111111");
+    await waitFor(() => {
+      expect((screen.getByLabelText(/Guest OpenPGP v6 Private Key/i) as HTMLTextAreaElement).value).toContain(
+        "FROM_IDB",
+      );
     });
+
+    // Unlock and decrypt OpenPGP v6 report in browser (key already loaded from IndexedDB!)
     fireEvent.change(screen.getByLabelText(/Key Passphrase/i), {
       target: { value: "GuestKeyPassword123!" },
     });
