@@ -11,7 +11,6 @@ describe('AppController (all route delegations)', () => {
     getDefenders: vi.fn().mockResolvedValue([]),
     getReports: vi.fn().mockResolvedValue([]),
     createReport: vi.fn().mockResolvedValue({ success: true, report: {} }),
-    patchCvss: vi.fn().mockResolvedValue({ success: true, report: {} }),
     assignDefender: vi.fn().mockResolvedValue({ success: true, report: {} }),
     getDiscussions: vi.fn().mockResolvedValue([]),
     postDiscussion: vi.fn().mockResolvedValue({ success: true, message: {} }),
@@ -60,8 +59,8 @@ describe('AppController (all route delegations)', () => {
       orgSlug: undefined,
     });
 
-    await controller.patchCvss('rep-1', 'org-1', { cvssScore: 7.5 });
-    expect(appService.patchCvss).toHaveBeenCalledWith('rep-1', { cvssScore: 7.5 }, 'org-1');
+    // FR-4.4: rescoring goes through the audited POST v1/reports/:id/cvss only.
+    expect((controller as unknown as Record<string, unknown>).patchCvss).toBeUndefined();
 
     await controller.assignDefender('rep-1', 'org-1', { defenderId: 'u-2' });
     expect(appService.assignDefender).toHaveBeenCalledWith('rep-1', { defenderId: 'u-2' }, 'org-1');

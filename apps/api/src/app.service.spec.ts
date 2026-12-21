@@ -656,7 +656,7 @@ describe('AppService (complete line coverage)', () => {
     });
   });
 
-  describe('assignDefender, patchCvss', () => {
+  describe('assignDefender', () => {
     it('assigns active org member by email, rejects missing report (404) & non-member (403), handles no-op and unexpected errors', async () => {
       prisma.report.findFirst.mockResolvedValueOnce(null);
       prisma.report.findFirst.mockResolvedValueOnce(null);
@@ -689,19 +689,6 @@ describe('AppService (complete line coverage)', () => {
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, organizationId: orgId });
       prisma.userMembership.findFirst.mockRejectedValueOnce(new Error('db fail'));
       await expect(service.assignDefender('COR-01', { defenderId: 'u-ok' }, orgId)).rejects.toThrow(
-        InternalServerErrorException,
-      );
-    });
-
-    it('patches CVSS in DB and throws 404/500 when missing or DB throws', async () => {
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
-      prisma.report.update.mockResolvedValueOnce({ id: reportUuid, cvssScore: 8.8, cvssVector: 'CVSS:3.1/...' });
-      const patched = await service.patchCvss('COR-01', { cvssScore: 8.8, cvssVector: 'CVSS:3.1/...' }, orgId);
-      expect(patched.report.cvssScore).toBe(8.8);
-
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
-      prisma.report.update.mockRejectedValueOnce(new Error('update err'));
-      await expect(service.patchCvss('COR-01', { cvssScore: 5.0 }, orgId)).rejects.toThrow(
         InternalServerErrorException,
       );
     });

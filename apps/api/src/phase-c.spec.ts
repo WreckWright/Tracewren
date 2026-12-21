@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as openpgp from 'openpgp';
 import {
   BadRequestException,
   ConflictException,
@@ -24,6 +25,20 @@ const REPORT_ID = '22222222-2222-4222-8222-222222222222';
 const USER_ID = '33333333-3333-4333-8333-333333333333';
 const HUNTER_ID = '44444444-4444-4444-8444-444444444444';
 const TOTP_KEY = Buffer.alloc(32, 5).toString('base64');
+
+
+/** A real OpenPGP v6 PKESK + SEIPDv2 message: encrypted transition fields reject plaintext. */
+async function encryptV6Fixture(text: string): Promise<string> {
+  const { publicKey } = await openpgp.generateKey({
+    type: 'curve25519',
+    userIDs: [{ name: 'Fixture' }],
+    format: 'object',
+    config: { v6Keys: true, aeadProtect: true },
+  });
+  return String(
+    await openpgp.encrypt({ message: await openpgp.createMessage({ text }), encryptionKeys: publicKey, config: { v6Keys: true, aeadProtect: true } }),
+  );
+}
 
 describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT_RECIPIENT Isolation', () => {
   const prevKey = process.env.TOTP_ENCRYPTION_KEY;
@@ -204,6 +219,8 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
       };
       prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
       prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
+      prisma.user ??= { findUnique: vi.fn().mockResolvedValue({ email: 'hunter@research.test' }) }; // FR-5.3 outbox recipient
+      prisma.notificationOutbox ??= { create: vi.fn().mockResolvedValue({ id: 'ob-1' }) };
       const svc = new ReportsService(prisma, new CvssService(prisma), auditSpy);
       const accept = () =>
         svc.transitionReportState(REPORT_ID, ORG_ID, 'acme', { userId: USER_ID, role: MembershipRole.ORG_DEFENDER }, {
@@ -250,6 +267,8 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
       };
       prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
       prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
+      prisma.user ??= { findUnique: vi.fn().mockResolvedValue({ email: 'hunter@research.test' }) }; // FR-5.3 outbox recipient
+      prisma.notificationOutbox ??= { create: vi.fn().mockResolvedValue({ id: 'ob-1' }) };
       const svc = new ReportsService(prisma, new CvssService(prisma), auditSpy);
 
       // Non-recipient defender is blocked with 403 (Audit #91 Critical fix)
@@ -285,7 +304,7 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
           targetState: ReportState.REJECTED_INVALID,
           expectedStateVersion: 2,
           rejectionCode: RejectionCode.OUT_OF_SCOPE,
-          rejectionReasonCiphertext: 'cipher-reason',
+          rejectionReasonCiphertext: await encryptV6Fixture('Out of scope: staging host is not listed.'),
         },
       );
       expect(res.toState).toBe(ReportState.REJECTED_INVALID);
@@ -476,6 +495,8 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
       };
       prisma.withTenantContext = vi.fn(async (_orgId: string, fn: any) => fn(prisma));
       prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
+      prisma.user ??= { findUnique: vi.fn().mockResolvedValue({ email: 'hunter@research.test' }) }; // FR-5.3 outbox recipient
+      prisma.notificationOutbox ??= { create: vi.fn().mockResolvedValue({ id: 'ob-1' }) };
       const keys = new KeysService(prisma);
 
       // 1. Unassigned defender not in REPORT_RECIPIENT -> 403

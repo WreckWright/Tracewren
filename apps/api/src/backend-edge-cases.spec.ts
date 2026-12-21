@@ -37,7 +37,7 @@ import { RegisterWorkspaceDto } from './auth/dto/register-workspace.dto.js';
 import { CompleteOnboardingDto } from './auth/dto/complete-onboarding.dto.js';
 import { EstimateBountyDto } from './cvss/dto/estimate-bounty.dto.js';
 import { SubmitReportDto } from './reports/dto/submit-report.dto.js';
-import { CreateProgramDto, PatchCvssDto } from './app-mutations.dto.js';
+import { CreateProgramDto } from './app-mutations.dto.js';
 import { TransitionReportStateDto } from './reports/dto/transition-report-state.dto.js';
 
 const BASE_KEY = Buffer.alloc(32, 7).toString('base64');
@@ -322,15 +322,6 @@ describe('Backend Security, Protocol & Edge-Case Audit Suite', () => {
             isAdmin: true,
           },
           { type: 'body', metatype: CreateProgramDto },
-        ),
-      ).rejects.toThrow(BadRequestException);
-
-      await expect(
-        pipe.transform(
-          {
-            cvssScore: 15.0, // > 10.0 out of range
-          },
-          { type: 'body', metatype: PatchCvssDto },
         ),
       ).rejects.toThrow(BadRequestException);
 

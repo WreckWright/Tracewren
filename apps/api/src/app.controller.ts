@@ -10,7 +10,6 @@ import {
   AssignDefenderDto,
   CreateProgramDto,
   CreateWorkspaceReportDto,
-  PatchCvssDto,
   PostDiscussionDto,
   PostRemediationDto,
   SaveOrgGithubDto,
@@ -79,11 +78,6 @@ export class AppController {
   @Post('v1/reports')
   async createReport(@CurrentOrganization('id') orgId: string, @Body() body: CreateWorkspaceReportDto) {
     return this.appService.createReport({ ...body, organizationId: orgId, orgSlug: undefined });
-  }
-
-  @Patch('v1/reports/:id/cvss')
-  async patchCvss(@Param('id') id: string, @CurrentOrganization('id') orgId: string, @Body() body: PatchCvssDto) {
-    return this.appService.patchCvss(id, body, orgId);
   }
 
   @Patch('v1/reports/:id/assign')

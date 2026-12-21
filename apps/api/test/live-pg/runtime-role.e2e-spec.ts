@@ -698,23 +698,80 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       .expect(201);
     expect(validRemRes.body.remediation?.configHash ?? validRemRes.body.configHash).toBe(plaintextHash);
 
-    // --- FR-5.3: Duplicate report linking ---
+    // --- FR-5.5a: duplicate linking runs through the audited lifecycle transition only ---
+    const transition = (id: string, body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .patch(`/api/v1/reports/${id}/state`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', ORG_A)
+        .send(body);
     await request(app.getHttpServer())
       .post(`/api/v1/reports/${repDup.id}/duplicate`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
-      .send({ duplicateOfReportId: repDup.id })
-      .expect(400);
-
-    const dupRes = await request(app.getHttpServer())
-      .post(`/api/v1/reports/${repDup.id}/duplicate`)
-      .set('Authorization', `Bearer ${token}`)
-      .set('x-organization-id', ORG_A)
       .send({ duplicateOfReportId: repPrimary.id })
-      .expect(200);
-    expect(dupRes.body.report.state).toBe('DUPLICATE');
-    expect(dupRes.body.report.duplicateOfReportId).toBe(repPrimary.id);
-    expect(dupRes.body.notificationOutbox.eventType).toBe('REPORT_DUPLICATE');
+      .expect(404);
+    const v0 = repDup.stateVersion;
+    await transition(repDup.id, { targetState: 'DUPLICATE', expectedStateVersion: v0, duplicateOfReportId: repDup.id }).expect(400);
+    // Encrypted transition fields must be real OpenPGP v6 ciphertext, never plaintext.
+    await transition(repDup.id, {
+      targetState: 'DUPLICATE',
+      expectedStateVersion: v0,
+      duplicateOfReportId: repPrimary.id,
+      rejectionReasonCiphertext: 'same bug as BBT-SLA-1',
+    }).expect(400);
+    const dupRes = await transition(repDup.id, { targetState: 'DUPLICATE', expectedStateVersion: v0, duplicateOfReportId: repPrimary.id }).expect(200);
+    expect(dupRes.body).toMatchObject({ toState: 'DUPLICATE', stateVersion: v0 + 1 });
+    expect((await superDb.report.findUniqueOrThrow({ where: { id: repDup.id } })).duplicateOfReportId).toBe(repPrimary.id);
+
+    // A duplicate cannot be the canonical parent of another report.
+    const repDup2 = await superDb.report.create({
+      data: {
+        organizationId: ORG_A,
+        programId,
+        displayId: 'BBT-SLA-3',
+        state: 'TRIAGING',
+        operationalLabel: 'CONFIGURATION_INTEGRITY',
+        assetScope: 'api.runtime-a.test',
+        titleCiphertext: '-----BEGIN PGP MESSAGE-----\ndup2\n-----END PGP MESSAGE-----',
+        encryptedPayload: '-----BEGIN PGP MESSAGE-----\ndup2-body\n-----END PGP MESSAGE-----',
+        payloadBodySha256: '3'.repeat(64),
+      },
+    });
+    await transition(repDup2.id, { targetState: 'DUPLICATE', expectedStateVersion: repDup2.stateVersion, duplicateOfReportId: repDup.id }).expect(409);
+
+    // FR-7.6: reopening keeps the mandatory Class C justification.
+    const { publicKey: recipientKey } = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'Program Recipient' }],
+      format: 'object',
+      config: { v6Keys: true, aeadProtect: true },
+    });
+    const justification = String(
+      await openpgp.encrypt({
+        message: await openpgp.createMessage({ text: 'Regressed in 2.3.1; reopening for triage.' }),
+        encryptionKeys: recipientKey,
+        config: { v6Keys: true, aeadProtect: true },
+      }),
+    );
+    await transition(repDup.id, { targetState: 'TRIAGING', expectedStateVersion: v0 + 1 }).expect(400);
+    const reopened = await transition(repDup.id, { targetState: 'TRIAGING', expectedStateVersion: v0 + 1, auditJustificationCiphertext: justification });
+    expect(reopened.status, JSON.stringify(reopened.body)).toBe(200);
+    const kept = await superDb.reportTransitionJustification.findMany({ where: { reportId: repDup.id } });
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ fromState: 'DUPLICATE', toState: 'TRIAGING', stateVersion: v0 + 2, justificationCiphertext: justification });
+    // The runtime role may add justifications but never rewrite them.
+    const appendOnlyDb = new PrismaClient({ datasources: { db: { url: APP_URL } } });
+    try {
+      await expect(
+        appendOnlyDb.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_tenant_id', ${ORG_A}, true)`;
+          await tx.$executeRaw`UPDATE bbt_core.report_transition_justifications SET justification_ciphertext = 'x' WHERE report_id = ${repDup.id}::uuid`;
+        }),
+      ).rejects.toThrow(/permission denied/i);
+    } finally {
+      await appendOnlyDb.$disconnect();
+    }
 
     // Manual capacity-pause endpoint is removed (FR-8.4 quota SAVEPOINT + cron resume only)
     await request(app.getHttpServer())

@@ -1,14 +1,4 @@
-import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-
-export class MarkDuplicateReportDto {
-  @IsUUID()
-  duplicateOfReportId!: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(65_536)
-  rejectionReasonCiphertext?: string;
-}
+import { IsInt, IsOptional, Max, Min } from 'class-validator';
 
 export class DispatchOutboxDto {
   @IsOptional()

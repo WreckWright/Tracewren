@@ -19,6 +19,7 @@ import { AuditService } from './audit/audit.service.js';
 import { VerifyGithubCommitInput } from './crypto/github-verify.helper.js';
 import { decryptStoredGithubPat, loadOrgGithubConfig, persistOrgGithubConfig, verifyGithubCommitWithStoredPat } from './app-github.helper.js';
 import { slaTriageDueFor } from './reports/sla-policy.js';
+import { reportLifecycleFields } from './reports/report-lifecycle-fields.js';
 import { cleanScopeList } from './program-scope.js';
 
 export function computeReportDisplayId(progNameOrSlug?: string, orgNameOrSlug?: string, seq = 1): string {
@@ -385,6 +386,7 @@ export class AppService {
             stateVersion: r.stateVersion,
             remediationAttemptNo: r.remediationAttemptNo,
             retestTimeoutDue: r.retestTimeoutDue?.toISOString() ?? null,
+            ...reportLifecycleFields(r),
             latestRemediation: r.remediations?.[0] ?? null,
             environment: r.remediations?.[0]?.deploymentEnv ?? null,
             version: r.remediations?.[0]?.deployedVersion ?? null,
@@ -821,45 +823,6 @@ export class AppService {
       if (err instanceof HttpException || quotaCodeFromError(err)) throw err;
       this.logger.warn(`Failed to assign defender: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to assign defender.');
-    }
-  }
-
-  async patchCvss(
-    reportId: string,
-    body: any,
-    organizationId: string,
-  ): Promise<{ success: boolean; report: any }> {
-    try {
-      return await this.runWithTenant(organizationId, async (tx) => {
-        const report = await this.findReportInTx(tx, reportId, organizationId);
-        if (!report) {
-          throw new NotFoundException(`Report ${reportId} not found.`);
-        }
-        const updated = await tx.report.update({
-          where: { id: report.id },
-          data: {
-            cvssScore: body.cvssScore !== undefined ? Number(body.cvssScore) : undefined,
-            cvssVector: body.cvssVector || undefined,
-          },
-          select: {
-            id: true,
-            cvssScore: true,
-            cvssVector: true,
-          } satisfies Prisma.ReportSelect,
-        });
-        return {
-          success: true,
-          report: {
-            id: updated.id,
-            cvssScore: Number(updated.cvssScore),
-            cvssVector: updated.cvssVector,
-          },
-        };
-      });
-    } catch (err: unknown) {
-      if (err instanceof HttpException || quotaCodeFromError(err)) throw err;
-      this.logger.warn(`Failed to patch CVSS in DB: ${err instanceof Error ? err.message : String(err)}`);
-      throw new InternalServerErrorException('Failed to update CVSS score.');
     }
   }
 

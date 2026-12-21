@@ -93,19 +93,6 @@ export class CreateWorkspaceReportDto {
   assignedDefenderEmail?: string;
 }
 
-export class PatchCvssDto {
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Max(10)
-  cvssScore?: number;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(128)
-  cvssVector?: string;
-}
-
 export class AssignDefenderDto {
   @IsOptional()
   @IsString()

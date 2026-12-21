@@ -244,16 +244,17 @@ model User {
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  memberships        UserMembership[]
-  sessions           Session[]
-  keys               UserKey[]
-  assignedPrograms   ProgramDefender[]
-  assignedReports    Report[]                @relation("AssignedReports")
-  submittedReports   Report[]                @relation("SubmittedReports")
-  cvssAssessments    CvssAssessmentHistory[]
-  discussionMessages DiscussionMessage[]
-  verifiedRetests    RetestEvidence[]
-  auditEvents        AuditEvent[]
+  memberships              UserMembership[]
+  sessions                 Session[]
+  keys                     UserKey[]
+  assignedPrograms         ProgramDefender[]
+  assignedReports          Report[]                        @relation("AssignedReports")
+  submittedReports         Report[]                        @relation("SubmittedReports")
+  cvssAssessments          CvssAssessmentHistory[]
+  transitionJustifications ReportTransitionJustification[]
+  discussionMessages       DiscussionMessage[]
+  verifiedRetests          RetestEvidence[]
+  auditEvents              AuditEvent[]
 
   @@map("users")
   @@schema("bbt_core")
@@ -517,22 +518,23 @@ model Report {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organization       Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  program            Program                 @relation(fields: [programId], references: [id], onDelete: Restrict)
-  hunter             User?                   @relation("SubmittedReports", fields: [hunterId], references: [id], onDelete: SetNull)
-  assignedDefender   User?                   @relation("AssignedReports", fields: [assignedDefenderId], references: [id], onDelete: SetNull)
-  duplicateOf        Report?                 @relation("Duplicates", fields: [duplicateOfReportId], references: [id], onDelete: SetNull)
-  duplicateReports   Report[]                @relation("Duplicates")
-  recipients         ReportRecipient[]
-  guestNonces        GuestMutationNonce[]
-  uploadReservations UploadReservation[]
-  attachments        Attachment[]
-  cvssHistory        CvssAssessmentHistory[]
-  messages           DiscussionMessage[]
-  remediations       RemediationRecord[]
-  retests            RetestEvidence[]
-  auditEvents        AuditEvent[]
-  notifications      NotificationOutbox[]
+  organization             Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  program                  Program                         @relation(fields: [programId], references: [id], onDelete: Restrict)
+  hunter                   User?                           @relation("SubmittedReports", fields: [hunterId], references: [id], onDelete: SetNull)
+  assignedDefender         User?                           @relation("AssignedReports", fields: [assignedDefenderId], references: [id], onDelete: SetNull)
+  duplicateOf              Report?                         @relation("Duplicates", fields: [duplicateOfReportId], references: [id], onDelete: SetNull)
+  duplicateReports         Report[]                        @relation("Duplicates")
+  recipients               ReportRecipient[]
+  guestNonces              GuestMutationNonce[]
+  uploadReservations       UploadReservation[]
+  attachments              Attachment[]
+  cvssHistory              CvssAssessmentHistory[]
+  transitionJustifications ReportTransitionJustification[]
+  messages                 DiscussionMessage[]
+  remediations             RemediationRecord[]
+  retests                  RetestEvidence[]
+  auditEvents              AuditEvent[]
+  notifications            NotificationOutbox[]
 
   @@index([organizationId, state])
   @@index([programId])
@@ -594,6 +596,26 @@ model CvssAssessmentHistory {
 
   @@index([reportId])
   @@map("cvss_assessment_history")
+  @@schema("bbt_core")
+}
+
+/// FR-7.6 / FR-7.4: append-only Class C justification for reopen and timeout-closure transitions.
+model ReportTransitionJustification {
+  id                      String   @id @default(uuid()) @db.Uuid
+  reportId                String   @map("report_id") @db.Uuid
+  actorUserId             String   @map("actor_user_id") @db.Uuid
+  action                  String
+  fromState               String   @map("from_state")
+  toState                 String   @map("to_state")
+  stateVersion            Int      @map("state_version")
+  justificationCiphertext String   @map("justification_ciphertext") // Class C
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  actor  User   @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([reportId])
+  @@map("report_transition_justifications")
   @@schema("bbt_core")
 }
 

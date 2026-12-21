@@ -1,40 +1,11 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  InternalServerErrorException,
-  NotFoundException,
-} from '@nestjs/common';
-import {
-  ActorType,
-  NotificationStatus,
-  MembershipRole,
-  ReportState,
-} from '@prisma/client';
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { NotificationStatus, MembershipRole } from '@prisma/client';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { MarkDuplicateReportDto } from './dto/sla-and-notifications.dto.js';
 
-const TERMINAL_REPORT_STATES: ReadonlySet<ReportState> = new Set<ReportState>([
-  ReportState.VERIFIED_RESEARCHER,
-  ReportState.VERIFIED_INTERNAL,
-  ReportState.CLOSED_UNVERIFIED_TIMEOUT,
-  ReportState.CLOSED_INCOMPLETE,
-  ReportState.RISK_ACCEPTED,
-  ReportState.REJECTED_INVALID,
-  ReportState.REJECTED_SPAM,
-  ReportState.DUPLICATE,
-  ReportState.WITHDRAWN,
-]);
-
-const DEFENDER_ROLES: ReadonlySet<MembershipRole> = new Set<MembershipRole>([
-  MembershipRole.ORG_OWNER,
-  MembershipRole.ORG_ADMIN,
-  MembershipRole.ORG_DEFENDER,
-]);
-
+// FR-5.5a duplicate linking runs through the audited lifecycle transition (PATCH v1/reports/:id/state),
+// which enforces the state machine, the stateVersion check, the ordered row locks and the outbox row.
 const ADMIN_ROLES: ReadonlySet<MembershipRole> = new Set<MembershipRole>([
   MembershipRole.ORG_OWNER,
   MembershipRole.ORG_ADMIN,
@@ -60,36 +31,6 @@ export class SlaAndNotificationsService {
     private readonly auditService: AuditService,
   ) {}
 
-  private resolveAppBaseUrl(): string {
-    const raw = process.env.APP_URL?.trim();
-    if (raw) {
-      let parsed: URL;
-      try {
-        parsed = new URL(raw);
-      } catch {
-        throw new InternalServerErrorException('APP_URL must be a valid absolute URL.');
-      }
-      const isProd = process.env.NODE_ENV === 'production';
-      const validProtocol = isProd
-        ? parsed.protocol === 'https:'
-        : parsed.protocol === 'https:' || parsed.protocol === 'http:';
-      if (!validProtocol || parsed.username || parsed.password || parsed.search || parsed.hash) {
-        throw new InternalServerErrorException(
-          isProd
-            ? 'APP_URL must be an https:// origin without credentials, query, or fragment in production.'
-            : 'APP_URL must be an http(s):// origin without credentials, query, or fragment.',
-        );
-      }
-      return parsed.origin;
-    }
-    if (process.env.NODE_ENV === 'test') {
-      return 'http://localhost:3000';
-    }
-    throw new InternalServerErrorException(
-      'APP_URL must be configured to build notification portal links (FR-5.3).',
-    );
-  }
-
   private async sendWithHardDeadline(
     transporter: nodemailer.Transporter,
     mailOptions: nodemailer.SendMailOptions,
@@ -114,166 +55,6 @@ export class SlaAndNotificationsService {
     } finally {
       if (timer) clearTimeout(timer);
     }
-  }
-
-  /**
-   * FR-5.3: Link a report as a DUPLICATE of another canonical report in the same organization.
-   * Acquires canonical FOR UPDATE locks (organizations -> reports ordered by id) BEFORE reading
-   * report state and enforces optimistic stateVersion CAS on the update to prevent races.
-   * Appends a hash-chained audit event and enqueues a Class A NotificationOutbox row.
-   */
-  async markReportDuplicate(
-    organizationId: string,
-    reportId: string,
-    actorUserId: string,
-    actorRole: MembershipRole | undefined,
-    dto: MarkDuplicateReportDto,
-  ) {
-    if (!actorRole || !DEFENDER_ROLES.has(actorRole)) {
-      throw new ForbiddenException(
-        'Only ORG_OWNER, ORG_ADMIN, or ORG_DEFENDER can mark a report as duplicate (FR-5.3).',
-      );
-    }
-    if (reportId === dto.duplicateOfReportId) {
-      throw new BadRequestException('A report cannot be marked as a duplicate of itself (FR-5.3).');
-    }
-
-    return this.prisma.withTenantContext(organizationId, async (tx) => {
-      // Canonical lock order BEFORE reading mutable report state:
-      // organizations -> reports (ordered by id) to prevent deadlocks and stale-state races (FR-1.6f / FR-7.1b).
-      await tx.$executeRaw`SELECT 1 FROM bbt_core.organizations WHERE id = ${organizationId}::uuid FOR UPDATE`;
-      const orderedIds = [reportId, dto.duplicateOfReportId].sort();
-      for (const lockId of orderedIds) {
-        await tx.$executeRaw`SELECT 1 FROM bbt_core.reports WHERE id = ${lockId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
-      }
-
-      const org = await tx.organization.findUnique({
-        where: { id: organizationId },
-        select: { slug: true },
-      });
-      if (!org) {
-        throw new NotFoundException('Organization not found.');
-      }
-
-      const [report, canonical] = await Promise.all([
-        tx.report.findFirst({
-          where: { id: reportId, organizationId },
-          select: {
-            id: true,
-            displayId: true,
-            state: true,
-            stateVersion: true,
-            operationalLabel: true,
-            hunter: { select: { email: true } },
-          },
-        }),
-        tx.report.findFirst({
-          where: { id: dto.duplicateOfReportId, organizationId },
-          select: { id: true, displayId: true, state: true },
-        }),
-      ]);
-
-      if (!report) {
-        throw new NotFoundException('Target report not found in this organization.');
-      }
-      if (!canonical) {
-        throw new NotFoundException('Canonical duplicate-of report not found in this organization.');
-      }
-      if (TERMINAL_REPORT_STATES.has(report.state)) {
-        throw new ConflictException(`Cannot mark report in terminal state ${report.state} as DUPLICATE.`);
-      }
-
-      const nextStateVersion = report.stateVersion + 1;
-      const updateResult = await tx.report.updateMany({
-        where: {
-          id: report.id,
-          organizationId,
-          stateVersion: report.stateVersion,
-        },
-        data: {
-          state: ReportState.DUPLICATE,
-          stateVersion: nextStateVersion,
-          duplicateOfReportId: canonical.id,
-          ...(dto.rejectionReasonCiphertext
-            ? { rejectionReasonCiphertext: dto.rejectionReasonCiphertext }
-            : {}),
-        },
-      });
-      if (updateResult.count !== 1) {
-        throw new ConflictException(
-          'Report state changed concurrently while marking duplicate; please retry.',
-        );
-      }
-
-      const updated = {
-        id: report.id,
-        displayId: report.displayId,
-        state: ReportState.DUPLICATE,
-        stateVersion: nextStateVersion,
-        duplicateOfReportId: canonical.id,
-      };
-
-      const auditEvent = await this.auditService.appendEvent(
-        {
-          organizationId,
-          organizationSlug: org.slug,
-          reportId: report.id,
-          actorType: ActorType.DEFENDER,
-          actorUserId,
-          action: 'REPORT_MARKED_DUPLICATE',
-          targetEntityType: 'REPORT',
-          targetEntityId: report.id,
-          stateVersion: nextStateVersion,
-          fromState: report.state,
-          toState: ReportState.DUPLICATE,
-        },
-        tx,
-      );
-
-      // Class A metadata ONLY — zero Class B/C plaintext or ciphertext bytes (FR-5.3 / FR-5.4).
-      // Never fabricate an email address for guest-submitted reports or fake a null checkpoint receipt.
-      const recipientEmail = report.hunter?.email?.trim() || null;
-      const realReceipt =
-        auditEvent?.receipt ??
-        (auditEvent?.event?.checkpointSignature
-          ? {
-              tenantSeqNo: String(auditEvent.event.tenantSeqNo),
-              tenantRowHash: auditEvent.event.tenantRowHash,
-              checkpointSignature: auditEvent.event.checkpointSignature,
-            }
-          : null);
-
-      const outbox = recipientEmail
-        ? await tx.notificationOutbox.create({
-            data: {
-              organizationId,
-              reportId: report.id,
-              eventType: 'REPORT_DUPLICATE',
-              recipientEmail,
-              payloadJson: JSON.stringify({
-                eventType: 'REPORT_DUPLICATE',
-                reportId: report.id,
-                displayId: report.displayId,
-                operationalLabel: report.operationalLabel ?? 'UNSPECIFIED_SECURITY_DEFECT',
-                duplicateOfReportId: canonical.id,
-                duplicateOfDisplayId: canonical.displayId,
-                fromState: report.state,
-                state: ReportState.DUPLICATE,
-                stateVersion: nextStateVersion,
-                portalUrl: `${this.resolveAppBaseUrl()}/auth/login?report=${encodeURIComponent(report.id)}`,
-                ...(realReceipt ? { checkpointReceipt: realReceipt } : {}),
-              }),
-              status: NotificationStatus.PENDING,
-            },
-            select: { id: true, eventType: true, status: true },
-          })
-        : null;
-
-      return {
-        report: updated,
-        notificationOutbox: outbox,
-      };
-    });
   }
 
   /**

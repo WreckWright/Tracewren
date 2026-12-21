@@ -19,6 +19,7 @@ import { CreateSubmissionSessionDto } from './dto/create-submission-session.dto.
 import { TransitionReportStateDto } from './dto/transition-report-state.dto.js';
 import { AssessCvssDto } from './dto/assess-cvss.dto.js';
 import { REOPENABLE_TERMINAL_STATES, validateReportTransition } from './report-fsm.js';
+import { assertTransitionCiphertexts, lockDuplicatePair, recordTransitionSideEffects } from './transition-side-effects.js';
 import { slaRemediationDueFor, slaTriageDueFor } from './sla-policy.js';
 import { computeOpenPgpV6FingerprintFromArmor } from '../keys/keys.service.js';
 import {
@@ -538,6 +539,7 @@ export class ReportsService {
         verifierAuthoredFix: dto.verifierAuthoredFix,
         now,
       });
+      assertTransitionCiphertexts(dto);
       if (
         action === 'RETEST_FAILED' ||
         dto.targetState === ReportState.WITHDRAWN ||
@@ -601,14 +603,8 @@ export class ReportsService {
         updateData.rejectionReasonCiphertext = dto.rejectionReasonCiphertext;
       }
       if (dto.targetState === ReportState.DUPLICATE && dto.duplicateOfReportId) {
-        const canonical = await tx.report.findFirst({
-          where: { id: dto.duplicateOfReportId, organizationId },
-          select: { id: true },
-        });
-        if (!canonical) {
-          throw new BadRequestException('duplicateOfReportId must reference a report in the same organization.');
-        }
-        updateData.duplicateOfReportId = canonical.id;
+        updateData.duplicateOfReportId = await lockDuplicatePair(tx, organizationId, report.id, dto.duplicateOfReportId);
+        if (dto.rejectionReasonCiphertext) updateData.rejectionReasonCiphertext = dto.rejectionReasonCiphertext;
       }
       if (dto.targetState === ReportState.RISK_ACCEPTED) {
         updateData.riskAcceptedByUserId = actor.userId;
@@ -703,6 +699,21 @@ export class ReportsService {
           tx,
         );
       }
+
+      await recordTransitionSideEffects(tx, {
+        organizationId,
+        reportId: report.id,
+        displayId: report.displayId,
+        operationalLabel: report.operationalLabel,
+        hunterId: report.hunterId,
+        actorUserId: actor.userId,
+        action,
+        fromState: report.state,
+        toState: dto.targetState,
+        stateVersion: nextVersion,
+        auditJustificationCiphertext: dto.auditJustificationCiphertext,
+        now,
+      });
 
       return {
         success: true,

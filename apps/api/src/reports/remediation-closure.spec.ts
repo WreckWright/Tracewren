@@ -58,6 +58,8 @@ function setup(rem: { id: string; attemptNo: number; status: string } | null = {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     retestEvidence: { create: vi.fn().mockResolvedValue({ id: 'ev-1' }) },
+    user: { findUnique: vi.fn().mockResolvedValue({ email: 'hunter@research.test' }) },
+    notificationOutbox: { create: vi.fn().mockResolvedValue({ id: 'ob-1' }) },
   };
   prisma.withTenantContext = vi.fn(async (_org: string, fn: any) => fn(prisma));
   prisma.$executeRaw ??= vi.fn().mockResolvedValue(1); // FR-8.4 Priority-0 marker
@@ -90,6 +92,11 @@ describe('Remediation closures bind to the active attempt (FR-7.2, FR-7.4)', () 
       }),
     });
     expect(prisma.remediationRecord.updateMany).toHaveBeenCalledWith({ where: { id: REM, status: 'DEPLOYED' }, data: { status: 'VERIFIED' } });
+    // FR-5.3: the researcher gets a Class A notice of the state change in the same transaction.
+    const outbox = prisma.notificationOutbox.create.mock.calls[0][0].data;
+    expect(outbox).toMatchObject({ eventType: 'REPORT_STATE_CHANGED', recipientEmail: 'hunter@research.test' });
+    expect(JSON.parse(outbox.payloadJson)).toEqual(expect.objectContaining({ fromState: ReportState.RETEST_PENDING, toState: ReportState.VERIFIED_INTERNAL }));
+    expect(outbox.payloadJson).not.toContain('BEGIN PGP');
     expect(audit.appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'VERIFIED_INTERNAL', remediationRecordId: REM, remediationAttemptNo: 2 }),
       prisma,
