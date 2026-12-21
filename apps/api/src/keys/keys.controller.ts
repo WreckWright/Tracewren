@@ -49,8 +49,12 @@ export class KeysController {
   revokeKey(
     @CurrentUser('id') userId: string,
     @Param('keyId', new ParseUUIDPipe()) keyId: string,
+    @Req() req: Request,
   ) {
-    return this.keysService.revokeUserKey(userId, keyId);
+    // FR-3.8a (3): the key leaves every report it could read, in every organization the user belongs to.
+    const memberships = ((req as any).user?.memberships ?? []) as Array<{ organizationId?: string }>;
+    const organizationIds = memberships.map((m) => m.organizationId).filter((id): id is string => typeof id === 'string');
+    return this.keyLifecycleService.revokeUserKey(userId, keyId, organizationIds);
   }
 
   @Public()

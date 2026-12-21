@@ -421,8 +421,7 @@ describe('Phase C — Step-Up MFA, 15-State FSM, CVSS History, USER_KEY & REPORT
         keys.registerUserKey(USER_ID, { publicKeyArmor: sampleArmor, fingerprint: validFingerprint }),
       ).rejects.toThrow(ConflictException);
 
-      const revoked = await keys.revokeUserKey(USER_ID, 'k-1');
-      expect(revoked.success).toBe(true);
+      // Key revocation (FR-3.8a 3) is covered in keys/key-revocation.spec.ts.
 
       const keyring = await keys.getProgramPublicKeyringArmor('acme');
       expect(keyring).toContain('# BugBountyTracker Program Keyring: acme (recipient_set_version=3)');

@@ -206,4 +206,32 @@ describe('Live dual-lane encrypted discussions (runtime role, FORCE RLS)', () =>
     expect(await superDb.uploadReservation.count({ where: { reportId: REPORT } })).toBe(1);
     await superDb.reportRecipient.deleteMany({ where: { reportId: REPORT, userId: DEFENDER } });
   });
+
+  // Runs last: it revokes the defender's key used by the tests above.
+  it('FR-3.8a (3): revoking a key needs step-up and removes it from every report under RLS', async () => {
+    const key = await superDb.userKey.findFirstOrThrow({ where: { userId: DEFENDER, isActive: true } });
+    await superDb.reportRecipient.create({
+      data: { reportId: REPORT, userId: DEFENDER, keyFingerprint: key.fingerprint, recipientLane: 'CLASS_C', wrappedSessionKey: 'pkesk' },
+    });
+    const before = (await superDb.program.findUniqueOrThrow({ where: { id: PROGRAM } })).recipientSetVersion;
+    const revoke = () =>
+      request(app.getHttpServer()).post(`/api/v1/keys/${key.id}/revoke`).set('Authorization', `Bearer ${defenderToken}`).send({});
+
+    expect((await revoke()).status).toBe(403);
+    expect((await superDb.userKey.findUniqueOrThrow({ where: { id: key.id } })).isActive).toBe(true);
+
+    await superDb.session.updateMany({ where: { userId: DEFENDER }, data: { mfaVerifiedAt: new Date() } });
+    const res = await revoke();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ alreadyRevoked: false, rewrapRequired: true });
+    expect(res.body.organizations[0]).toMatchObject({ organizationId: ORG, affectedReportIds: [REPORT], removedRecipients: 1 });
+
+    expect(await superDb.reportRecipient.count({ where: { reportId: REPORT, userId: DEFENDER } })).toBe(0);
+    expect((await superDb.program.findUniqueOrThrow({ where: { id: PROGRAM } })).recipientSetVersion).toBe(before + 1);
+    expect((await superDb.userKey.findUniqueOrThrow({ where: { id: key.id } })).isActive).toBe(false);
+    expect(await superDb.auditEvent.count({ where: { organizationId: ORG, action: 'USER_KEY_REVOKED' } })).toBe(1);
+
+    const again = await revoke();
+    expect(again.body).toMatchObject({ alreadyRevoked: true });
+  });
 });

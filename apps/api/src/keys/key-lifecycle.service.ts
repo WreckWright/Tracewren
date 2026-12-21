@@ -10,6 +10,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { computeOpenPgpV6FingerprintFromArmor } from './keys.service.js';
 import { RewrapReportDto, RotateRecoveryKeyDto } from './dto/key-lifecycle.dto.js';
+import { revokeUserKeyEverywhere } from './key-revocation.js';
 
 @Injectable()
 export class KeyLifecycleService {
@@ -25,6 +26,11 @@ export class KeyLifecycleService {
     return this.prisma.withTenantContext(organizationId, (tx) =>
       fn(tx as unknown as PrismaService),
     );
+  }
+
+  /** FR-3.8a (3): revokes one of the caller's keys and removes it from every report it could read. */
+  revokeUserKey(userId: string, keyId: string, organizationIds: string[]) {
+    return revokeUserKeyEverywhere(this.prisma, this.auditService, { userId, keyId, organizationIds });
   }
 
   /**

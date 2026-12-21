@@ -237,26 +237,6 @@ export class KeysService {
     });
   }
 
-  /** Revokes one of the caller's own keys (FR-3.8a; caller must pass StepUpMfaGuard). */
-  async revokeUserKey(userId: string, keyId: string) {
-    const key = await this.prisma.userKey.findFirst({
-      where: { id: keyId, userId },
-      select: { id: true, isActive: true },
-    });
-    if (!key) {
-      throw new NotFoundException(`User key '${keyId}' not found.`);
-    }
-    if (!key.isActive) {
-      return { success: true, keyId, alreadyRevoked: true };
-    }
-
-    await this.prisma.userKey.update({
-      where: { id: keyId },
-      data: { isActive: false, revokedAt: new Date() },
-    });
-    return { success: true, keyId, alreadyRevoked: false };
-  }
-
   /**
    * Serves the public OpenPGP ASCII-armored keyring for a PUBLIC, activated program
    * (`GET /api/v1/programs/:slug/pgp-key.asc`, SRS FR-2.3 / FR-3.3a).
