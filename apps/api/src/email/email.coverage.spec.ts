@@ -111,10 +111,8 @@ describe('Email service, controller & DTO full line coverage', () => {
       expect(res.message).toContain('existing defender');
     }
 
-    // Error catches during auto-link, ProgramInvitation create, NotificationOutbox create
+    // Auto-link lookup errors still allow normal invite persistence, while ProgramInvitation & NotificationOutbox DB errors fail closed (BYP-018)
     prisma.user.findUnique.mockRejectedValueOnce(new Error('user lookup err'));
-    prisma.programInvitation.create.mockRejectedValueOnce(new Error('inv save err'));
-    prisma.notificationOutbox.create.mockRejectedValueOnce(new Error('outbox save err'));
     const fallbackRes = await service.sendProgramInvitation(
       { email: 'new@acme.com', role: 'TRIAGER', programName: 'Core' },
       'u-admin',
@@ -123,11 +121,15 @@ describe('Email service, controller & DTO full line coverage', () => {
     expect(fallbackRes.success).toBe(true);
     expect(fallbackRes.directAccepted).toBe(false);
 
-    // Non-Error catches
-    prisma.user.findUnique.mockRejectedValueOnce('str1');
-    prisma.programInvitation.create.mockRejectedValueOnce('str2');
-    prisma.notificationOutbox.create.mockRejectedValueOnce('str3');
-    await service.sendProgramInvitation({ email: 'new2@acme.com', role: 'TRIAGER', programName: 'Core' }, 'u-admin', 'org-1');
+    prisma.programInvitation.create.mockRejectedValueOnce(new Error('inv save err'));
+    await expect(
+      service.sendProgramInvitation({ email: 'new2@acme.com', role: 'TRIAGER', programName: 'Core' }, 'u-admin', 'org-1'),
+    ).rejects.toThrow('inv save err');
+
+    prisma.notificationOutbox.create.mockRejectedValueOnce(new Error('outbox save err'));
+    await expect(
+      service.sendProgramInvitation({ email: 'new3@acme.com', role: 'TRIAGER', programName: 'Core' }, 'u-admin', 'org-1'),
+    ).rejects.toThrow('outbox save err');
   });
 
   it('covers getOutboxMessages validation, DB record mapping, DB fallback, SMTP error, and missing template throw', async () => {

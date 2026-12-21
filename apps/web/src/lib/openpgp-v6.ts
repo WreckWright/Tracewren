@@ -302,6 +302,36 @@ export async function decryptArmoredOpenPgpText(params: {
   return String(data);
 }
 
+/**
+ * FR-6.3 Read-Side Integrity Verification:
+ * Decrypts a `CONFIG_INFRASTRUCTURE` remediation artifact in browser memory and verifies
+ * `sha256(decryptedPlaintext) === expectedConfigHash` before returning the plaintext.
+ * Fails closed on any hash mismatch (prevents undetected config-hash substitution).
+ */
+export async function decryptAndVerifyConfigSnapshot(params: {
+  armoredCiphertext: string;
+  expectedConfigHash: string;
+  privateKeyArmored: string;
+  passphrase: string;
+}): Promise<{ plaintext: string; verifiedSha256: string }> {
+  const expected = (params.expectedConfigHash || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(expected)) {
+    throw new Error("Expected configuration snapshot SHA-256 hash is malformed.");
+  }
+  const plaintext = await decryptArmoredOpenPgpText({
+    armoredMessage: params.armoredCiphertext,
+    privateKeyArmored: params.privateKeyArmored,
+    passphrase: params.passphrase,
+  });
+  const actual = await computeUtf8Sha256Hex(plaintext);
+  if (actual !== expected) {
+    throw new Error(
+      `Configuration snapshot integrity check failed (FR-6.3): expected SHA-256 ${expected}, computed ${actual}.`,
+    );
+  }
+  return { plaintext, verifiedSha256: actual };
+}
+
 /** Computes lowercase hex SHA-256 over a UTF-8 string using WebCrypto. */
 export async function computeUtf8Sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);

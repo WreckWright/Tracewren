@@ -747,16 +747,19 @@ All vulnerability reports must be submitted via our Caulvyn zero-knowledge encry
     const cleanRecoveryKey = dto.recoveryPublicKey?.trim();
     if (cleanRecoveryKey) {
       computeOpenPgpV6FingerprintFromArmor(cleanRecoveryKey);
-      if (typeof this.prisma.program?.updateMany === 'function') {
-        const updatePrograms = (tx: any) => tx.program.updateMany({ where: { organizationId: dto.organizationId }, data: { recoveryPublicKey: cleanRecoveryKey } });
-        if (typeof this.prisma.withTenantContext === 'function') await this.prisma.withTenantContext(dto.organizationId, updatePrograms);
-        else await updatePrograms(this.prisma);
-      }
     }
     const cleanDomain = dto.domain?.toLowerCase().trim();
-    const updatedOrg = await this.prisma.organization.update({
-      where: { id: dto.organizationId },
-      data: { onboardingCompletedAt: new Date(), ...(cleanDomain ? { domain: cleanDomain } : {}) },
+    const updatedOrg = await this.prisma.withTenantContext(dto.organizationId, async (tx) => {
+      if (cleanRecoveryKey) {
+        await tx.program.updateMany({
+          where: { organizationId: dto.organizationId },
+          data: { recoveryPublicKey: cleanRecoveryKey },
+        });
+      }
+      return tx.organization.update({
+        where: { id: dto.organizationId },
+        data: { onboardingCompletedAt: new Date(), ...(cleanDomain ? { domain: cleanDomain } : {}) },
+      });
     });
 
     this.logger.log(

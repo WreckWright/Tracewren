@@ -55,10 +55,9 @@ export class KeyLifecycleService {
         throw new NotFoundException(`Active defender '${defenderId}' not found in program '${programId}'.`);
       }
 
-      const revokedAt = new Date();
       await tx.programDefender.update({
         where: { id: defender.id },
-        data: { isActive: false, revokedAt },
+        data: { isActive: false },
       });
 
       const updatedProgram = await tx.program.update({

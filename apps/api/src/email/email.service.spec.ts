@@ -16,6 +16,9 @@ describe('EmailService & EmailController', () => {
     organization: {
       findFirst: vi.fn().mockResolvedValue({ id: 'org-test-uuid' }),
     },
+    programInvitation: {
+      create: vi.fn().mockResolvedValue({ id: 'inv-1' }),
+    },
     notificationOutbox: {
       create: vi.fn().mockImplementation((args) => Promise.resolve(args.data)),
       findMany: vi.fn().mockResolvedValue([]),
@@ -188,5 +191,25 @@ describe('EmailService & EmailController', () => {
     expect(result.inviteToken).toMatch(/^[0-9a-f]{48}$/);
     expect(stored).not.toContain(result.inviteToken);
     expect(stored).toContain('[REDACTED]');
+  });
+
+  it('propagates ProgramInvitation and NotificationOutbox persistence errors instead of returning success: true (BYP-018)', async () => {
+    mockPrismaService.programInvitation.create.mockRejectedValueOnce(new Error('DB write failed: program_invitations'));
+    await expect(
+      controller.sendInvitation('owner-id', 'org-test-uuid', {
+        email: 'triager@example.com',
+        role: 'TRIAGER',
+        programName: 'Taha Security Program',
+      }),
+    ).rejects.toThrow(/program_invitations/);
+
+    mockPrismaService.notificationOutbox.create.mockRejectedValueOnce(new Error('DB write failed: notification_outbox'));
+    await expect(
+      controller.sendInvitation('owner-id', 'org-test-uuid', {
+        email: 'triager@example.com',
+        role: 'TRIAGER',
+        programName: 'Taha Security Program',
+      }),
+    ).rejects.toThrow(/notification_outbox/);
   });
 });

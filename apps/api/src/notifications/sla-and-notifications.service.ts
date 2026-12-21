@@ -48,7 +48,8 @@ export class SlaAndNotificationsService {
 
   /**
    * FR-5.3: Link a report as a DUPLICATE of another canonical report in the same organization.
-   * Blocks self-duplicates, cross-tenant targets, terminal reports, and read-only roles.
+   * Acquires canonical FOR UPDATE locks (organizations -> reports ordered by id) BEFORE reading
+   * report state and enforces optimistic stateVersion CAS on the update to prevent races.
    * Appends a hash-chained audit event and enqueues a Class A NotificationOutbox row.
    */
   async markReportDuplicate(
@@ -68,6 +69,14 @@ export class SlaAndNotificationsService {
     }
 
     return this.prisma.withTenantContext(organizationId, async (tx) => {
+      // Canonical lock order BEFORE reading mutable report state:
+      // organizations -> reports (ordered by id) to prevent deadlocks and stale-state races (FR-1.6f / FR-7.1b).
+      await tx.$executeRaw`SELECT 1 FROM bbt_core.organizations WHERE id = ${organizationId}::uuid FOR UPDATE`;
+      const orderedIds = [reportId, dto.duplicateOfReportId].sort();
+      for (const lockId of orderedIds) {
+        await tx.$executeRaw`SELECT 1 FROM bbt_core.reports WHERE id = ${lockId}::uuid AND organization_id = ${organizationId}::uuid FOR UPDATE`;
+      }
+
       const org = await tx.organization.findUnique({
         where: { id: organizationId },
         select: { slug: true },
@@ -84,6 +93,7 @@ export class SlaAndNotificationsService {
             displayId: true,
             state: true,
             stateVersion: true,
+            operationalLabel: true,
             hunter: { select: { email: true } },
           },
         }),
@@ -104,8 +114,12 @@ export class SlaAndNotificationsService {
       }
 
       const nextStateVersion = report.stateVersion + 1;
-      const updated = await tx.report.update({
-        where: { id: report.id },
+      const updateResult = await tx.report.updateMany({
+        where: {
+          id: report.id,
+          organizationId,
+          stateVersion: report.stateVersion,
+        },
         data: {
           state: ReportState.DUPLICATE,
           stateVersion: nextStateVersion,
@@ -114,16 +128,22 @@ export class SlaAndNotificationsService {
             ? { rejectionReasonCiphertext: dto.rejectionReasonCiphertext }
             : {}),
         },
-        select: {
-          id: true,
-          displayId: true,
-          state: true,
-          stateVersion: true,
-          duplicateOfReportId: true,
-        },
       });
+      if (updateResult.count !== 1) {
+        throw new ConflictException(
+          'Report state changed concurrently while marking duplicate; please retry.',
+        );
+      }
 
-      await this.auditService.appendEvent(
+      const updated = {
+        id: report.id,
+        displayId: report.displayId,
+        state: ReportState.DUPLICATE,
+        stateVersion: nextStateVersion,
+        duplicateOfReportId: canonical.id,
+      };
+
+      const auditEvent = await this.auditService.appendEvent(
         {
           organizationId,
           organizationSlug: org.slug,
@@ -140,27 +160,48 @@ export class SlaAndNotificationsService {
         tx,
       );
 
-      // Class A metadata ONLY — zero Class B/C plaintext or ciphertext bytes (FR-5.4).
-      const recipientEmail = report.hunter?.email ?? `security@${org.slug}.local`;
-      const outbox = await tx.notificationOutbox.create({
-        data: {
-          organizationId,
-          reportId: report.id,
-          eventType: 'REPORT_DUPLICATE',
-          recipientEmail,
-          payloadJson: JSON.stringify({
-            eventType: 'REPORT_DUPLICATE',
-            reportId: report.id,
-            displayId: report.displayId,
-            duplicateOfReportId: canonical.id,
-            duplicateOfDisplayId: canonical.displayId,
-            state: ReportState.DUPLICATE,
-            stateVersion: nextStateVersion,
-          }),
-          status: NotificationStatus.PENDING,
-        },
-        select: { id: true, eventType: true, status: true },
-      });
+      // Class A metadata ONLY — zero Class B/C plaintext or ciphertext bytes (FR-5.3 / FR-5.4).
+      // Never fabricate an email address for guest-submitted reports or fake a null checkpoint receipt.
+      const recipientEmail = report.hunter?.email?.trim() || null;
+      const configuredAppUrl = process.env.APP_URL?.trim().replace(/\/+$/, '') || '';
+      const portalUrl = configuredAppUrl
+        ? `${configuredAppUrl}/report/track/${encodeURIComponent(report.id)}`
+        : `/report/track/${encodeURIComponent(report.id)}`;
+      const realReceipt =
+        auditEvent?.receipt ??
+        (auditEvent?.event?.checkpointSignature
+          ? {
+              tenantSeqNo: String(auditEvent.event.tenantSeqNo),
+              tenantRowHash: auditEvent.event.tenantRowHash,
+              checkpointSignature: auditEvent.event.checkpointSignature,
+            }
+          : null);
+
+      const outbox = recipientEmail
+        ? await tx.notificationOutbox.create({
+            data: {
+              organizationId,
+              reportId: report.id,
+              eventType: 'REPORT_DUPLICATE',
+              recipientEmail,
+              payloadJson: JSON.stringify({
+                eventType: 'REPORT_DUPLICATE',
+                reportId: report.id,
+                displayId: report.displayId,
+                operationalLabel: report.operationalLabel ?? 'UNSPECIFIED_SECURITY_DEFECT',
+                duplicateOfReportId: canonical.id,
+                duplicateOfDisplayId: canonical.displayId,
+                fromState: report.state,
+                state: ReportState.DUPLICATE,
+                stateVersion: nextStateVersion,
+                portalUrl,
+                ...(realReceipt ? { checkpointReceipt: realReceipt } : {}),
+              }),
+              status: NotificationStatus.PENDING,
+            },
+            select: { id: true, eventType: true, status: true },
+          })
+        : null;
 
       return {
         report: updated,
@@ -170,150 +211,9 @@ export class SlaAndNotificationsService {
   }
 
   /**
-   * FR-5.5: Pause or resume SLA & timeout deadlines during organizational capacity freeze.
-   * On resume, shifts every non-null future/active deadline forward by the elapsed paused duration.
-   */
-  async toggleCapacityPause(
-    organizationId: string,
-    reportId: string,
-    actorUserId: string,
-    actorRole: MembershipRole | undefined,
-    paused: boolean,
-    now: Date = new Date(),
-  ) {
-    if (!actorRole || !ADMIN_ROLES.has(actorRole)) {
-      throw new ForbiddenException('Only ORG_OWNER or ORG_ADMIN can toggle SLA capacity pause (FR-5.5).');
-    }
-
-    return this.prisma.withTenantContext(organizationId, async (tx) => {
-      const org = await tx.organization.findUnique({
-        where: { id: organizationId },
-        select: { slug: true },
-      });
-      if (!org) {
-        throw new NotFoundException('Organization not found.');
-      }
-
-      const report = await tx.report.findFirst({
-        where: { id: reportId, organizationId },
-        select: {
-          id: true,
-          state: true,
-          stateVersion: true,
-          capacityDeadlinePaused: true,
-          capacityPausedAt: true,
-          slaTriageDue: true,
-          slaRemediationDue: true,
-          infoTimeoutDue: true,
-          retestTimeoutDue: true,
-        },
-      });
-      if (!report) {
-        throw new NotFoundException('Report not found in this organization.');
-      }
-      if (TERMINAL_REPORT_STATES.has(report.state)) {
-        throw new ConflictException(`Cannot change capacity pause on terminal report state ${report.state}.`);
-      }
-
-      if (paused && report.capacityDeadlinePaused) {
-        return {
-          id: report.id,
-          capacityDeadlinePaused: true,
-          capacityPausedAt: report.capacityPausedAt,
-          slaTriageDue: report.slaTriageDue,
-          slaRemediationDue: report.slaRemediationDue,
-          infoTimeoutDue: report.infoTimeoutDue,
-          retestTimeoutDue: report.retestTimeoutDue,
-          shiftedMs: 0,
-        };
-      }
-      if (!paused && !report.capacityDeadlinePaused) {
-        return {
-          id: report.id,
-          capacityDeadlinePaused: false,
-          capacityPausedAt: null,
-          slaTriageDue: report.slaTriageDue,
-          slaRemediationDue: report.slaRemediationDue,
-          infoTimeoutDue: report.infoTimeoutDue,
-          retestTimeoutDue: report.retestTimeoutDue,
-          shiftedMs: 0,
-        };
-      }
-
-      let shiftedMs = 0;
-      const shiftDate = (d: Date | null): Date | null =>
-        d ? new Date(d.getTime() + shiftedMs) : null;
-
-      let updateData: {
-        capacityDeadlinePaused: boolean;
-        capacityPausedAt: Date | null;
-        slaTriageDue?: Date | null;
-        slaRemediationDue?: Date | null;
-        infoTimeoutDue?: Date | null;
-        retestTimeoutDue?: Date | null;
-      };
-
-      if (paused) {
-        updateData = {
-          capacityDeadlinePaused: true,
-          capacityPausedAt: now,
-        };
-      } else {
-        shiftedMs = report.capacityPausedAt
-          ? Math.max(0, now.getTime() - report.capacityPausedAt.getTime())
-          : 0;
-        updateData = {
-          capacityDeadlinePaused: false,
-          capacityPausedAt: null,
-          slaTriageDue: shiftDate(report.slaTriageDue),
-          slaRemediationDue: shiftDate(report.slaRemediationDue),
-          infoTimeoutDue: shiftDate(report.infoTimeoutDue),
-          retestTimeoutDue: shiftDate(report.retestTimeoutDue),
-        };
-      }
-
-      const updated = await tx.report.update({
-        where: { id: report.id },
-        data: updateData,
-        select: {
-          id: true,
-          capacityDeadlinePaused: true,
-          capacityPausedAt: true,
-          slaTriageDue: true,
-          slaRemediationDue: true,
-          infoTimeoutDue: true,
-          retestTimeoutDue: true,
-        },
-      });
-
-      await this.auditService.appendEvent(
-        {
-          organizationId,
-          organizationSlug: org.slug,
-          reportId: report.id,
-          actorType: ActorType.DEFENDER,
-          actorUserId,
-          action: paused ? 'SLA_CAPACITY_PAUSED' : 'SLA_CAPACITY_RESUMED',
-          targetEntityType: 'REPORT',
-          targetEntityId: report.id,
-          stateVersion: report.stateVersion,
-          fromState: report.state,
-          toState: report.state,
-        },
-        tx,
-      );
-
-      return {
-        ...updated,
-        shiftedMs,
-      };
-    });
-  }
-
-  /**
    * FR-5.4: Dispatch PENDING Class A NotificationOutbox rows for the active organization.
    * Sends via SMTP when EMAIL_HOST is configured outside test mode; otherwise performs
-   * safe dry-run delivery so tests/CI never trigger unintended external SMTP side effects.
+   * safe dry-run delivery in tests and fails closed without burning retries when unconfigured.
    */
   async dispatchPendingOutbox(
     organizationId: string,
@@ -326,11 +226,20 @@ export class SlaAndNotificationsService {
     return this.deliverPendingOutbox(organizationId, limit);
   }
 
-  /** Delivers one tenant's PENDING outbox rows in its own RLS context; used by admins and the hourly cron. */
+  /**
+   * Delivers one tenant's PENDING outbox rows; used by admins and the hourly cron (FR-5.4).
+   * - Uses FOR UPDATE SKIP LOCKED when querying PostgreSQL so concurrent dispatchers do not
+   *   claim the same pending rows.
+   * - Performs SMTP network I/O OUTSIDE any open database transaction.
+   * - When EMAIL_HOST is unset outside NODE_ENV=test, fails closed without incrementing retryCount
+   *   so transient missing env config never permanently marks rows FAILED.
+   * - Persists delivery status with a status=PENDING guard in Phase 3.
+   */
   async deliverPendingOutbox(organizationId: string, limit = 25) {
     const boundedLimit = Math.min(Math.max(1, limit), 100);
     const smtpHost = process.env.EMAIL_HOST?.trim();
-    const useLiveSmtp = Boolean(smtpHost) && process.env.NODE_ENV !== 'test';
+    const isTestEnv = process.env.NODE_ENV === 'test';
+    const useLiveSmtp = Boolean(smtpHost) && !isTestEnv;
     const transporter = useLiveSmtp
       ? nodemailer.createTransport({
           host: smtpHost,
@@ -343,8 +252,39 @@ export class SlaAndNotificationsService {
         })
       : null;
 
-    return this.prisma.withTenantContext(organizationId, async (tx) => {
-      const pending = await tx.notificationOutbox.findMany({
+    // Phase 1: Short RLS transaction that atomically claims and leases PENDING rows
+    // (claim_expires_at = NOW() + 5m) via FOR UPDATE SKIP LOCKED so concurrent dispatchers
+    // cannot select or double-send the same rows after Phase 1 commits (Audit #129 F8).
+    const pending = await this.prisma.withTenantContext(organizationId, async (tx) => {
+      if (typeof (tx as { $queryRaw?: unknown }).$queryRaw === 'function') {
+        const claimedIds = await tx.$queryRaw<Array<{ id: string }>>`
+          WITH claimed AS (
+            SELECT id
+            FROM bbt_core.notification_outbox
+            WHERE organization_id = ${organizationId}::uuid
+              AND status = 'PENDING'::bbt_core.notification_status
+              AND (claim_expires_at IS NULL OR claim_expires_at < NOW())
+            ORDER BY created_at ASC
+            LIMIT ${boundedLimit}
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE bbt_core.notification_outbox o
+          SET claim_expires_at = NOW() + INTERVAL '5 minutes'
+          FROM claimed
+          WHERE o.id = claimed.id
+          RETURNING o.id
+        `;
+        if (claimedIds.length === 0) return [];
+        return tx.notificationOutbox.findMany({
+          where: {
+            organizationId,
+            id: { in: claimedIds.map((r) => r.id) },
+            status: NotificationStatus.PENDING,
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+      }
+      return tx.notificationOutbox.findMany({
         where: {
           organizationId,
           status: NotificationStatus.PENDING,
@@ -352,49 +292,110 @@ export class SlaAndNotificationsService {
         orderBy: { createdAt: 'asc' },
         take: boundedLimit,
       });
+    });
 
-      let sent = 0;
-      let failed = 0;
+    if (pending.length === 0) {
+      return {
+        processed: 0,
+        sent: 0,
+        failed: 0,
+        deliveryMode: transporter ? 'smtp' : isTestEnv ? 'dry_run' : 'unconfigured',
+      };
+    }
 
-      for (const item of pending) {
-        try {
-          if (transporter) {
-            await transporter.sendMail({
-              from: process.env.EMAIL_FROM || 'noreply@bugbountytracker.local',
-              to: item.recipientEmail,
-              subject: `[BugBountyTracker] ${item.eventType}`,
-              text: item.payloadJson,
-            });
+    // Fail closed when SMTP is unconfigured outside tests: release lease and record lastError without burning retryCount.
+    if (!transporter && !isTestEnv) {
+      const unconfiguredError = 'SMTP delivery is not configured (EMAIL_HOST is unset).';
+      await this.prisma.withTenantContext(organizationId, async (tx) => {
+        await tx.notificationOutbox.updateMany({
+          where: {
+            organizationId,
+            id: { in: pending.map((item) => item.id) },
+            status: NotificationStatus.PENDING,
+          },
+          data: {
+            lastError: unconfiguredError,
+          },
+        });
+        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+          for (const item of pending) {
+            await tx.$executeRaw`
+              UPDATE bbt_core.notification_outbox
+              SET claim_expires_at = NULL
+              WHERE id = ${item.id}::uuid AND organization_id = ${organizationId}::uuid
+            `;
           }
-          await tx.notificationOutbox.update({
-            where: { id: item.id },
+        }
+      });
+      return {
+        processed: pending.length,
+        sent: 0,
+        failed: pending.length,
+        deliveryMode: 'unconfigured',
+      };
+    }
+
+    // Phase 2: Perform SMTP delivery OUTSIDE any database transaction.
+    const outcomes: Array<{ id: string; ok: boolean; retryCount: number; error: string | null }> = [];
+    for (const item of pending) {
+      try {
+        if (transporter) {
+          await transporter.sendMail({
+            from: process.env.EMAIL_FROM || 'noreply@bugbountytracker.local',
+            to: item.recipientEmail,
+            subject: `[BugBountyTracker] ${item.eventType}`,
+            text: item.payloadJson,
+          });
+        }
+        outcomes.push({ id: item.id, ok: true, retryCount: item.retryCount, error: null });
+      } catch (err) {
+        const message = err instanceof Error ? err.message.slice(0, 500) : 'SMTP dispatch error';
+        outcomes.push({ id: item.id, ok: false, retryCount: item.retryCount, error: message });
+      }
+    }
+
+    // Phase 3: Short RLS write transaction with status=PENDING CAS guard and lease release.
+    let sent = 0;
+    let failed = 0;
+    await this.prisma.withTenantContext(organizationId, async (tx) => {
+      for (const outcome of outcomes) {
+        if (outcome.ok) {
+          const res = await tx.notificationOutbox.updateMany({
+            where: { id: outcome.id, organizationId, status: NotificationStatus.PENDING },
             data: {
               status: NotificationStatus.SENT,
               sentAt: new Date(),
               lastError: null,
             },
           });
-          sent += 1;
-        } catch (err) {
-          const message = err instanceof Error ? err.message.slice(0, 500) : 'SMTP dispatch error';
-          await tx.notificationOutbox.update({
-            where: { id: item.id },
+          if (res.count === 1) sent += 1;
+        } else {
+          const nextRetry = outcome.retryCount + 1;
+          const res = await tx.notificationOutbox.updateMany({
+            where: { id: outcome.id, organizationId, status: NotificationStatus.PENDING },
             data: {
-              status: item.retryCount + 1 >= 5 ? NotificationStatus.FAILED : NotificationStatus.PENDING,
-              retryCount: item.retryCount + 1,
-              lastError: message,
+              status: nextRetry >= 5 ? NotificationStatus.FAILED : NotificationStatus.PENDING,
+              retryCount: nextRetry,
+              lastError: outcome.error,
             },
           });
-          failed += 1;
+          if (res.count === 1) failed += 1;
+        }
+        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+          await tx.$executeRaw`
+            UPDATE bbt_core.notification_outbox
+            SET claim_expires_at = NULL
+            WHERE id = ${outcome.id}::uuid AND organization_id = ${organizationId}::uuid
+          `;
         }
       }
-
-      return {
-        processed: pending.length,
-        sent,
-        failed,
-        deliveryMode: transporter ? 'smtp' : 'dry_run',
-      };
     });
+
+    return {
+      processed: pending.length,
+      sent,
+      failed,
+      deliveryMode: transporter ? 'smtp' : 'dry_run',
+    };
   }
 }

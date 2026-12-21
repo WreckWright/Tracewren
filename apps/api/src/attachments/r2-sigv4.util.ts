@@ -215,12 +215,15 @@ export async function verifyR2ObjectUploaded(params: {
     );
   }
   const contentLengthHeader = res.headers.get('content-length');
-  if (contentLengthHeader !== null) {
-    const actualBytes = Number(contentLengthHeader);
-    if (!Number.isFinite(actualBytes) || actualBytes !== params.expectedBytes) {
-      throw new ServiceUnavailableException(
-        `R2 object size mismatch: expected ${params.expectedBytes} bytes, found ${contentLengthHeader}.`,
-      );
-    }
+  if (contentLengthHeader === null || contentLengthHeader.trim() === '') {
+    throw new ServiceUnavailableException(
+      'R2 object verification failed: HEAD response omitted Content-Length header (fail-closed).',
+    );
+  }
+  const actualBytes = Number(contentLengthHeader);
+  if (!Number.isFinite(actualBytes) || actualBytes !== params.expectedBytes) {
+    throw new ServiceUnavailableException(
+      `R2 object size mismatch: expected ${params.expectedBytes} bytes, found ${contentLengthHeader}.`,
+    );
   }
 }

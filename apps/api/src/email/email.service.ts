@@ -176,24 +176,20 @@ export class EmailService {
       ? `[BugBountyTrack] You have been added to "${dto.programName}" as ${dto.role}`
       : `[BugBountyTrack] You have been invited to join "${dto.programName}" as ${dto.role}`;
 
-    // 3. Persist ProgramInvitation record inside tenant RLS context
+    // 3. Persist ProgramInvitation record inside tenant RLS context (fail closed on DB errors — BYP-018)
     if (orgId && programId && this.prisma.programInvitation) {
-      try {
-        await this.runWithTenant(orgId, (tx) =>
-          tx.programInvitation.create({
-            data: {
-              organizationId: orgId,
-              programId,
-              tokenHash,
-              inviteeEmail: normalizedEmail,
-              expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-              acceptedAt: directAccepted ? new Date() : null,
-            },
-          }),
-        );
-      } catch (err: unknown) {
-        this.logger.warn(`Could not save ProgramInvitation: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      await this.runWithTenant(orgId, (tx) =>
+        tx.programInvitation.create({
+          data: {
+            organizationId: orgId,
+            programId,
+            tokenHash,
+            inviteeEmail: normalizedEmail,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            acceptedAt: directAccepted ? new Date() : null,
+          },
+        }),
+      );
     }
 
     // 4. Attempt real SMTP delivery via EJS template if credentials exist in environment
@@ -244,23 +240,19 @@ export class EmailService {
     };
 
     if (orgId && this.prisma.notificationOutbox) {
-      try {
-        await this.runWithTenant(orgId, (tx) =>
-          tx.notificationOutbox.create({
-            data: {
-              id: outboxId,
-              organizationId: orgId,
-              eventType: 'PROGRAM_INVITATION',
-              recipientEmail: dto.email,
-              payloadJson: JSON.stringify(payload),
-              status: outboxStatus,
-              sentAt: smtpSent ? new Date() : null,
-            },
-          }),
-        );
-      } catch (err: unknown) {
-        this.logger.warn(`Could not persist to DB NotificationOutbox: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      await this.runWithTenant(orgId, (tx) =>
+        tx.notificationOutbox.create({
+          data: {
+            id: outboxId,
+            organizationId: orgId,
+            eventType: 'PROGRAM_INVITATION',
+            recipientEmail: dto.email,
+            payloadJson: JSON.stringify(payload),
+            status: outboxStatus,
+            sentAt: smtpSent ? new Date() : null,
+          },
+        }),
+      );
     }
 
     // Outbox is persisted strictly in PostgreSQL NotificationOutbox (no in-memory fallback)

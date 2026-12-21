@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
 export class MarkDuplicateReportDto {
   @IsUUID()
@@ -8,11 +8,6 @@ export class MarkDuplicateReportDto {
   @IsString()
   @MaxLength(65_536)
   rejectionReasonCiphertext?: string;
-}
-
-export class ToggleCapacityPauseDto {
-  @IsBoolean()
-  paused!: boolean;
 }
 
 export class DispatchOutboxDto {

@@ -14,6 +14,7 @@ import * as openpgp from 'openpgp';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module.js';
 import { PgThrottlerStorage } from '../../src/database/pg-throttler.storage.js';
+import { generateTotpCode } from '../../src/auth/totp.util.js';
 import { parseOpenPgpV6EncryptedMessage } from '../../src/crypto/openpgp-envelope.helper.js';
 import { signCronRequest } from '../../src/cron/cron-auth.js';
 
@@ -305,6 +306,17 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(listedAtts.body).toHaveLength(1);
     expect(listedAtts.body[0].downloadUrl).toContain('X-Amz-Signature=');
 
+    // BYP-018: Unauthenticated public program directory under bbt_app_runtime FORCE RLS
+    const publicList = await request(app.getHttpServer()).get('/api/v1/public/programs');
+    expect(publicList.status).toBe(200);
+    expect(Array.isArray(publicList.body)).toBe(true);
+    expect(publicList.body.some((p: any) => p.slug === 'runtime-core')).toBe(true);
+
+    const publicBySlug = await request(app.getHttpServer()).get('/api/v1/public/programs/runtime-core');
+    expect(publicBySlug.status).toBe(200);
+    expect(publicBySlug.body.slug).toBe('runtime-core');
+    expect(publicBySlug.body.organization?.slug).toBe('runtime-a');
+
     // BYP-018: Invitation send & outbox read under bbt_app_runtime FORCE RLS
     const inviteRes = await request(app.getHttpServer())
       .post('/api/v1/invitations/send')
@@ -568,6 +580,7 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
         organizationId: ORG_A,
         programId,
         displayId: 'BBT-SLA-2',
+        hunterId: USER_A,
         state: 'TRIAGING',
         operationalLabel: 'CONFIGURATION_INTEGRITY',
         assetScope: 'api.runtime-a.test',
@@ -648,23 +661,13 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(dupRes.body.report.duplicateOfReportId).toBe(repPrimary.id);
     expect(dupRes.body.notificationOutbox.eventType).toBe('REPORT_DUPLICATE');
 
-    // --- FR-5.5: Capacity pause & resume deadline shift ---
-    const pauseRes = await request(app.getHttpServer())
+    // Manual capacity-pause endpoint is removed (FR-8.4 quota SAVEPOINT + cron resume only)
+    await request(app.getHttpServer())
       .post(`/api/v1/reports/${repPrimary.id}/capacity-pause`)
       .set('Authorization', `Bearer ${token}`)
       .set('x-organization-id', ORG_A)
       .send({ paused: true })
-      .expect(200);
-    expect(pauseRes.body.capacityDeadlinePaused).toBe(true);
-
-    const resumeRes = await request(app.getHttpServer())
-      .post(`/api/v1/reports/${repPrimary.id}/capacity-pause`)
-      .set('Authorization', `Bearer ${token}`)
-      .set('x-organization-id', ORG_A)
-      .send({ paused: false })
-      .expect(200);
-    expect(resumeRes.body.capacityDeadlinePaused).toBe(false);
-    expect(resumeRes.body.shiftedMs).toBeGreaterThanOrEqual(0);
+      .expect(404);
 
     // --- FR-7.5: Scheduled SLA timeout sweeps (NEED_MORE_INFO & RETEST_PENDING) ---
     const pastDue = new Date(Date.now() - 60_000);
@@ -732,5 +735,78 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       .send({ limit: 50 })
       .expect(200);
     expect(dispatchRes.body).toMatchObject({ processed: 0, sent: 0, failed: 0 });
+  });
+
+  it('BYP-005: completes Step-2 TOTP enrollment (monotonic counter, no re-enrollment) and Step-7 onboarding without re-sending expired Step-2 code under bbt_app_runtime', async () => {
+    const onboardingOrgId = '00000000-0000-4000-8000-0000000000d5';
+    const onboardingUserId = '00000000-0000-4000-8000-0000000000d6';
+    await superDb.organization.create({
+      data: { id: onboardingOrgId, name: 'BYP005 Org', slug: 'byp005-org' },
+    });
+    await superDb.user.create({
+      data: {
+        id: onboardingUserId,
+        email: 'byp005-owner@tenant.test',
+        passwordHash: await argon2.hash(PASSWORD, { type: argon2.argon2id }),
+        mfaEnabled: false,
+      },
+    });
+    await superDb.userMembership.create({
+      data: {
+        userId: onboardingUserId,
+        organizationId: onboardingOrgId,
+        role: 'ORG_OWNER',
+        status: 'ACTIVE',
+      },
+    });
+
+    const loginRes = await request(app.getHttpServer())
+      .post('/api/auth/login')
+      .set('X-Forwarded-For', '198.51.100.209')
+      .send({ email: 'byp005-owner@tenant.test', password: PASSWORD })
+      .expect(200);
+    const token = loginRes.body.token as string;
+
+    // Step 2: Enroll TOTP immediately during onboarding
+    const totpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    const totpCode = generateTotpCode(totpSecret);
+    const enrollRes = await request(app.getHttpServer())
+      .post('/api/auth/enroll-totp')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ totpSecret, totpCode })
+      .expect(200);
+    expect(enrollRes.body).toMatchObject({ enrolled: true, mfaEnabled: true });
+
+    // Replaying Step-2 enrollment once mfaEnabled is true must fail (409)
+    await request(app.getHttpServer())
+      .post('/api/auth/enroll-totp')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ totpSecret, totpCode })
+      .expect(409);
+
+    // Step 7: Complete onboarding WITHOUT re-sending the stale Step-2 TOTP code (simulating >90s elapsed across Steps 3-6)
+    const recoveryKp = await openpgp.generateKey({
+      type: 'curve25519',
+      userIDs: [{ name: 'BYP005 Recovery', email: 'byp005-owner@tenant.test' }],
+      config: { v6Keys: true },
+    });
+    const completeRes = await request(app.getHttpServer())
+      .post('/api/auth/complete-onboarding')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        organizationId: onboardingOrgId,
+        programName: 'BYP005 Core Program',
+        programSlug: 'byp005-core',
+        recoveryPublicKey: recoveryKp.publicKey,
+        policyMarkdown: '# Safe Harbor\nScope: byp005.test',
+      })
+      .expect(200);
+    expect(completeRes.body.success).toBe(true);
+
+    const persistedOrg = await superDb.organization.findUniqueOrThrow({ where: { id: onboardingOrgId } });
+    expect(persistedOrg.onboardingCompletedAt).not.toBeNull();
+    const persistedUser = await superDb.user.findUniqueOrThrow({ where: { id: onboardingUserId } });
+    expect(persistedUser.mfaEnabled).toBe(true);
+    expect(persistedUser.lastTotpCounter).not.toBeNull();
   });
 });

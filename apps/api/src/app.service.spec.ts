@@ -111,8 +111,7 @@ describe('AppService (complete line coverage)', () => {
     });
 
     it('delegates getPublicPrograms and getPublicProgramBySlug', async () => {
-      prisma.program.findMany.mockResolvedValueOnce([]);
-      prisma.program.findFirst.mockResolvedValueOnce(null);
+      prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
       expect(await service.getPublicPrograms()).toEqual([]);
       expect(await service.getPublicProgramBySlug('nonexistent')).toBeNull();
     });

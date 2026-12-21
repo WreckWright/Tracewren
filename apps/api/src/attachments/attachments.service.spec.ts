@@ -100,6 +100,7 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '2048' } }));
 
     prisma.uploadReservation.findFirst.mockResolvedValueOnce({
@@ -117,6 +118,23 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
         encryptedFileKeyPacket: validKeyPacket,
       }),
     ).rejects.toThrow(ServiceUnavailableException);
+
+    // HEAD 200 omitting Content-Length must fail closed
+    prisma.uploadReservation.findFirst.mockResolvedValueOnce({
+      id: reservationId,
+      r2ObjectKey: reserved.r2ObjectKey,
+      exactCiphertextBytes: BigInt(2048),
+      ciphertextSha256: 'a'.repeat(64),
+      status: UploadReservationStatus.RESERVED,
+      expiresAt: new Date(Date.now() + 600_000),
+    });
+    await expect(
+      service.commitAttachment(orgId, reportId, userId, 'ORG_OWNER', {
+        reservationId,
+        originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nNAME\n-----END PGP MESSAGE-----',
+        encryptedFileKeyPacket: validKeyPacket,
+      }),
+    ).rejects.toThrow(/Content-Length/);
 
     // Commit succeeds once R2 HEAD confirms 200 OK with exact Content-Length
     prisma.uploadReservation.findFirst.mockResolvedValueOnce({
@@ -160,11 +178,11 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
       }),
     ).rejects.toThrow(ConflictException);
 
-    // List attachments: ORG_OWNER gets presigned downloadUrl; ORG_READONLY gets null
-    const mockReportWithAtt = {
+    // List attachments: unbound ORG_OWNER/ORG_ADMIN get 403 (FR-1.2b); bound recipient and submitter get presigned downloadUrl; ORG_READONLY gets null
+    const mockReportUnbound = {
       id: reportId,
       hunterId: null,
-      recipients: [{ id: 'binding-1' }],
+      recipients: [],
       attachments: [
         {
           id: 'att-1',
@@ -178,22 +196,23 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
         },
       ],
     };
-    prisma.report.findFirst.mockResolvedValueOnce(mockReportWithAtt);
+    for (const role of ['ORG_OWNER', 'ORG_ADMIN']) {
+      prisma.report.findFirst.mockResolvedValueOnce({ ...mockReportUnbound, recipients: [] });
+      await expect(service.listAttachments(orgId, reportId, userId, role)).rejects.toThrow(ForbiddenException);
+    }
+
+    const mockReportBound = { ...mockReportUnbound, recipients: [{ id: 'rec-1' }] };
+    prisma.report.findFirst.mockResolvedValueOnce(mockReportBound);
     const ownerList = await service.listAttachments(orgId, reportId, userId, 'ORG_OWNER');
     expect(ownerList[0].downloadUrl).toContain('X-Amz-Signature=');
 
-    prisma.report.findFirst.mockResolvedValueOnce(mockReportWithAtt);
+    prisma.report.findFirst.mockResolvedValueOnce(mockReportUnbound);
     const readonlyList = await service.listAttachments(orgId, reportId, userId, 'ORG_READONLY');
     expect(readonlyList[0].downloadUrl).toBeNull();
     expect(readonlyList[0].originalFilenameCiphertext).toBeNull();
 
-    // An owner or admin without a binding gets no download URL or key: 403 (recovery path instead).
-    for (const role of ['ORG_OWNER', 'ORG_ADMIN']) {
-      prisma.report.findFirst.mockResolvedValueOnce({ ...mockReportWithAtt, recipients: [] });
-      await expect(service.listAttachments(orgId, reportId, userId, role)).rejects.toThrow(ForbiddenException);
-    }
     // The submitting researcher is allowed without a binding.
-    prisma.report.findFirst.mockResolvedValueOnce({ ...mockReportWithAtt, hunterId: userId, recipients: [] });
+    prisma.report.findFirst.mockResolvedValueOnce({ ...mockReportUnbound, hunterId: userId, recipients: [] });
     expect((await service.listAttachments(orgId, reportId, userId, 'ORG_DEFENDER'))[0].downloadUrl).toContain('X-Amz-Signature=');
   });
 

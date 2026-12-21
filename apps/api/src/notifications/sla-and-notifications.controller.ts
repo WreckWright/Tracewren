@@ -19,7 +19,6 @@ import { SlaAndNotificationsService } from './sla-and-notifications.service.js';
 import {
   DispatchOutboxDto,
   MarkDuplicateReportDto,
-  ToggleCapacityPauseDto,
 } from './dto/sla-and-notifications.dto.js';
 
 @Controller('v1')
@@ -38,19 +37,6 @@ export class SlaAndNotificationsController {
   ) {
     const role = (req as { activeMembership?: { role?: MembershipRole } }).activeMembership?.role;
     return this.slaAndNotifications.markReportDuplicate(orgId, reportId, userId, role, dto);
-  }
-
-  @Post('reports/:id/capacity-pause')
-  @HttpCode(HttpStatus.OK)
-  toggleCapacityPause(
-    @Param('id', new ParseUUIDPipe()) reportId: string,
-    @CurrentOrganization('id') orgId: string,
-    @CurrentUser('id') userId: string,
-    @Req() req: Request,
-    @Body() dto: ToggleCapacityPauseDto,
-  ) {
-    const role = (req as { activeMembership?: { role?: MembershipRole } }).activeMembership?.role;
-    return this.slaAndNotifications.toggleCapacityPause(orgId, reportId, userId, role, dto.paused);
   }
 
   @Post('notifications/dispatch')

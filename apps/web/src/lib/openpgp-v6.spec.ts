@@ -2,7 +2,9 @@
 import { describe, it, expect } from "vitest";
 import * as openpgp from "openpgp";
 import {
+  computeUtf8Sha256Hex,
   createGuestRecoveryPackage,
+  decryptAndVerifyConfigSnapshot,
   decryptArmoredOpenPgpText,
   decryptBinaryAttachment,
   decryptGuestCredentialsArmored,
@@ -189,6 +191,30 @@ describe("Browser RFC 9580 OpenPGP v6 Pipeline (FR-3.1, FR-3.2, FR-3.6, FR-1.6c)
           passphrase: "rotated-passphrase-1234",
         }),
       ).rejects.toThrow(/SHA-256/i);
+
+      // FR-6.3 read-side configHash verification: decrypts and checks sha256(plaintext) === configHash
+      const cfgPlaintext = "server { listen 443 ssl; ssl_protocols TLSv1.3; }";
+      const cfgHash = await computeUtf8Sha256Hex(cfgPlaintext);
+      const cfgEnc = await encryptForRecipients({
+        plaintext: cfgPlaintext,
+        recipientPublicKeysArmored: [kp2.publicKeyArmored],
+      });
+      const verifiedCfg = await decryptAndVerifyConfigSnapshot({
+        armoredCiphertext: cfgEnc.armored,
+        expectedConfigHash: cfgHash,
+        privateKeyArmored: kp2.privateKeyArmored,
+        passphrase: "rotated-passphrase-1234",
+      });
+      expect(verifiedCfg.plaintext).toBe(cfgPlaintext);
+      expect(verifiedCfg.verifiedSha256).toBe(cfgHash);
+      await expect(
+        decryptAndVerifyConfigSnapshot({
+          armoredCiphertext: cfgEnc.armored,
+          expectedConfigHash: "0".repeat(64),
+          privateKeyArmored: kp2.privateKeyArmored,
+          passphrase: "rotated-passphrase-1234",
+        }),
+      ).rejects.toThrow(/FR-6\.3/);
     },
     // Several 64 MiB Argon2id derivations: ~10s alone, past 30s when the API and web suites share the CPU.
     90_000,
