@@ -90,4 +90,55 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
     npx vitest run -c vitest.config.e2e.ts test/live-pg/accounts.e2e-spec.ts
 fi
 
+step "Audit #151 F1: verify non-superuser Neon future SECURITY DEFINER grant -> transfer -> revoke pattern"
+NEON_PW="$(openssl rand -hex 16)"
+"${PSQL[@]}" -c "CREATE ROLE bbt_neon_owner LOGIN PASSWORD '${NEON_PW}' NOSUPERUSER CREATEDB CREATEROLE NOBYPASSRLS;"
+"${PSQL[@]}" -c "GRANT bbt_fn_owner TO bbt_neon_owner;"
+"${PSQL[@]}" -c "CREATE DATABASE bbt_neon_future OWNER bbt_neon_owner;"
+docker exec -i -e PGPASSWORD="$NEON_PW" "$NAME" psql -v ON_ERROR_STOP=1 -q -h 127.0.0.1 -U bbt_neon_owner -d bbt_neon_future <<'SQL'
+CREATE SCHEMA bbt_core AUTHORIZATION bbt_neon_owner;
+REVOKE CREATE ON SCHEMA bbt_core FROM PUBLIC, bbt_app_runtime, bbt_fn_owner;
+GRANT USAGE ON SCHEMA bbt_core TO bbt_app_runtime, bbt_fn_owner;
+
+CREATE OR REPLACE FUNCTION bbt_core.fn_future_probe() RETURNS INTEGER
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, bbt_core, pg_temp
+AS 'SELECT 1';
+
+-- 1. Without temporary GRANT CREATE, non-superuser ALTER FUNCTION ... OWNER TO bbt_fn_owner must fail (42501).
+DO $$
+BEGIN
+  BEGIN
+    ALTER FUNCTION bbt_core.fn_future_probe() OWNER TO bbt_fn_owner;
+    RAISE EXCEPTION 'Expected 42501 when bbt_fn_owner lacks CREATE on bbt_core';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END
+$$;
+
+-- 2. With the documented grant -> transfer -> revoke bracket, ownership transfer succeeds and CREATE stays revoked.
+GRANT CREATE ON SCHEMA bbt_core TO bbt_fn_owner;
+ALTER FUNCTION bbt_core.fn_future_probe() OWNER TO bbt_fn_owner;
+REVOKE CREATE ON SCHEMA bbt_core FROM bbt_fn_owner;
+
+DO $$
+DECLARE
+  fn_owner TEXT;
+BEGIN
+  SELECT pg_get_userbyid(proowner) INTO fn_owner
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'bbt_core' AND p.proname = 'fn_future_probe';
+
+  IF fn_owner <> 'bbt_fn_owner' THEN
+    RAISE EXCEPTION 'Expected fn_future_probe owner bbt_fn_owner, got %', fn_owner;
+  END IF;
+  IF has_schema_privilege('bbt_fn_owner', 'bbt_core', 'CREATE') THEN
+    RAISE EXCEPTION 'bbt_fn_owner must not retain CREATE on bbt_core after revoke';
+  END IF;
+END
+$$;
+SQL
+echo "PASS: non-superuser future definer grant -> transfer -> revoke pattern verified"
+
 step "ALL LIVE CHECKS PASSED"
