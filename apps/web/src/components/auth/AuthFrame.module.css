@@ -144,13 +144,6 @@
   text-underline-offset: 2px;
 }
 
-.form :global(.mantine-SegmentedControl-label) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-}
-
 .form :global(.mantine-InputWrapper-label) {
   font-size: 0.8125rem;
   font-weight: 600;

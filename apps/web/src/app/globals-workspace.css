@@ -557,6 +557,14 @@
 .mantine-SegmentedControl-control {
   min-height: 44px;
 }
+/* The segment label (and the active indicator Mantine sizes from it) fills the 44px control,
+   so the selected segment has no empty strip beneath it. */
+.mantine-SegmentedControl-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+}
 .mantine-ActionIcon-root {
   min-width: 44px;
   min-height: 44px;
