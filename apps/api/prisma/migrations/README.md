@@ -30,7 +30,7 @@ This pattern is verified automatically by `apps/api/test/live-pg/run-live-pg.sh`
 ## Managed PostgreSQL (Neon) Runtime Role Note
 
 - Run `prisma migrate deploy` using `DIRECT_DATABASE_URL` (the migration owner role).
-- Configure the application's runtime `DATABASE_URL` to connect as a dedicated **non-superuser login role** that is a member of `bbt_app_runtime` (not the schema/migration owner), so `FORCE ROW LEVEL SECURITY` applies to every runtime query (note: omit `NOSUPERUSER`/`NOBYPASSRLS` on Neon since `CREATEROLE` defaults both to false and rejects explicit superuser-only flags):
+- Configure the application's runtime `DATABASE_URL` to connect as a dedicated **non-superuser login role** that is a member of `bbt_app_runtime` (not the schema/migration owner), so `FORCE ROW LEVEL SECURITY` applies to every runtime query:
   ```sql
-  CREATE ROLE bbt_runtime_login LOGIN PASSWORD '<strong-password>' NOCREATEDB NOCREATEROLE IN ROLE bbt_app_runtime;
+  CREATE ROLE bbt_runtime_login LOGIN PASSWORD '<strong-password>' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS IN ROLE bbt_app_runtime;
   ```
