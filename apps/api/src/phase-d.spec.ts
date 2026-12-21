@@ -180,8 +180,14 @@ describe('Phase D — Guest Intake (BYP-003 / UC-01 / FR-1.6) & Onboarding Recov
         findUnique: vi.fn().mockResolvedValue({ userId: MEMBER_ID, expiresAt: new Date(Date.now() + 60_000) }),
       },
       userMembership: { findFirst: vi.fn().mockResolvedValue({ userId: MEMBER_ID }) },
+      // The signed-in researcher's own registered key (the fixture payload is encrypted to it).
+      userKey: { findFirst: vi.fn().mockResolvedValue({ id: 'key-member', publicKeyArmor: guestPub }) },
     });
+    const { guestPublicKey: _guestKey, ...signedInDto } = baseDto;
     await expect(new ReportsService(memberPrisma, new CvssService({} as any), auditStub).submitReport(baseDto, memberToken)).rejects.toThrow(
+      /CONFLICT_OF_INTEREST/i,
+    );
+    await expect(new ReportsService(memberPrisma, new CvssService({} as any), auditStub).submitReport(signedInDto as any, memberToken)).rejects.toThrow(
       /CONFLICT_OF_INTEREST/i,
     );
 

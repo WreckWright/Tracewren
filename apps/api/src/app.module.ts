@@ -14,6 +14,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { CvssModule } from './cvss/cvss.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { EmailModule } from './email/email.module.js';
+import { AccountModule } from './account/account.module.js';
 import { KeysModule } from './keys/keys.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
@@ -43,6 +44,7 @@ import { TenantScopeGuard } from './tenant-scope.guard.js';
     CvssModule,
     ReportsModule,
     EmailModule,
+    AccountModule,
     KeysModule,
     AttachmentsModule,
     QuotaModule,

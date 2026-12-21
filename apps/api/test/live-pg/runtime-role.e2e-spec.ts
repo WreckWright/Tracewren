@@ -446,7 +446,8 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
         .set('X-Forwarded-For', '198.51.100.210')
         .send({ organizationId: ORG_A, programId: prog.id, turnstileToken: 'valid-turnstile-token' });
       expect(sessRes.status).toBe(201);
-      const sessionToken = sessRes.body.submissionSessionToken as string;
+      const sessionToken = sessRes.body.sessionToken as string;
+      expect(sessionToken).toMatch(/^[0-9a-f]{64}$/);
 
       // 3. Plaintext (non-OpenPGP) payload rejected with 400
       const plainRes = await request(app.getHttpServer())

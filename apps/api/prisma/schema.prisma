@@ -246,6 +246,7 @@ model User {
 
   memberships              UserMembership[]
   sessions                 Session[]
+  passwordResetTokens      PasswordResetToken[]
   keys                     UserKey[]
   assignedPrograms         ProgramDefender[]
   assignedReports          Report[]                        @relation("AssignedReports")
@@ -271,7 +272,8 @@ model UserKey {
   createdAt                 DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   revokedAt                 DateTime? @map("revoked_at") @db.Timestamptz(3)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submittedReports Report[] @relation("SubmitterKey")
 
   @@index([userId])
   @@map("user_keys")
@@ -292,6 +294,22 @@ model Session {
 
   @@index([userId])
   @@map("sessions")
+  @@schema("bbt_core")
+}
+
+/// FR-1.3b / SCR-09: single-use password reset links. Only the SHA-256 of the emailed token is stored.
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
   @@schema("bbt_core")
 }
 
@@ -473,7 +491,8 @@ model Report {
   hunterId           String? @map("hunter_id") @db.Uuid
   guestActorId       String? @unique @map("guest_actor_id") @db.Uuid // Durable anonymous UUIDv4
   guestTokenHash     String? @unique @map("guest_token_hash") // SHA-256 of access_token
-  guestPublicKey     String? @map("guest_public_key") // Ephemeral Curve25519 public key
+  guestPublicKey     String? @map("guest_public_key") // Researcher key for Class B: the guest's ephemeral key, or a registered hunter's key snapshot (DEC-032)
+  submitterKeyId     String? @map("submitter_key_id") @db.Uuid
   guestRecoveryHash  String? @map("guest_recovery_hash") // SHA-256 of recovery package
   assignedDefenderId String? @map("assigned_defender_id") @db.Uuid
 
@@ -521,6 +540,7 @@ model Report {
   organization             Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   program                  Program                         @relation(fields: [programId], references: [id], onDelete: Restrict)
   hunter                   User?                           @relation("SubmittedReports", fields: [hunterId], references: [id], onDelete: SetNull)
+  submitterKey             UserKey?                        @relation("SubmitterKey", fields: [submitterKeyId], references: [id], onDelete: SetNull)
   assignedDefender         User?                           @relation("AssignedReports", fields: [assignedDefenderId], references: [id], onDelete: SetNull)
   duplicateOf              Report?                         @relation("Duplicates", fields: [duplicateOfReportId], references: [id], onDelete: SetNull)
   duplicateReports         Report[]                        @relation("Duplicates")

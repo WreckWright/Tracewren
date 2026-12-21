@@ -133,6 +133,8 @@ export class ReportsService {
 
     const isGuest = !resolvedHunterId;
     let guestKeyFingerprints: string[] = [];
+    // FR-3.3a: a registered researcher's own key is resolved and checked inside the transaction, after CoI.
+    let submitterKey: { id: string; publicKeyArmor: string } | null = null;
     if (isGuest) {
       if (!dto.guestPublicKey?.trim()) {
         throw new BadRequestException('Guest submissions require an ephemeral RFC 9580 OpenPGP v6 public key.');
@@ -207,6 +209,28 @@ export class ReportsService {
           throw new ForbiddenException(
             'CONFLICT_OF_INTEREST: Active organization members cannot submit vulnerability reports to their own organization.',
           );
+        }
+      }
+      // A registered researcher's submission must be encrypted to their own active key; it becomes the
+      // report's researcher key for every later Class B write (DEC-032).
+      if (!isGuest) {
+        if (dto.guestPublicKey?.trim()) {
+          throw new BadRequestException('Signed-in researchers submit with their registered key, not a guest key.');
+        }
+        submitterKey = await tx.userKey.findFirst({
+          where: { userId: resolvedHunterId!, isActive: true },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, publicKeyArmor: true },
+        });
+        if (!submitterKey) {
+          throw new BadRequestException('Add an encryption key in Settings before submitting as a signed-in researcher.');
+        }
+        const submitterFps = extractOpenPgpV6KeyFingerprintsFromArmor(submitterKey.publicKeyArmor).allFingerprints;
+        if (
+          !submitterFps.some((fp) => titleEnvelope.recipientFingerprints.includes(fp)) ||
+          !submitterFps.some((fp) => payloadEnvelope.recipientFingerprints.includes(fp))
+        ) {
+          throw new BadRequestException('Encrypted report payloads must include your registered public key as a v6 PKESK recipient.');
         }
       }
 
@@ -298,7 +322,8 @@ export class ReportsService {
           hunterId: resolvedHunterId,
           guestActorId,
           guestTokenHash,
-          guestPublicKey: isGuest ? dto.guestPublicKey : null,
+          guestPublicKey: isGuest ? dto.guestPublicKey : submitterKey!.publicKeyArmor,
+          submitterKeyId: submitterKey?.id ?? null,
           state: ReportState.NEW,
           operationalLabel: dto.operationalLabel,
           assetScope: dto.assetScope,
