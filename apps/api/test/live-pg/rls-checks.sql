@@ -102,4 +102,27 @@ BEGIN
 END
 $chk$;
 
+
+-- 8. Public directory least privilege (audit #140 N2): the runtime role may call only
+--    fn_public_program_directory; the unused count-returning definers are not executable.
+DO $chk$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM bbt_core.fn_public_program_directory(NULL);
+  RAISE NOTICE 'PASS 8a: runtime role can execute fn_public_program_directory (% rows)', n;
+  BEGIN
+    PERFORM * FROM bbt_core.fn_list_public_programs();
+    RAISE EXCEPTION 'FAIL: runtime role could execute fn_list_public_programs';
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'PASS 8b: fn_list_public_programs EXECUTE denied (42501)';
+  END;
+  BEGIN
+    PERFORM * FROM bbt_core.fn_get_public_program_by_slug('runtime-a');
+    RAISE EXCEPTION 'FAIL: runtime role could execute fn_get_public_program_by_slug';
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'PASS 8c: fn_get_public_program_by_slug EXECUTE denied (42501)';
+  END;
+END
+$chk$;
+
 RESET ROLE;

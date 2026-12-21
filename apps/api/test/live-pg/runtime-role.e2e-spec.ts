@@ -15,7 +15,6 @@ import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../../src/app.module.js';
 import { PrismaService } from '../../src/database/prisma.service.js';
 import { PgThrottlerStorage } from '../../src/database/pg-throttler.storage.js';
-import { generateTotpCode } from '../../src/auth/totp.util.js';
 import { parseOpenPgpV6EncryptedMessage } from '../../src/crypto/openpgp-envelope.helper.js';
 import { signCronRequest } from '../../src/cron/cron-auth.js';
 
@@ -955,78 +954,5 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
       .send({ limit: 50 })
       .expect(200);
     expect(dispatchRes.body).toMatchObject({ processed: 0, sent: 0, failed: 0 });
-  });
-
-  it('BYP-005: completes Step-2 TOTP enrollment (monotonic counter, no re-enrollment) and Step-7 onboarding without re-sending expired Step-2 code under bbt_app_runtime', async () => {
-    const onboardingOrgId = '00000000-0000-4000-8000-0000000000d5';
-    const onboardingUserId = '00000000-0000-4000-8000-0000000000d6';
-    await superDb.organization.create({
-      data: { id: onboardingOrgId, name: 'BYP005 Org', slug: 'byp005-org' },
-    });
-    await superDb.user.create({
-      data: {
-        id: onboardingUserId,
-        email: 'byp005-owner@tenant.test',
-        passwordHash: await argon2.hash(PASSWORD, { type: argon2.argon2id }),
-        mfaEnabled: false,
-      },
-    });
-    await superDb.userMembership.create({
-      data: {
-        userId: onboardingUserId,
-        organizationId: onboardingOrgId,
-        role: 'ORG_OWNER',
-        status: 'ACTIVE',
-      },
-    });
-
-    const loginRes = await request(app.getHttpServer())
-      .post('/api/auth/login')
-      .set('X-Forwarded-For', '198.51.100.209')
-      .send({ email: 'byp005-owner@tenant.test', password: PASSWORD })
-      .expect(200);
-    const token = loginRes.body.token as string;
-
-    // Step 2: Enroll TOTP immediately during onboarding
-    const totpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
-    const totpCode = generateTotpCode(totpSecret);
-    const enrollRes = await request(app.getHttpServer())
-      .post('/api/auth/enroll-totp')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ totpSecret, totpCode })
-      .expect(200);
-    expect(enrollRes.body).toMatchObject({ enrolled: true, mfaEnabled: true });
-
-    // Replaying Step-2 enrollment once mfaEnabled is true must fail (409)
-    await request(app.getHttpServer())
-      .post('/api/auth/enroll-totp')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ totpSecret, totpCode })
-      .expect(409);
-
-    // Step 7: Complete onboarding WITHOUT re-sending the stale Step-2 TOTP code (simulating >90s elapsed across Steps 3-6)
-    const recoveryKp = await openpgp.generateKey({
-      type: 'curve25519',
-      userIDs: [{ name: 'BYP005 Recovery', email: 'byp005-owner@tenant.test' }],
-      config: { v6Keys: true },
-    });
-    const completeRes = await request(app.getHttpServer())
-      .post('/api/auth/complete-onboarding')
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        organizationId: onboardingOrgId,
-        programName: 'BYP005 Core Program',
-        programSlug: 'byp005-core',
-        recoveryPublicKey: recoveryKp.publicKey,
-        policyMarkdown: '# Safe Harbor\nScope: byp005.test',
-      })
-      .expect(200);
-    expect(completeRes.body.success).toBe(true);
-
-    const persistedOrg = await superDb.organization.findUniqueOrThrow({ where: { id: onboardingOrgId } });
-    expect(persistedOrg.onboardingCompletedAt).not.toBeNull();
-    const persistedUser = await superDb.user.findUniqueOrThrow({ where: { id: onboardingUserId } });
-    expect(persistedUser.mfaEnabled).toBe(true);
-    expect(persistedUser.lastTotpCounter).not.toBeNull();
   });
 });

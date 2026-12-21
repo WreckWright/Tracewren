@@ -61,6 +61,9 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "runtime-role app suite (Nest app connected as bbt_live_app, FORCE RLS active)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/runtime-role.e2e-spec.ts
+  step "onboarding suite (BYP-005: Step-2 TOTP enrollment and Step-7 completion as bbt_live_app)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/onboarding.e2e-spec.ts
   step "guest actions suite (GuestReportsService + AuditService as bbt_live_app)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/guest-actions.e2e-spec.ts
