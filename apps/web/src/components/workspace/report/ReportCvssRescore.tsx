@@ -105,7 +105,7 @@ export function ReportCvssRescore({ report, organizationId, onRescored }: Report
             </Alert>
           )}
           <Group>
-            <Button type="submit" size="sm" loading={busy} color="teal" styles={{ root: { minHeight: 44 } }}>
+            <Button type="submit" size="sm" loading={busy} color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }}>
               Save score
             </Button>
           </Group>

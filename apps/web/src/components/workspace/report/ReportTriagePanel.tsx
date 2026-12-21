@@ -30,7 +30,7 @@ export interface ReportTriagePanelProps {
   onTransitioned: (result: ReportTransitionResult) => void;
 }
 
-const TOUCH = { root: { minHeight: 44 } };
+const TOUCH = { root: { minHeight: "var(--target-min-height)" } };
 
 function tomorrowIso(): string {
   const d = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -127,7 +127,7 @@ export function ReportTriagePanel({ report, reports, organizationId, isOwner, on
     >
       <Group justify="space-between" align="center" wrap="wrap" gap="sm" mb={actions.length || done ? "sm" : 0}>
         <Group gap="sm" align="center">
-          <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: "0.06em" }}>
+          <Text size="xs" fw={700} c="dimmed" tt="uppercase" style={{ letterSpacing: "var(--tracking-label)" }}>
             Lifecycle
           </Text>
           <Badge variant="light" color="gray" radius="sm" data-testid="report-state">

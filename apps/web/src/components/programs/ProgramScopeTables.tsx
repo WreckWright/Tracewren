@@ -10,7 +10,7 @@ export interface ProgramScopeTablesProps {
 function ScopeTable({ caption, rows, empty }: { caption: string; rows: string[]; empty: string }) {
   return (
     <Box>
-      <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb="var(--space-1-5)" style={{ letterSpacing: "0.06em" }}>
+      <Text size="xs" fw={700} tt="uppercase" c="dimmed" mb="var(--space-1-5)" style={{ letterSpacing: "var(--tracking-label)" }}>
         {caption}
       </Text>
       {rows.length === 0 ? (

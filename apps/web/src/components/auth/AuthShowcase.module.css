@@ -35,7 +35,7 @@
   font-size: var(--type-showcase-title);
   line-height: 1.15;
   font-weight: 700;
-  letter-spacing: -0.025em;
+  letter-spacing: var(--tracking-heading);
   color: var(--sc-ink);
   text-wrap: balance;
 }
@@ -90,7 +90,7 @@
   font-size: var(--type-ui-lg);
   line-height: 1.35;
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
   color: var(--sc-card-ink);
 }
 

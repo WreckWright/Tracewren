@@ -107,9 +107,9 @@ export function GithubSettings({ organizationId, isOwner }: { organizationId: st
             />
             <StepUpCodeInput value={totp} onChange={setTotp} />
             <Group gap="xs">
-              <Button type="submit" size="sm" color="teal" styles={{ root: { minHeight: 44 } }} loading={busy}>Save connection</Button>
+              <Button type="submit" size="sm" color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }} loading={busy}>Save connection</Button>
               {stored?.hasToken && (
-                <Button type="button" size="sm" variant="subtle" color="red" styles={{ root: { minHeight: 44 } }} onClick={() => void run(false)} disabled={busy}>
+                <Button type="button" size="sm" variant="subtle" color="red" styles={{ root: { minHeight: "var(--target-min-height)" } }} onClick={() => void run(false)} disabled={busy}>
                   Disconnect
                 </Button>
               )}

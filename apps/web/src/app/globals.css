@@ -151,6 +151,13 @@
   /* Touch / Click Accessibility Invariant */
   --target-min-height: 44px;
 
+  /* Letter-spacing (tracking) scale */
+  --tracking-display: -0.03em;
+  --tracking-heading: -0.025em;
+  --tracking-snug: -0.01em;
+  --tracking-label: 0.06em;
+  --tracking-code: 0.2em;
+
   /* Spacing scale (4px grid with 2px half-steps; px so it does not shrink with Mantine's 15px root) */
   --space-px: 1px;
   --space-0-5: 2px;
@@ -841,7 +848,7 @@ svg.theme-toggle-icon-moon {
   transition: color 150ms ease, transform 150ms ease;
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--target-min-height);
   line-height: 1.5;
 }
 
@@ -914,7 +921,7 @@ svg.theme-toggle-icon-moon {
 .nav-link {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--target-min-height);
   padding: 0.5rem 0.85rem;
   border-radius: var(--radius-sm);
   font-size: 0.92rem;

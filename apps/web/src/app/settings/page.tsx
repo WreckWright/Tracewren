@@ -103,7 +103,7 @@ export default function SettingsPage() {
             <>
               <Group component="nav" aria-label="Settings sections" gap="xs" wrap="wrap">
                 {SECTIONS.map((s) => (
-                  <Button key={s.id} component="a" href={`#${s.id}`} size="xs" variant="default" styles={{ root: { minHeight: 44 } }}>
+                  <Button key={s.id} component="a" href={`#${s.id}`} size="xs" variant="default" styles={{ root: { minHeight: "var(--target-min-height)" } }}>
                     {s.label}
                   </Button>
                 ))}

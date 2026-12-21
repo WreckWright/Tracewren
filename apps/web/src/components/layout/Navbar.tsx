@@ -327,8 +327,8 @@ export function Navbar() {
                 onClick={toggle}
                 aria-label={opened ? "Close navigation menu" : "Open navigation menu"}
                 style={{
-                  width: 44,
-                  height: 44,
+                  width: "var(--target-min-height)",
+                  height: "var(--target-min-height)",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",

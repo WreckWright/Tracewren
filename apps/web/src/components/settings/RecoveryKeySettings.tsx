@@ -106,7 +106,7 @@ export function RecoveryKeySettings({ organizationId, isOwner, organizationName 
             <PasswordInput label="New recovery passphrase" description="At least 16 characters. Store it apart from the key file." value={passphrase} onChange={(e) => setPassphrase(e.currentTarget.value)} autoComplete="new-password" required />
             <PasswordInput label="Confirm passphrase" value={confirm} onChange={(e) => setConfirm(e.currentTarget.value)} autoComplete="new-password" required />
             <Group>
-              <Button type="submit" size="sm" color="teal" styles={{ root: { minHeight: 44 } }} loading={busy}>Generate, test and download</Button>
+              <Button type="submit" size="sm" color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }} loading={busy}>Generate, test and download</Button>
             </Group>
           </Stack>
         </form>
@@ -118,8 +118,8 @@ export function RecoveryKeySettings({ organizationId, isOwner, organizationName 
           </Text>
           <StepUpCodeInput value={totp} onChange={setTotp} />
           <Group gap="xs">
-            <Button size="sm" color="teal" styles={{ root: { minHeight: 44 } }} loading={busy} onClick={install}>Install on all programs</Button>
-            <Button size="sm" variant="subtle" color="gray" styles={{ root: { minHeight: 44 } }} onClick={() => setPending(null)} disabled={busy}>Discard</Button>
+            <Button size="sm" color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }} loading={busy} onClick={install}>Install on all programs</Button>
+            <Button size="sm" variant="subtle" color="gray" styles={{ root: { minHeight: "var(--target-min-height)" } }} onClick={() => setPending(null)} disabled={busy}>Discard</Button>
           </Group>
         </Stack>
       )}

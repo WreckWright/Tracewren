@@ -64,7 +64,7 @@ export function MembersSettings({ organizationId, canManage, onRewrapNeeded }: M
       )}
       {canManage && (
         <Group>
-          <Button size="sm" color="teal" styles={{ root: { minHeight: 44 } }} onClick={() => setInviteOpen(true)} disabled={programs.length === 0}>
+          <Button size="sm" color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }} onClick={() => setInviteOpen(true)} disabled={programs.length === 0}>
             Invite member
           </Button>
           {programs.length === 0 && <Text size="sm" c="dimmed">Create a program first; members are invited to a program.</Text>}
@@ -103,7 +103,7 @@ export function MembersSettings({ organizationId, canManage, onRewrapNeeded }: M
                   {canManage && (
                     <Table.Td>
                       {m.programId && (
-                        <Button size="xs" variant="subtle" color="red" styles={{ root: { minHeight: 44 } }} onClick={() => setRemoveTarget(m)}>
+                        <Button size="xs" variant="subtle" color="red" styles={{ root: { minHeight: "var(--target-min-height)" } }} onClick={() => setRemoveTarget(m)}>
                           Remove
                         </Button>
                       )}

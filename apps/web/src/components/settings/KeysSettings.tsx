@@ -123,7 +123,7 @@ export function KeysSettings({ userName, userEmail, onRewrapNeeded }: KeysSettin
                   <Table.Td><Text size="sm">{new Date(k.createdAt).toLocaleDateString()}</Text></Table.Td>
                   <Table.Td>
                     {k.isActive && (
-                      <Button size="xs" variant="subtle" color="red" styles={{ root: { minHeight: 44 } }} onClick={() => { setRevoking(k); setTotp(""); }}>
+                      <Button size="xs" variant="subtle" color="red" styles={{ root: { minHeight: "var(--target-min-height)" } }} onClick={() => { setRevoking(k); setTotp(""); }}>
                         Revoke
                       </Button>
                     )}
@@ -144,8 +144,8 @@ export function KeysSettings({ userName, userEmail, onRewrapNeeded }: KeysSettin
           </Text>
           <StepUpCodeInput value={totp} onChange={setTotp} />
           <Group gap="xs">
-            <Button color="red" size="sm" styles={{ root: { minHeight: 44 } }} loading={busy} onClick={revoke}>Revoke key</Button>
-            <Button variant="subtle" color="gray" size="sm" styles={{ root: { minHeight: 44 } }} onClick={() => setRevoking(null)} disabled={busy}>Cancel</Button>
+            <Button color="red" size="sm" styles={{ root: { minHeight: "var(--target-min-height)" } }} loading={busy} onClick={revoke}>Revoke key</Button>
+            <Button variant="subtle" color="gray" size="sm" styles={{ root: { minHeight: "var(--target-min-height)" } }} onClick={() => setRevoking(null)} disabled={busy}>Cancel</Button>
           </Group>
         </Stack>
       )}
@@ -157,7 +157,7 @@ export function KeysSettings({ userName, userEmail, onRewrapNeeded }: KeysSettin
             <PasswordInput label="Passphrase" description="At least 12 characters. It protects the private key file." value={passphrase} onChange={(e) => setPassphrase(e.currentTarget.value)} autoComplete="new-password" required />
             <PasswordInput label="Confirm passphrase" value={confirm} onChange={(e) => setConfirm(e.currentTarget.value)} autoComplete="new-password" required />
             <Group>
-              <Button type="submit" size="sm" color="teal" styles={{ root: { minHeight: 44 } }} loading={busy}>Generate and download</Button>
+              <Button type="submit" size="sm" color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }} loading={busy}>Generate and download</Button>
             </Group>
           </Stack>
         </form>

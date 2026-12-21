@@ -6,7 +6,7 @@ import { StepUpCodeInput } from "@/components/workspace/StepUpCodeInput";
 import { TOTP_CODE_RE, orgRequest, verifyStepUp } from "@/lib/api-client";
 
 const SLACK_RE = /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9]{6,32}\/[A-Za-z0-9]{6,32}\/[A-Za-z0-9]{16,64}$/;
-const TOUCH = { root: { minHeight: 44 } };
+const TOUCH = { root: { minHeight: "var(--target-min-height)" } };
 
 /**
  * BR-5.3: team notifications to a Slack incoming webhook. Messages carry only the report number, category and

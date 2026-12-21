@@ -114,7 +114,7 @@ export function RewrapSettings({ organizationId, queuedReportIds }: RewrapSettin
               <Group gap="xs" align="flex-end">
                 <FileButton onChange={(file) => file && void file.text().then(setPrivateKey)} accept=".asc,text/plain">
                   {(props) => (
-                    <Button {...props} size="sm" variant="default" styles={{ root: { minHeight: 44 } }}>
+                    <Button {...props} size="sm" variant="default" styles={{ root: { minHeight: "var(--target-min-height)" } }}>
                       Load private key file
                     </Button>
                   )}
@@ -132,7 +132,7 @@ export function RewrapSettings({ organizationId, queuedReportIds }: RewrapSettin
               />
               <PasswordInput label="Key passphrase" value={passphrase} onChange={(e) => setPassphrase(e.currentTarget.value)} autoComplete="current-password" />
               <Group>
-                <Button size="sm" color="teal" styles={{ root: { minHeight: 44 } }} loading={busy} onClick={run}>
+                <Button size="sm" color="teal" styles={{ root: { minHeight: "var(--target-min-height)" } }} loading={busy} onClick={run}>
                   Re-encrypt {mine.length} report{mine.length === 1 ? "" : "s"}
                 </Button>
               </Group>
