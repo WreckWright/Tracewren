@@ -37,13 +37,12 @@ import {
   fetchServerReportState,
   postServerRemediation,
   transitionServerReportState,
-  revokeServerDefender,
+  fetchServerDefenders,
+  type OffboardResult,
   fetchServerGithubConfig,
 } from "@/components/workspace/storage";
 import {
   createWorkspaceApi,
-  createProgramApi,
-  sendMemberInviteApi,
   verifyGitHubCommitApi,
   executeGitHubCommitVerification,
   assignReportDefenderApi,
@@ -60,11 +59,9 @@ import { WorkspaceViewport } from "@/components/workspace/WorkspaceViewport";
 // Dialog Modals Container
 import { WorkspaceModalsContainer } from "@/components/workspace/modals/WorkspaceModalsContainer";
 import type { InternalVerificationAttestation } from "@/components/workspace/modals/RecordInternalVerificationModal";
-import { InviteResult } from "@/components/workspace/modals/InviteMemberModal";
+import type { MemberInviteResponse } from "@/components/workspace/workspace-actions";
 import {
   generateSlugFromName,
-  mergeServerMembers,
-  mergeServerPrograms,
   parseWorkspaceUrlParams,
   resolveInitialOrgId,
 } from "./workspace-helpers";
@@ -99,16 +96,12 @@ export default function WorkspacePage() {
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false), [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createProgOpen, setCreateProgOpen] = useState(false);
-  const [newProgName, setNewProgName] = useState(""), [newProgSlug, setNewProgSlug] = useState("");
-  const [newProgVisibility, setNewProgVisibility] = useState<string>("PUBLIC"), [newProgScope, setNewProgScope] = useState("");
-  const [inviteMemberOpen, setInviteMemberOpen] = useState(false), [sendingInvite, setSendingInvite] = useState(false);
-  const [newMemberEmail, setNewMemberEmail] = useState(""), [newMemberRole, setNewMemberRole] = useState<string>("TRIAGER"), [newMemberProgram, setNewMemberProgram] = useState("Core Vulnerability Disclosure");
-  const [lastInviteResult, setLastInviteResult] = useState<InviteResult | null>(null);
+  const [inviteMemberOpen, setInviteMemberOpen] = useState(false);
   const [copiedId, setCopiedId] = useState(false), [verifiedModalOpen, setVerifiedModalOpen] = useState(false), [masterKeyModalOpen, setMasterKeyModalOpen] = useState(false);
 
   // Triage Member Revocation State (SRS §2.4.2)
   const [removeMemberTarget, setRemoveMemberTarget] = useState<TriageMemberItem | null>(null);
-  const [removingMember, setRemovingMember] = useState(false), [memberActionSuccess, setMemberActionSuccess] = useState<string | null>(null);
+  const [memberActionSuccess, setMemberActionSuccess] = useState<string | null>(null);
 
   // Dual-Lane Discussion Admin State
   const [threadLocked, setThreadLocked] = useState(false), [broadcastMode, setBroadcastMode] = useState(false), [newDiscussionText, setNewDiscussionText] = useState("");
@@ -238,35 +231,20 @@ export default function WorkspacePage() {
 
     syncServerTenantState(currentOrgId, currentOrgSlug, {
       onPrograms: (serverProgs) => {
-        setProgramsList((prev) => {
-          const merged = mergeServerPrograms(prev, serverProgs, currentOrgId);
-          if (merged !== prev) savePrograms(merged, currentOrgId);
-          return merged;
-        });
+        setProgramsList(serverProgs);
+        savePrograms(serverProgs, currentOrgId);
         if (serverProgs.length > 0) {
           setIntakeProgramSlug((prev) => (serverProgs.some((p) => p.slug === prev) ? prev : serverProgs[0].slug));
         }
       },
       onDefenders: (serverDefs) => {
-        setTriageMembers((prev) => {
-          const merged = mergeServerMembers(prev, serverDefs, currentOrgId);
-          if (merged !== prev) saveMembers(merged, currentOrgId);
-          return merged;
-        });
+        setTriageMembers(serverDefs);
+        saveMembers(serverDefs, currentOrgId);
       },
       onReports: (serverReps) => {
-        setReportsList((prev) => {
-          if (currentOrgId !== "org-acme-cyber" && serverReps.length > 0) {
-            saveReports(serverReps, currentOrgId);
-            return serverReps;
-          }
-          const existing = new Set(prev.map((r) => r.id));
-          const additions = serverReps.filter((r) => !existing.has(r.id));
-          if (additions.length === 0) return prev;
-          const merged = [...additions, ...prev];
-          saveReports(merged, currentOrgId);
-          return merged;
-        });
+        // The server list is authoritative, including when it is empty.
+        setReportsList(serverReps);
+        saveReports(serverReps, currentOrgId);
         if (serverReps.length > 0) {
           setSelectedReportId((prev) => serverReps.some((r) => r.id === prev) ? prev : serverReps[0].id);
         }
@@ -289,11 +267,9 @@ export default function WorkspacePage() {
     let cancelled = false;
     const interval = setInterval(() => {
       fetchServerReports(currentOrgId, currentOrgSlug).then((serverReps) => {
-        if (cancelled || !Array.isArray(serverReps) || serverReps.length === 0) return;
-        setReportsList((prev) => {
-          saveReports(serverReps, currentOrgId);
-          return serverReps;
-        });
+        if (cancelled || !Array.isArray(serverReps)) return;
+        setReportsList(serverReps);
+        saveReports(serverReps, currentOrgId);
       });
     }, 10000);
     return () => {
@@ -399,85 +375,39 @@ export default function WorkspacePage() {
     }
   };
 
-  const handleCreateProgram = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProgName.trim() || !newProgSlug.trim()) return;
-
-    const newProg = await createProgramApi({
-      name: newProgName.trim(),
-      slug: newProgSlug.trim(),
-      visibility: newProgVisibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
-      inScope: newProgScope.split("\n").filter((s) => s.trim().length > 0),
-      safeHarborPolicy: "Standard safe harbor terms applied.",
-      organizationId: currentOrgId,
-      orgSlug: currentOrgSlug,
-    });
-
-    setProgramsList((prev) => {
-      const updated = [...prev, newProg];
-      savePrograms(updated, currentOrgId);
-      return updated;
-    });
-
-    setCreateProgOpen(false);
-    setNewProgName("");
-    setNewProgSlug("");
-    setNewProgScope("");
-  };
-
-  const handleInviteMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMemberEmail.trim()) return;
-
-    setSendingInvite(true);
-    const targetEmail = newMemberEmail.trim();
-    try {
-      const { data, newMember } = await sendMemberInviteApi({
-        email: targetEmail,
-        role: newMemberRole,
-        programName: newMemberProgram,
-        organizationId: currentOrgId,
-        programSlug: currentOrgSlug,
-        inviterName: user?.fullName || undefined,
-        inviterEmail: user?.email || undefined,
-      });
-
-      if (data?.success) {
-        setLastInviteResult({
-          success: true,
-          onboardingUrl: data.onboardingUrl,
-          directAccepted: data.directAccepted,
-          message: data.message,
-          recipient: targetEmail,
-        });
-      }
-      setMemberActionSuccess(data?.message || `Invitation dispatched to ${targetEmail} for "${newMemberProgram}".`);
-      setTriageMembers((prev) => {
-        const updated = [...prev, newMember];
-        saveMembers(updated, currentOrgId);
-        return updated;
-      });
-    } finally {
-      setSendingInvite(false);
+  // Program and member changes come back from the server; the UI only shows what was stored.
+  const reloadMembers = async () => {
+    const defs = await fetchServerDefenders(currentOrgId, currentOrgSlug);
+    if (defs) {
+      setTriageMembers(defs);
+      saveMembers(defs, currentOrgId);
     }
   };
 
-  const handleConfirmRemoveMember = () => {
-    if (!removeMemberTarget || removeMemberTarget.role === "ORG_OWNER") return;
-    setRemovingMember(true);
-    if (removeMemberTarget.id && !removeMemberTarget.id.startsWith("m-")) revokeServerDefender(removeMemberTarget.id);
-    setTimeout(() => {
-      setTriageMembers((prev) => {
-        const updated = prev.filter((m) => m.id !== removeMemberTarget.id);
-        saveMembers(updated, currentOrgId);
-        return updated;
-      });
-      setMemberActionSuccess(`Revoked triage access for ${removeMemberTarget.name}. PGP keys rotated per SRS §2.4.2.`);
-      setTimeout(() => setMemberActionSuccess(null), 4500);
-      setRemovingMember(false);
-      setRemoveMemberTarget(null);
-    }, 250);
+  const handleProgramCreated = (program: ProgramItem) => {
+    setProgramsList((prev) => {
+      const updated = [...prev.filter((p) => p.slug !== program.slug), program];
+      savePrograms(updated, currentOrgId);
+      return updated;
+    });
+    setMemberActionSuccess(`Program "${program.name}" created.`);
   };
+
+  const handleMemberInvited = (result: MemberInviteResponse, email: string) => {
+    setMemberActionSuccess(result.message || `Invitation recorded for ${email}.`);
+    void reloadMembers();
+  };
+
+  const handleMemberRemoved = (member: TriageMemberItem, result: OffboardResult) => {
+    setRemoveMemberTarget(null);
+    setMemberActionSuccess(
+      result.rewrapRequired
+        ? `${member.name} was removed. ${result.affectedReportIds.length} report(s) still need re-encrypting without their key (Settings, Keys).`
+        : `${member.name} was removed from ${member.programName}.`,
+    );
+    void reloadMembers();
+  };
+
 
   const handlePostDiscussionMessage = async () => {
     if (!newDiscussionText.trim() || threadLocked) return;
@@ -889,30 +819,14 @@ export default function WorkspacePage() {
         newDomain={newDomain}
         onNewDomainChange={setNewDomain}
         creating={creating}
+        organizationId={currentOrgId}
         createProgOpen={createProgOpen}
         onCloseCreateProg={() => setCreateProgOpen(false)}
-        handleCreateProgram={handleCreateProgram}
-        newProgName={newProgName}
-        onNewProgNameChange={setNewProgName}
-        newProgSlug={newProgSlug}
-        onNewProgSlugChange={setNewProgSlug}
-        newProgVisibility={newProgVisibility}
-        onNewProgVisibilityChange={setNewProgVisibility}
-        newProgScope={newProgScope}
-        onNewProgScopeChange={setNewProgScope}
+        onProgramCreated={handleProgramCreated}
         inviteMemberOpen={inviteMemberOpen}
         onCloseInviteMember={() => setInviteMemberOpen(false)}
-        handleInviteMember={handleInviteMember}
-        newMemberEmail={newMemberEmail}
-        onNewMemberEmailChange={setNewMemberEmail}
-        newMemberRole={newMemberRole}
-        onNewMemberRoleChange={setNewMemberRole}
-        newMemberProgram={newMemberProgram}
-        onNewMemberProgramChange={setNewMemberProgram}
+        onMemberInvited={handleMemberInvited}
         programsList={programsList}
-        sendingInvite={sendingInvite}
-        lastInviteResult={lastInviteResult}
-        onClearLastInviteResult={() => setLastInviteResult(null)}
         verifiedModalOpen={verifiedModalOpen}
         onCloseVerifiedModal={() => setVerifiedModalOpen(false)}
         activeReportTitle={activeReport?.title}
@@ -920,8 +834,7 @@ export default function WorkspacePage() {
         onConfirmInternalVerification={handleConfirmInternalVerification}
         removeMemberTarget={removeMemberTarget}
         onCloseRevokeMember={() => setRemoveMemberTarget(null)}
-        handleConfirmRemoveMember={handleConfirmRemoveMember}
-        removingMember={removingMember}
+        onMemberRemoved={handleMemberRemoved}
         intakeModalOpen={intakeModalOpen}
         onCloseIntakeModal={() => setIntakeModalOpen(false)}
         handleIngestReport={handleIngestReport}

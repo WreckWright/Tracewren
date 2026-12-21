@@ -1,4 +1,6 @@
-import { ProgramItem, TriageMemberItem } from "./types";
+import { ProgramItem } from "./types";
+import { mapServerProgram } from "./storage";
+import { orgRequest, verifyStepUp } from "@/lib/api-client";
 import { GitHubCommitData } from "./report/tabs/ReportRemediationTab";
 
 export async function createWorkspaceApi(params: {
@@ -24,84 +26,57 @@ export async function createWorkspaceApi(params: {
   return res.json();
 }
 
+/**
+ * FR-1.3c (1) / FR-2.4: creates a program on the server after a fresh TOTP step-up. The program
+ * inherits the organization recovery key server-side; the returned row is what the UI shows.
+ */
 export async function createProgramApi(params: {
   name: string;
   slug: string;
   visibility: "PUBLIC" | "INVITE_ONLY";
   inScope: string[];
+  outOfScope: string[];
   safeHarborPolicy: string;
   organizationId: string;
-  orgSlug: string;
+  totpCode: string;
 }): Promise<ProgramItem> {
-  const newProg: ProgramItem = {
-    id: `prog-${Date.now()}`,
-    name: params.name,
-    slug: params.slug,
-    visibility: params.visibility,
-    inScope: params.inScope,
-    outOfScope: ["Third-party services", "Denial of service testing"],
-    safeHarborPolicy: params.safeHarborPolicy,
-    activeReportsCount: 0,
-    defendersCount: 1,
-    rfc9116Url: `/api/v1/programs/${params.slug}/security.txt`,
-    createdAt: "Just now",
-  };
-
-  fetch("/api/v1/programs", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-organization-id": params.organizationId },
-    credentials: "include",
-    body: JSON.stringify(params),
-  }).catch(() => {});
-
-  return newProg;
+  await verifyStepUp(params.totpCode);
+  const { totpCode: _code, ...body } = params;
+  const result = await orgRequest<{ program?: Record<string, unknown> }>(
+    params.organizationId,
+    "/api/v1/programs",
+    { method: "POST", body },
+    "The program was not created",
+  );
+  if (!result.program) throw new Error("The server did not return the new program.");
+  return mapServerProgram(result.program);
 }
 
+export interface MemberInviteResponse {
+  success: boolean;
+  onboardingUrl?: string;
+  directAccepted?: boolean;
+  message?: string;
+  smtpSent?: boolean;
+}
+
+/** FR-1.3c (3): invites a defender to a program after a fresh TOTP step-up. Throws on any failure. */
 export async function sendMemberInviteApi(params: {
   email: string;
   role: string;
   programName: string;
-  organizationId: string;
   programSlug: string;
-  inviterName?: string;
-  inviterEmail?: string;
-}): Promise<{
-  success: boolean;
-  data: { onboardingUrl?: string; directAccepted?: boolean; message?: string; [key: string]: unknown };
-  newMember: TriageMemberItem;
-}> {
-  let inviteData: { onboardingUrl?: string; directAccepted?: boolean; message?: string; [key: string]: unknown } = {};
-  try {
-    const res = await fetch("/api/v1/invitations/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-organization-id": params.organizationId },
-      credentials: "include",
-      body: JSON.stringify(params),
-    });
-    inviteData = await res.json().catch(() => ({}));
-  } catch {
-    // Offline fallback
-  }
-
-  const memberName = params.email
-    .split("@")[0]
-    .replace(/[._]/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-
-  const newMember: TriageMemberItem = {
-    id: `m-${Date.now()}`,
-    userId: `u-${Date.now()}`,
-    name: memberName,
-    email: params.email,
-    role: params.role as TriageMemberItem["role"],
-    programName: params.programName,
-    keyStatus: "Curve25519 Active Key",
-    keyFingerprint: "sha256:" + Math.random().toString(36).substring(2, 18),
-    activeReportsAssigned: 0,
-    avatarColor: "teal",
-  };
-
-  return { success: true, data: inviteData, newMember };
+  organizationId: string;
+  totpCode: string;
+}): Promise<MemberInviteResponse> {
+  await verifyStepUp(params.totpCode);
+  const { totpCode: _code, ...body } = params;
+  return orgRequest<MemberInviteResponse>(
+    params.organizationId,
+    "/api/v1/invitations/send",
+    { method: "POST", body },
+    "The invitation was not sent",
+  );
 }
 
 export async function verifyGitHubCommitApi(params: {

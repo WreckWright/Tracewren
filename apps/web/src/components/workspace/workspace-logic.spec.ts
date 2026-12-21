@@ -22,7 +22,7 @@ import {
   postServerDiscussion,
   fetchServerRemediation,
   postServerRemediation,
-  revokeServerDefender,
+  offboardServerDefender,
   patchServerCvss,
   fetchServerGithubConfig,
   saveServerGithubConfig,
@@ -178,23 +178,32 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
         { status: 200 },
       ),
     );
-    const progs = await fetchServerPrograms('org-1', 'acme');
+    const progs = (await fetchServerPrograms('org-1', 'acme'))!;
     expect(progs).toHaveLength(2);
-    expect(progs[1].createdAt).toBe('Active');
+    expect(progs[0].inScope).toEqual(['a.com']);
+    // FR-2.4: scope comes from the server only; nothing is invented for a program without scope.
+    expect(progs[1].inScope).toEqual([]);
+    expect(progs[1].outOfScope).toEqual([]);
+    expect(progs[1].createdAt).toBe('');
 
+    // Failure (null) is distinct from an empty server list ([]), which is authoritative.
     fetchSpy.mockRejectedValueOnce(new Error('offline'));
-    expect(await fetchServerPrograms(null, null)).toEqual([]);
+    expect(await fetchServerPrograms(null, null)).toBeNull();
+    fetchSpy.mockResolvedValueOnce(new Response('[]', { status: 200 }));
+    expect(await fetchServerPrograms('org-1')).toEqual([]);
+    fetchSpy.mockResolvedValueOnce(new Response('{}', { status: 403 }));
+    expect(await fetchServerPrograms('org-1')).toBeNull();
 
     // fetchServerDefenders & fetchServerReports
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'd1' }]), { status: 200 }));
     expect(await fetchServerDefenders('org-1', 'acme')).toHaveLength(1);
     fetchSpy.mockRejectedValueOnce(new Error('offline'));
-    expect(await fetchServerDefenders()).toEqual([]);
+    expect(await fetchServerDefenders()).toBeNull();
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'r1' }]), { status: 200 }));
     expect(await fetchServerReports('org-1', 'acme')).toHaveLength(1);
     fetchSpy.mockRejectedValueOnce(new Error('offline'));
-    expect(await fetchServerReports()).toEqual([]);
+    expect(await fetchServerReports()).toBeNull();
 
     // createReportOnServer
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ success: true, report: { id: 'r-new' } }), { status: 201 }));
@@ -228,10 +237,16 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     fetchSpy.mockResolvedValueOnce(new Response('not json', { status: 500 }));
     await expect(postServerRemediation('REP-1', {})).rejects.toThrow('HTTP 500');
 
-    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
-    expect(await revokeServerDefender('d1')).toBe(true);
-    fetchSpy.mockRejectedValueOnce(new Error('err'));
-    expect(await revokeServerDefender('d1')).toBe(false);
+    // FR-3.8a offboarding: step-up first, then the audited key-lifecycle route in the org scope.
+    await expect(offboardServerDefender({ orgId: 'org-1', programId: 'p1', defenderId: 'd1', totpCode: '12' })).rejects.toThrow('6-digit');
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, rewrapRequired: true, affectedReportIds: ['r1'] }), { status: 200 }));
+    expect((await offboardServerDefender({ orgId: 'org-1', programId: 'p1', defenderId: 'd1', totpCode: '123456' })).rewrapRequired).toBe(true);
+    expect(String(fetchSpy.mock.calls.at(-1)?.[0])).toBe('/api/v1/programs/p1/defenders/d1/offboard');
+    expect((fetchSpy.mock.calls.at(-1)?.[1]?.headers as Record<string, string>)['x-organization-id']).toBe('org-1');
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Invalid code' }), { status: 401 }));
+    await expect(offboardServerDefender({ orgId: 'org-1', programId: 'p1', defenderId: 'd1', totpCode: '000000' })).rejects.toThrow('Invalid code');
 
     fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
     expect(await patchServerCvss('REP-1', 8.0, 'CVSS:3.1/...')).toBe(true);
@@ -245,11 +260,15 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     fetchSpy.mockRejectedValueOnce(new Error('err'));
     expect(await fetchServerGithubConfig('org-1')).toBeNull();
 
-    expect(await saveServerGithubConfig(null, null)).toBe(false);
-    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 200 }));
-    expect(await saveServerGithubConfig('org-1', { connected: true } as any)).toBe(true);
-    fetchSpy.mockRejectedValueOnce(new Error('err'));
-    expect(await saveServerGithubConfig('org-1', null)).toBe(false);
+    // FR-6.4: saving the PAT needs step-up; a server refusal reaches the caller.
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 201 }));
+    await expect(saveServerGithubConfig('org-1', { connected: true } as any, '123456')).resolves.toBeUndefined();
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Active organization membership with the required role is required.' }), { status: 403 }));
+    await expect(saveServerGithubConfig('org-1', null, '123456')).rejects.toThrow('required role');
 
     // syncServerTenantState invokes all 4 callbacks
     fetchSpy
@@ -281,41 +300,38 @@ describe('Workspace storage, actions, types & mock-data complete line coverage',
     fetchSpy.mockResolvedValueOnce(new Response('not-json', { status: 500 }));
     await expect(createWorkspaceApi({ orgName: 'A', slug: 'a' })).rejects.toThrow('Failed to provision workspace');
 
-    fetchSpy.mockRejectedValueOnce(new Error('ignore'));
-    const prog = await createProgramApi({
-      name: 'Core',
-      slug: 'core',
-      visibility: 'PUBLIC',
-      inScope: ['api.acme.com'],
-      safeHarborPolicy: 'Policy',
-      organizationId: 'org-1',
-      orgSlug: 'acme',
-    });
-    expect(prog.slug).toBe('core');
-
-    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ outboxId: 'o1' }), { status: 200 }));
-    const inv1 = await sendMemberInviteApi({
-      email: 'john.doe_sec@acme.com',
-      role: 'TRIAGER',
-      programName: 'Core',
-      organizationId: 'org-1',
-      programSlug: 'core',
-      inviterName: 'Admin',
-      inviterEmail: 'admin@acme.com',
-    });
-    expect(inv1.newMember.name).toBe('John Doe Sec');
-
+    const progParams = {
+      name: 'Core', slug: 'core', visibility: 'PUBLIC' as const, inScope: ['api.acme.com'], outOfScope: ['Third-party'],
+      safeHarborPolicy: 'Policy', organizationId: 'org-1', totpCode: '123456',
+    };
+    // The UI shows the program the server stored, never a locally invented one.
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, program: { id: 'p-db', slug: 'core', name: 'Core', inScope: ['api.acme.com'] } }), { status: 201 }));
+    const prog = await createProgramApi(progParams);
+    expect(prog).toMatchObject({ id: 'p-db', slug: 'core', inScope: ['api.acme.com'] });
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls.at(-1)?.[1]?.body));
+    expect(sentBody).not.toHaveProperty('totpCode');
+    expect(sentBody.outOfScope).toEqual(['Third-party']);
+    // A failure is reported, not hidden.
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'MFA_STEP_UP_REQUIRED', message: 'Recent TOTP step-up verification (within 10 minutes) is required' }), { status: 403 }));
+    await expect(createProgramApi(progParams)).rejects.toThrow('step-up');
     fetchSpy.mockRejectedValueOnce(new Error('offline'));
-    const inv2 = await sendMemberInviteApi({
-      email: 'jane@acme.com',
-      role: 'REVIEWER',
-      programName: 'Core',
-      organizationId: 'org-1',
-      programSlug: 'core',
-      inviterName: 'Admin',
-      inviterEmail: 'admin@acme.com',
-    });
-    expect(inv2.success).toBe(true);
+    await expect(createProgramApi(progParams)).rejects.toThrow('offline');
+
+    const inviteParams = { email: 'jane@acme.com', role: 'REVIEWER', programName: 'Core', programSlug: 'core', organizationId: 'org-1', totpCode: '123456' };
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, directAccepted: true }), { status: 200 }));
+    expect((await sendMemberInviteApi(inviteParams)).directAccepted).toBe(true);
+    fetchSpy
+      .mockResolvedValueOnce(new Response(JSON.stringify({ verified: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Program is outside the active organization or does not exist.' }), { status: 403 }));
+    await expect(sendMemberInviteApi(inviteParams)).rejects.toThrow('does not exist');
+    fetchSpy.mockRejectedValueOnce(new Error('offline'));
+    await expect(sendMemberInviteApi(inviteParams)).rejects.toThrow('offline');
 
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ verified: true, data: { shortSha: 'abc1234', authorName: 'Alice', targetBranch: 'main', comparisonStatus: 'ahead' } }), { status: 200 }));
     const v1 = await executeGitHubCommitVerification({ repoName: 'a/b', commitSha: 'abc1234', targetBranch: 'main' });

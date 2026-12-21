@@ -25,6 +25,7 @@ import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { ShieldIcon, CheckIcon, LockIcon } from "@/components/workspace/icons";
 import { TurnstileWidget } from "@/components/intake/TurnstileWidget";
+import { ProgramScopeTables } from "@/components/programs/ProgramScopeTables";
 import { SecurityTxtVerificationCard } from "@/components/programs/SecurityTxtVerificationCard";
 import { ProgramAcknowledgments } from "@/components/programs/ProgramAcknowledgments";
 import {
@@ -42,8 +43,8 @@ interface PublicProgramDetail {
   slug: string;
   visibility: string;
   policyMarkdown?: string;
-  activeReportsCount: number;
-  defendersCount: number;
+  inScope?: string[];
+  outOfScope?: string[];
   organization?: {
     id: string;
     name: string;
@@ -373,7 +374,7 @@ function PublicProgramSubmissionContent() {
                     </Title>
 
                     <Text size="sm" c="dimmed">
-                      Organization: <strong>{program.organization?.name || program.slug}</strong> · Designated Triagers: <strong>{program.defendersCount}</strong>
+                      Organization: <strong>{program.organization?.name || program.slug}</strong>
                     </Text>
 
                     <Box
@@ -390,6 +391,8 @@ function PublicProgramSubmissionContent() {
                     >
                       {program.policyMarkdown || "Standard Safe Harbor policy applies."}
                     </Box>
+
+                    <ProgramScopeTables inScope={program.inScope ?? []} outOfScope={program.outOfScope ?? []} />
 
                     <Group gap="xs">
                       <Button component={Link} href="/programs" variant="subtle" color="gray" size="xs">

@@ -1,7 +1,5 @@
 import type {
   Membership,
-  ProgramItem,
-  TriageMemberItem,
   ViewMode,
 } from "@/components/workspace/types";
 
@@ -59,30 +57,4 @@ export function parseWorkspaceUrlParams(search: string): {
   const tab = p.get("tab") || undefined;
   const openMasterKey = p.get("modal") === "master-key";
   return { viewMode, reportId, tab, openMasterKey };
-}
-
-export function mergeServerPrograms(
-  prev: ProgramItem[],
-  serverProgs: ProgramItem[],
-  currentOrgId: string,
-): ProgramItem[] {
-  if (currentOrgId !== "org-acme-cyber" && serverProgs.length > 0) {
-    return serverProgs;
-  }
-  const existing = new Set(prev.map((p) => p.slug));
-  const additions = serverProgs.filter((sp) => !existing.has(sp.slug));
-  return additions.length === 0 ? prev : [...prev, ...additions];
-}
-
-export function mergeServerMembers(
-  prev: TriageMemberItem[],
-  serverDefs: TriageMemberItem[],
-  currentOrgId: string,
-): TriageMemberItem[] {
-  if (currentOrgId !== "org-acme-cyber" && serverDefs.length > 0) {
-    return serverDefs;
-  }
-  const existing = new Set(prev.map((m) => m.email.toLowerCase()));
-  const additions = serverDefs.filter((d) => !existing.has(d.email.toLowerCase()));
-  return additions.length === 0 ? prev : [...prev, ...additions];
 }

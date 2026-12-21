@@ -26,7 +26,6 @@ import {
   loadGithubConnection,
   saveGithubConnection,
   fetchServerGithubConfig,
-  saveServerGithubConfig,
 } from "../../storage";
 import { REMEDIATION_PANEL_LABEL, type RemediationPanelState } from "../remediation-state";
 
@@ -423,9 +422,10 @@ export function ReportRemediationTab({
             currentOrgId={currentOrgId}
             connection={githubConn}
             onConnectionChange={(conn) => {
+              // In-session only (the token is never written to storage). Saving the organization's
+              // PAT is an owner action with step-up in Settings, Integrations (FR-6.4).
               setGithubConn(conn);
               saveGithubConnection(conn, currentOrgId);
-              saveServerGithubConfig(currentOrgId, conn);
             }}
             selectedRepo={repoName}
             onRepoChange={onRepoNameChange}

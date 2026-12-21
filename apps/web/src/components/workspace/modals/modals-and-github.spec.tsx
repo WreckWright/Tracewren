@@ -59,28 +59,8 @@ describe("Workspace modals, GitHub components & icons DOM coverage", () => {
     document.querySelectorAll("form").forEach((f) => fireEvent.submit(f));
     m1.unmount();
 
-    // 2. CreateProgramModal
-    const m2 = renderWithMantine(
-      <CreateProgramModal
-        opened
-        onClose={onClose}
-        onSubmit={onSubmit}
-        newProgName="Web App"
-        onNewProgNameChange={vi.fn()}
-        newProgSlug="web-app"
-        onNewProgSlugChange={vi.fn()}
-        newProgVisibility="PUBLIC"
-        onNewProgVisibilityChange={vi.fn()}
-        newProgScope="https://web.acme.com"
-        onNewProgScopeChange={vi.fn()}
-      />,
-    );
-    document.querySelectorAll("input, textarea").forEach((el) => {
-      fireEvent.click(el);
-      fireEvent.change(el, { target: { value: "updated" } });
-    });
-    document.querySelectorAll('[role="option"]').forEach((opt) => fireEvent.click(opt));
-    document.querySelectorAll("form").forEach((f) => fireEvent.submit(f));
+    // 2. CreateProgramModal (behavior covered in admin-modals.spec.tsx)
+    const m2 = renderWithMantine(<CreateProgramModal opened onClose={onClose} organizationId="org-1" onCreated={vi.fn()} />);
     m2.unmount();
 
     // 3. CreateWorkspaceModal
@@ -132,57 +112,11 @@ describe("Workspace modals, GitHub components & icons DOM coverage", () => {
     document.querySelectorAll("form").forEach((f) => fireEvent.submit(f));
     m4.unmount();
 
-    // 5. InviteMemberModal (form state + lastInviteResult state)
+    // 5. InviteMemberModal (behavior covered in admin-modals.spec.tsx)
     const m5 = renderWithMantine(
-      <InviteMemberModal
-        opened
-        onClose={onClose}
-        onSubmit={onSubmit}
-        newMemberEmail="dev@acme.com"
-        onNewMemberEmailChange={vi.fn()}
-        newMemberRole="TRIAGER"
-        onNewMemberRoleChange={vi.fn()}
-        newMemberProgram={INITIAL_PROGRAMS[0].name}
-        onNewMemberProgramChange={vi.fn()}
-        programsList={INITIAL_PROGRAMS}
-        sending={false}
-        lastInviteResult={null}
-        onClearLastInviteResult={vi.fn()}
-      />,
+      <InviteMemberModal opened onClose={onClose} organizationId="org-1" programsList={INITIAL_PROGRAMS} onInvited={vi.fn()} />,
     );
-    document.querySelectorAll("input").forEach((el) => {
-      fireEvent.click(el);
-      fireEvent.change(el, { target: { value: "newdev@acme.com" } });
-    });
-    document.querySelectorAll('[role="option"]').forEach((opt) => fireEvent.click(opt));
-    document.querySelectorAll("form").forEach((f) => fireEvent.submit(f));
     m5.unmount();
-
-    const m5b = renderWithMantine(
-      <InviteMemberModal
-        opened
-        onClose={onClose}
-        onSubmit={onSubmit}
-        newMemberEmail="dev@acme.com"
-        onNewMemberEmailChange={vi.fn()}
-        newMemberRole="TRIAGER"
-        onNewMemberRoleChange={vi.fn()}
-        newMemberProgram={INITIAL_PROGRAMS[0].name}
-        onNewMemberProgramChange={vi.fn()}
-        programsList={INITIAL_PROGRAMS}
-        lastInviteResult={{
-          recipient: "dev@acme.com",
-          programName: INITIAL_PROGRAMS[0].name,
-          role: "TRIAGER",
-          onboardingUrl: "http://localhost:3000/onboarding?token=abc",
-          directAccepted: false,
-          message: "Invited!",
-        }}
-        onClearLastInviteResult={vi.fn()}
-      />,
-    );
-    document.querySelectorAll("button").forEach((b) => fireEvent.click(b));
-    m5b.unmount();
 
     // 6. MasterRecoveryKeyModal
     const m6 = renderWithMantine(
@@ -221,17 +155,10 @@ describe("Workspace modals, GitHub components & icons DOM coverage", () => {
     document.querySelectorAll("button").forEach((b) => fireEvent.click(b));
     m7.unmount();
 
-    // 8. RevokeMemberModal
-    const onConfirmRemove = vi.fn();
+    // 8. RevokeMemberModal (behavior covered in admin-modals.spec.tsx)
     const m8 = renderWithMantine(
-      <RevokeMemberModal
-        removeMemberTarget={INITIAL_TRIAGE_MEMBERS[1]}
-        onClose={onClose}
-        onConfirmRemove={onConfirmRemove}
-        removingMember={false}
-      />,
+      <RevokeMemberModal removeMemberTarget={INITIAL_TRIAGE_MEMBERS[1]} organizationId="org-1" onClose={onClose} onRemoved={vi.fn()} />,
     );
-    document.querySelectorAll("button").forEach((b) => fireEvent.click(b));
     m8.unmount();
   });
 
@@ -249,34 +176,19 @@ describe("Workspace modals, GitHub components & icons DOM coverage", () => {
         newDomain=""
         onNewDomainChange={vi.fn()}
         creating={false}
+        organizationId="org-1"
         createProgOpen={false}
         onCloseCreateProg={vi.fn()}
-        handleCreateProgram={vi.fn()}
-        newProgName=""
-        onNewProgNameChange={vi.fn()}
-        newProgSlug=""
-        onNewProgSlugChange={vi.fn()}
-        newProgVisibility="PUBLIC"
-        onNewProgVisibilityChange={vi.fn()}
-        newProgScope=""
-        onNewProgScopeChange={vi.fn()}
+        onProgramCreated={vi.fn()}
         inviteMemberOpen={false}
         onCloseInviteMember={vi.fn()}
-        handleInviteMember={vi.fn()}
-        newMemberEmail=""
-        onNewMemberEmailChange={vi.fn()}
-        newMemberRole="TRIAGER"
-        onNewMemberRoleChange={vi.fn()}
-        newMemberProgram=""
-        onNewMemberProgramChange={vi.fn()}
+        onMemberInvited={vi.fn()}
         programsList={INITIAL_PROGRAMS}
-        sendingInvite={false}
         verifiedModalOpen={false}
         onCloseVerifiedModal={vi.fn()}
         removeMemberTarget={null}
         onCloseRevokeMember={vi.fn()}
-        handleConfirmRemoveMember={vi.fn()}
-        removingMember={false}
+        onMemberRemoved={vi.fn()}
         intakeModalOpen={false}
         onCloseIntakeModal={vi.fn()}
         handleIngestReport={vi.fn()}

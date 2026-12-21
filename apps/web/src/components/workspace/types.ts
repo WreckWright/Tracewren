@@ -41,8 +41,10 @@ export interface TriageMemberItem {
   userId: string;
   name: string;
   email: string;
-  role: "ORG_OWNER" | "LEAD_TRIAGER" | "TRIAGER" | "REVIEWER" | "REMEDIATOR";
+  role: "ORG_OWNER" | "ORG_ADMIN" | "LEAD_TRIAGER" | "TRIAGER" | "REVIEWER" | "REMEDIATOR";
+  programId?: string;
   programName: string;
+  programSlug?: string;
   keyStatus: string;
   keyFingerprint: string;
   activeReportsAssigned: number;

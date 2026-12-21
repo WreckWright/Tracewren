@@ -27,8 +27,8 @@ interface PublicProgram {
   slug: string;
   visibility: string;
   policyMarkdown?: string;
-  activeReportsCount: number;
-  defendersCount: number;
+  inScope?: string[];
+  outOfScope?: string[];
   organization?: {
     id: string;
     name: string;
@@ -212,11 +212,11 @@ export default function PublicProgramsPage() {
                     <Box pt="sm" style={{ borderTop: "1px solid var(--border-subtle)" }}>
                       <Group justify="space-between" align="center" mb="sm">
                         <Text size="xs" c="dimmed">
-                          Reports Logged: <strong>{prog.activeReportsCount}</strong>
+                          In scope: <strong>{prog.inScope?.length ?? 0}</strong> asset{prog.inScope?.length === 1 ? "" : "s"}
                         </Text>
-                        <Text size="xs" c="dimmed">
-                          Triage Team: <strong>{prog.defendersCount}</strong>
-                        </Text>
+                        {prog.organization?.domainVerified && (
+                          <Text size="xs" c="dimmed">Domain verified</Text>
+                        )}
                       </Group>
                       <Button
                         component={Link}

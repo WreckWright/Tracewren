@@ -6,6 +6,7 @@ import {
 } from "./types";
 
 import { GithubConnectionState } from "./github/types";
+import { orgRequest, verifyStepUp } from "@/lib/api-client";
 
 export const STORAGE_KEYS = {
   PROGRAMS: "bbt_programs",
@@ -151,85 +152,57 @@ export function saveDiscussions(items: DiscussionMessageItem[], orgId?: string |
   }
 }
 
-export async function fetchServerPrograms(
-  orgId?: string | null,
-  orgSlug?: string | null
-): Promise<ProgramItem[]> {
-  try {
-    const params = new URLSearchParams();
-    if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
-    if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/programs${query}`, { credentials: "include", headers: orgId ? { "x-organization-id": orgId } : undefined });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data.map((d: Record<string, unknown>) => ({
-          id: (d.id as string) || `prog-${String(d.slug)}`,
-          name: (d.name as string) || String(d.slug),
-          slug: String(d.slug),
-          visibility: d.visibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
-          inScope:
-            Array.isArray(d.inScope) && d.inScope.length > 0
-              ? (d.inScope as string[])
-              : [`https://${String(d.slug)}.caulvyn.com/*`, `api.${String(d.slug)}.caulvyn.com`],
-          outOfScope: ["Third-party integrations", "Denial of service testing"],
-          safeHarborPolicy: (d.policyMarkdown as string) || "Standard safe harbor terms applied.",
-          activeReportsCount: Number(d.activeReportsCount) || 0,
-          defendersCount: Number(d.defendersCount) || 1,
-          rfc9116Url: `/api/v1/programs/${String(d.slug)}/security.txt`,
-          createdAt: d.createdAt ? new Date(String(d.createdAt)).toLocaleDateString() : "Active",
-        }));
-      }
-    }
-  } catch {
-    // Fallback if network offline
-  }
-  return [];
+/** Maps an organization program from GET /api/v1/programs (FR-2.4 scope comes from the server only). */
+export function mapServerProgram(d: Record<string, unknown>): ProgramItem {
+  const slug = String(d.slug);
+  return {
+    id: (d.id as string) || `prog-${slug}`,
+    name: (d.name as string) || slug,
+    slug,
+    visibility: d.visibility === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC",
+    inScope: Array.isArray(d.inScope) ? (d.inScope as string[]) : [],
+    outOfScope: Array.isArray(d.outOfScope) ? (d.outOfScope as string[]) : [],
+    safeHarborPolicy: (d.policyMarkdown as string) || "",
+    activeReportsCount: Number(d.activeReportsCount) || 0,
+    defendersCount: Number(d.defendersCount) || 0,
+    rfc9116Url: `/api/v1/programs/${slug}/security.txt`,
+    createdAt: d.createdAt ? new Date(String(d.createdAt)).toLocaleDateString() : "",
+  };
 }
 
-export async function fetchServerDefenders(
-  orgId?: string | null,
-  orgSlug?: string | null
-): Promise<TriageMemberItem[]> {
-  try {
-    const params = new URLSearchParams();
-    if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
-    if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/defenders${query}`, { credentials: "include", headers: orgId ? { "x-organization-id": orgId } : undefined });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data;
-      }
-    }
-  } catch {
-    // Fallback if offline
-  }
-  return [];
+function tenantQuery(orgId?: string | null, orgSlug?: string | null): string {
+  const params = new URLSearchParams();
+  if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
+  if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
+  return params.toString() ? `?${params.toString()}` : "";
 }
 
-export async function fetchServerReports(
-  orgId?: string | null,
-  orgSlug?: string | null
-): Promise<ReportItem[]> {
+/** Server lists are authoritative: an empty array means "none", null means the request failed. */
+async function fetchTenantList<T>(path: string, orgId?: string | null, orgSlug?: string | null): Promise<T[] | null> {
   try {
-    const params = new URLSearchParams();
-    if (orgId && orgId.trim()) params.set("orgId", orgId.trim());
-    if (orgSlug && orgSlug.trim()) params.set("orgSlug", orgSlug.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
-    const res = await fetch(`/api/v1/reports${query}`, { credentials: "include", headers: orgId ? { "x-organization-id": orgId } : undefined });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data;
-      }
-    }
+    const res = await fetch(`${path}${tenantQuery(orgId, orgSlug)}`, {
+      credentials: "include",
+      headers: orgId ? { "x-organization-id": orgId } : undefined,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? (data as T[]) : null;
   } catch {
-    // Fallback if offline
+    return null;
   }
-  return [];
+}
+
+export async function fetchServerPrograms(orgId?: string | null, orgSlug?: string | null): Promise<ProgramItem[] | null> {
+  const rows = await fetchTenantList<Record<string, unknown>>("/api/v1/programs", orgId, orgSlug);
+  return rows ? rows.map(mapServerProgram) : null;
+}
+
+export async function fetchServerDefenders(orgId?: string | null, orgSlug?: string | null): Promise<TriageMemberItem[] | null> {
+  return fetchTenantList<TriageMemberItem>("/api/v1/defenders", orgId, orgSlug);
+}
+
+export async function fetchServerReports(orgId?: string | null, orgSlug?: string | null): Promise<ReportItem[] | null> {
+  return fetchTenantList<ReportItem>("/api/v1/reports", orgId, orgSlug);
 }
 
 export async function createReportOnServer(reportData: {
@@ -303,13 +276,13 @@ export function syncServerTenantState(
   }
 ): void {
   fetchServerPrograms(orgId, orgSlug).then((progs) => {
-    if (progs && progs.length > 0 && callbacks.onPrograms) callbacks.onPrograms(progs);
+    if (progs && callbacks.onPrograms) callbacks.onPrograms(progs);
   });
   fetchServerDefenders(orgId, orgSlug).then((defs) => {
-    if (defs && defs.length > 0 && callbacks.onDefenders) callbacks.onDefenders(defs);
+    if (defs && callbacks.onDefenders) callbacks.onDefenders(defs);
   });
   fetchServerReports(orgId, orgSlug).then((reps) => {
-    if (reps && reps.length > 0 && callbacks.onReports) callbacks.onReports(reps);
+    if (reps && callbacks.onReports) callbacks.onReports(reps);
   });
   if (callbacks.onGithubConfig && orgId && orgId !== "org-acme-cyber") {
     fetchServerGithubConfig(orgId).then((cfg) => {
@@ -440,16 +413,31 @@ export async function transitionServerReportState(
   return result as Record<string, unknown>;
 }
 
-export async function revokeServerDefender(defenderId: string): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/v1/defenders/${encodeURIComponent(defenderId)}`, {
-      method: "DELETE",
-      credentials: "include",
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+export interface OffboardResult {
+  success: boolean;
+  recipientSetVersion: number;
+  removedRecipients: number;
+  affectedReportIds: string[];
+  rewrapRequired: boolean;
+}
+
+/**
+ * FR-3.8a / FR-1.3c (3): removes a defender from a program through the audited key-lifecycle route
+ * (bumps recipientSetVersion and deletes their REPORT_RECIPIENT rows). Requires a fresh TOTP step-up.
+ */
+export async function offboardServerDefender(params: {
+  orgId: string;
+  programId: string;
+  defenderId: string;
+  totpCode: string;
+}): Promise<OffboardResult> {
+  await verifyStepUp(params.totpCode);
+  return orgRequest<OffboardResult>(
+    params.orgId,
+    `/api/v1/programs/${encodeURIComponent(params.programId)}/defenders/${encodeURIComponent(params.defenderId)}/offboard`,
+    { method: "POST", body: {} },
+    "The member could not be removed",
+  );
 }
 
 export async function patchServerCvss(
@@ -488,20 +476,12 @@ export async function fetchServerGithubConfig(
   return null;
 }
 
+/** FR-6.4 / FR-1.3c (5): only ORG_OWNER, after a fresh TOTP step-up, may configure the GitHub PAT. */
 export async function saveServerGithubConfig(
-  orgId: string | null | undefined,
-  config: GithubConnectionState | null
-): Promise<boolean> {
-  if (!orgId || orgId === "org-acme-cyber") return false;
-  try {
-    const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", "x-organization-id": orgId },
-      body: JSON.stringify(config),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  orgId: string,
+  config: GithubConnectionState | null,
+  totpCode: string,
+): Promise<void> {
+  await verifyStepUp(totpCode);
+  await orgRequest(orgId, `/api/v1/organizations/${encodeURIComponent(orgId)}/github`, { method: "POST", body: config }, "The GitHub connection was not saved");
 }

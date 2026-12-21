@@ -64,6 +64,17 @@ function buildFetchMock(opts?: {
       );
     }
 
+    if (url.includes("/api/auth/mfa/step-up")) {
+      return new Response(JSON.stringify({ verified: true }), { status: 200 });
+    }
+
+    if (url.includes("/defenders/def-1/offboard") && method === "POST") {
+      return new Response(
+        JSON.stringify({ success: true, recipientSetVersion: 2, removedRecipients: 1, affectedReportIds: ["r1"], rewrapRequired: true }),
+        { status: 200 },
+      );
+    }
+
     if (url.includes("/api/auth/logout")) {
       return new Response(JSON.stringify({ success: true }), { status: 200 });
     }
@@ -118,16 +129,13 @@ function buildFetchMock(opts?: {
             name: "Bob Triager",
             email: "bob@real.com",
             role: "TRIAGER",
+            programId: "srv-prog-1",
             programName: "Server Core VDP",
             status: "ACTIVE",
           },
         ]),
         { status: 200 },
       );
-    }
-
-    if (url.includes("/api/v1/defenders") && method === "DELETE") {
-      return new Response(JSON.stringify({ success: true }), { status: 200 });
     }
 
     if (url.includes("/api/v1/invitations")) {
@@ -496,21 +504,20 @@ describe("WorkspacePage full integration DOM coverage", () => {
     if (createProgBtn) {
       fireEvent.click(createProgBtn);
       await waitFor(() =>
-        expect(
-          Array.from(document.body.querySelectorAll("form")).some((f) => f.textContent?.includes("Program Title")),
-        ).toBe(true),
+        expect(Array.from(document.body.querySelectorAll("form")).some((f) => f.textContent?.includes("Program address"))).toBe(true),
       );
-      const pf = Array.from(document.body.querySelectorAll("form")).find((f) =>
-        f.textContent?.includes("Program Title"),
-      )!;
-      fireEvent.submit(pf); // empty early return (line 434)
+      const pf = Array.from(document.body.querySelectorAll("form")).find((f) => f.textContent?.includes("Program address"))!;
       const pInputs = Array.from(pf.querySelectorAll<HTMLInputElement>("input"));
-      if (pInputs[0]) fireEvent.change(pInputs[0], { target: { value: "Mobile App VDP" } });
-      if (pInputs[1]) fireEvent.change(pInputs[1], { target: { value: "mobile-app" } });
-      const pTa = pf.querySelector("textarea");
-      if (pTa) fireEvent.change(pTa, { target: { value: "https://m.real.com\nhttps://api.real.com" } });
+      fireEvent.change(pInputs[0], { target: { value: "Mobile App VDP" } });
+      fireEvent.change(pInputs[1], { target: { value: "mobile-app" } });
+      const pTa = pf.querySelector("textarea")!;
+      fireEvent.change(pTa, { target: { value: "https://m.real.com\nhttps://api.real.com" } });
+      const codeInput = Array.from(pf.querySelectorAll<HTMLInputElement>("input")).find((i) => i.autocomplete === "one-time-code")!;
+      fireEvent.change(codeInput, { target: { value: "123456" } });
       fireEvent.submit(pf);
+      // The list shows the program the server returned, after the step-up call.
       await waitFor(() => expect(container.textContent).toContain("Mobile App VDP"));
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("/api/auth/mfa/step-up"))).toBe(true);
 
       // Reopen & close CreateProgramModal (line 1026)
       fireEvent.click(createProgBtn);
@@ -530,27 +537,17 @@ describe("WorkspacePage full integration DOM coverage", () => {
     if (invBtn) {
       fireEvent.click(invBtn);
       await waitFor(() =>
-        expect(
-          Array.from(document.body.querySelectorAll("form")).some((f) =>
-            f.textContent?.includes("Dispatch Invitation Email"),
-          ),
-        ).toBe(true),
+        expect(Array.from(document.body.querySelectorAll("form")).some((f) => f.textContent?.includes("Send invitation"))).toBe(true),
       );
-      const invForm = Array.from(document.body.querySelectorAll("form")).find((f) =>
-        f.textContent?.includes("Dispatch Invitation Email"),
-      )!;
-      fireEvent.submit(invForm); // empty email return (line 460)
-      const invEmail = invForm.querySelector<HTMLInputElement>("input");
-      if (invEmail) fireEvent.change(invEmail, { target: { value: "carol@real.com" } });
+      const invForm = Array.from(document.body.querySelectorAll("form")).find((f) => f.textContent?.includes("Send invitation"))!;
+      const invEmail = invForm.querySelector<HTMLInputElement>('input[type="email"]')!;
+      fireEvent.change(invEmail, { target: { value: "carol@real.com" } });
+      const invCode = Array.from(invForm.querySelectorAll<HTMLInputElement>("input")).find((i) => i.autocomplete === "one-time-code")!;
+      fireEvent.change(invCode, { target: { value: "123456" } });
       fireEvent.submit(invForm);
       await waitFor(() => expect(document.body.textContent).toContain("Invite sent to carol@real.com"));
-      // Clear last invite result (line 1048) & close modal (line 1037)
-      const inviteAnother = Array.from(document.body.querySelectorAll("button")).find((b) =>
-        b.textContent?.match(/Invite Another/i),
-      );
-      if (inviteAnother) fireEvent.click(inviteAnother);
-      const closeInv = document.body.querySelector(".mantine-Modal-close");
-      if (closeInv) fireEvent.click(closeInv);
+      const done = Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Done");
+      if (done) fireEvent.click(done);
     }
 
     // Dismiss memberActionSuccess alert (line 915)
@@ -563,28 +560,15 @@ describe("WorkspacePage full integration DOM coverage", () => {
     );
     if (revokeBtn) {
       fireEvent.click(revokeBtn);
-      await waitFor(() =>
-        expect(
-          Array.from(document.body.querySelectorAll('[role="dialog"]')).some((d) =>
-            d.textContent?.includes("Confirm Revocation"),
-          ),
-        ).toBe(true),
-      );
-      const revokeDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find((d) =>
-        d.textContent?.includes("Confirm Revocation"),
-      )!;
-      const cancelRevoke = Array.from(revokeDialog.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === "Cancel",
-      );
-      if (cancelRevoke) fireEvent.click(cancelRevoke);
-
-      fireEvent.click(revokeBtn);
-      await waitFor(() => expect(document.body.textContent).toContain("Confirm Revocation"));
-      const confirmRevoke = Array.from(document.body.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Confirm Revocation"),
-      );
-      if (confirmRevoke) fireEvent.click(confirmRevoke);
-      await waitFor(() => expect(container.textContent).toContain("Revoked triage access"), { timeout: 2000 });
+      await waitFor(() => expect(document.body.textContent).toContain("Remove from program"));
+      const dialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find((d) => d.textContent?.includes("Remove from program"))!;
+      const revokeCode = Array.from(dialog.querySelectorAll<HTMLInputElement>("input")).find((i) => i.autocomplete === "one-time-code")!;
+      fireEvent.change(revokeCode, { target: { value: "123456" } });
+      const confirmRevoke = Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent?.includes("Remove member"))!;
+      fireEvent.click(confirmRevoke);
+      // The banner reflects the server's offboarding result, including the reports still to re-encrypt.
+      await waitFor(() => expect(container.textContent).toContain("1 report(s) still need re-encrypting"), { timeout: 2000 });
+      expect(fetchSpy.mock.calls.some(([u]) => String(u).includes("/api/v1/programs/srv-prog-1/defenders/def-1/offboard"))).toBe(true);
     }
 
     // 6. Navigate to Discussions -> lock/unlock (927), post message (512-564), delete message (566-573)

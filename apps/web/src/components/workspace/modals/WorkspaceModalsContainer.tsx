@@ -3,7 +3,9 @@
 import React from "react";
 import { CreateWorkspaceModal } from "./CreateWorkspaceModal";
 import { CreateProgramModal } from "./CreateProgramModal";
-import { InviteMemberModal, InviteResult } from "./InviteMemberModal";
+import { InviteMemberModal } from "./InviteMemberModal";
+import type { MemberInviteResponse } from "../workspace-actions";
+import type { OffboardResult } from "../storage";
 import { RecordInternalVerificationModal, type InternalVerificationAttestation } from "./RecordInternalVerificationModal";
 import { RevokeMemberModal } from "./RevokeMemberModal";
 import { IngestReportModal } from "./IngestReportModal";
@@ -24,33 +26,19 @@ export interface WorkspaceModalsContainerProps {
   onNewDomainChange: (v: string) => void;
   creating: boolean;
 
+  // Active organization for the self-contained admin modals
+  organizationId: string;
+
   // Create Program
   createProgOpen: boolean;
   onCloseCreateProg: () => void;
-  handleCreateProgram: (e: React.FormEvent) => void;
-  newProgName: string;
-  onNewProgNameChange: (v: string) => void;
-  newProgSlug: string;
-  onNewProgSlugChange: (v: string) => void;
-  newProgVisibility: string;
-  onNewProgVisibilityChange: (v: string) => void;
-  newProgScope: string;
-  onNewProgScopeChange: (v: string) => void;
+  onProgramCreated: (program: ProgramItem) => void;
 
   // Invite Member
   inviteMemberOpen: boolean;
   onCloseInviteMember: () => void;
-  handleInviteMember: (e: React.FormEvent) => void;
-  newMemberEmail: string;
-  onNewMemberEmailChange: (v: string) => void;
-  newMemberRole: string;
-  onNewMemberRoleChange: (v: string) => void;
-  newMemberProgram: string;
-  onNewMemberProgramChange: (v: string) => void;
   programsList: ProgramItem[];
-  sendingInvite: boolean;
-  lastInviteResult?: InviteResult | null;
-  onClearLastInviteResult?: () => void;
+  onMemberInvited: (result: MemberInviteResponse, email: string) => void;
 
   // Record Internal Verification
   verifiedModalOpen: boolean;
@@ -62,8 +50,7 @@ export interface WorkspaceModalsContainerProps {
   // Revoke Member
   removeMemberTarget: TriageMemberItem | null;
   onCloseRevokeMember: () => void;
-  handleConfirmRemoveMember: () => void;
-  removingMember: boolean;
+  onMemberRemoved: (member: TriageMemberItem, result: OffboardResult) => void;
 
   // Ingest Report
   intakeModalOpen: boolean;
@@ -108,31 +95,16 @@ export function WorkspaceModalsContainer(props: WorkspaceModalsContainerProps) {
       <CreateProgramModal
         opened={props.createProgOpen}
         onClose={props.onCloseCreateProg}
-        onSubmit={props.handleCreateProgram}
-        newProgName={props.newProgName}
-        onNewProgNameChange={props.onNewProgNameChange}
-        newProgSlug={props.newProgSlug}
-        onNewProgSlugChange={props.onNewProgSlugChange}
-        newProgVisibility={props.newProgVisibility}
-        onNewProgVisibilityChange={props.onNewProgVisibilityChange}
-        newProgScope={props.newProgScope}
-        onNewProgScopeChange={props.onNewProgScopeChange}
+        organizationId={props.organizationId}
+        onCreated={props.onProgramCreated}
       />
 
       <InviteMemberModal
         opened={props.inviteMemberOpen}
         onClose={props.onCloseInviteMember}
-        onSubmit={props.handleInviteMember}
-        newMemberEmail={props.newMemberEmail}
-        onNewMemberEmailChange={props.onNewMemberEmailChange}
-        newMemberRole={props.newMemberRole}
-        onNewMemberRoleChange={props.onNewMemberRoleChange}
-        newMemberProgram={props.newMemberProgram}
-        onNewMemberProgramChange={props.onNewMemberProgramChange}
+        organizationId={props.organizationId}
         programsList={props.programsList}
-        sending={props.sendingInvite}
-        lastInviteResult={props.lastInviteResult}
-        onClearLastInviteResult={props.onClearLastInviteResult}
+        onInvited={props.onMemberInvited}
       />
 
       <RecordInternalVerificationModal
@@ -145,9 +117,9 @@ export function WorkspaceModalsContainer(props: WorkspaceModalsContainerProps) {
 
       <RevokeMemberModal
         removeMemberTarget={props.removeMemberTarget}
+        organizationId={props.organizationId}
         onClose={props.onCloseRevokeMember}
-        onConfirmRemove={props.handleConfirmRemoveMember}
-        removingMember={props.removingMember}
+        onRemoved={props.onMemberRemoved}
       />
 
       <IngestReportModal
