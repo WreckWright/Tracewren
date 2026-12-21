@@ -380,25 +380,34 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(Array.isArray(myHunterReports.body)).toBe(true);
     expect(myHunterReports.body.every((r: any) => r.programSlug === 'runtime-core')).toBe(true);
 
-    // 2. Negative DB-boundary tests (FR-8.2c): bbt_app_runtime cannot query another hunter's reports
+    // 2. Negative DB-boundary tests (FR-8.2c): bbt_app_runtime cannot forge identity even by reading bbt_core.sessions
     const runtimePrisma = app.get(PrismaService);
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
     const otherUserId = '99999999-9999-4999-8999-999999999999';
-    // (a) No user context GUC -> 0 rows even with a valid session hash
+    // (a) Matching-pair attack: read the stored token_hash directly from bbt_core.sessions as bbt_app_runtime,
+    // set app.current_user_id = session.user_id, and pass that stolen hash -> MUST return 0 rows (preimage required).
+    const stolenSessions = await runtimePrisma.$queryRaw<Array<{ user_id: string; token_hash: string }>>`
+      SELECT user_id, token_hash FROM bbt_core.sessions WHERE user_id = ${ownerUser.id}::uuid LIMIT 1
+    `;
+    expect(stolenSessions).toHaveLength(1);
+    const matchingPairAttackRows = await runtimePrisma.withUserContext(stolenSessions[0].user_id, (tx) =>
+      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${stolenSessions[0].token_hash})`,
+    );
+    expect(matchingPairAttackRows).toEqual([]);
+    // (b) No user context GUC -> 0 rows even with the real raw token
     const noCtxRows = await runtimePrisma.$queryRaw<unknown[]>`
-      SELECT * FROM bbt_core.fn_list_hunter_reports(${tokenHash})
+      SELECT * FROM bbt_core.fn_list_hunter_reports(${token})
     `;
     expect(noCtxRows).toEqual([]);
-    // (b) Mismatched user context GUC -> 0 rows even with Hunter A's valid session hash
+    // (c) Mismatched user context GUC -> 0 rows even with Hunter A's real raw token
     const mismatchRows = await runtimePrisma.withUserContext(otherUserId, (tx) =>
-      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${tokenHash})`,
+      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${token})`,
     );
     expect(mismatchRows).toEqual([]);
-    // (c) Bogus session hash -> 0 rows even with Hunter A's own user context GUC
-    const bogusHashRows = await runtimePrisma.withUserContext(ownerUser.id, (tx) =>
-      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${'0'.repeat(64)})`,
+    // (d) Bogus raw token -> 0 rows even with Hunter A's own user context GUC
+    const bogusTokenRows = await runtimePrisma.withUserContext(ownerUser.id, (tx) =>
+      tx.$queryRaw<unknown[]>`SELECT * FROM bbt_core.fn_list_hunter_reports(${'not-a-valid-session-token'})`,
     );
-    expect(bogusHashRows).toEqual([]);
+    expect(bogusTokenRows).toEqual([]);
 
     // BYP-018: Invitation send & outbox read under bbt_app_runtime FORCE RLS
     const inviteRes = await request(app.getHttpServer())

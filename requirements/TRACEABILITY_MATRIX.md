@@ -13,7 +13,7 @@
 ### Additions Introduced on Branch `ww/antigravity/ui-gaps-rtm-live-pass` (Pending Audit / Merge)
 - **Encrypted Attachment Vault UI (`FR-3.5b/c`)**: Wired live attachment listing, browser OpenPGP v6 encryption + direct R2 upload, and SHA-256-verified local decryption download in `ReportEvidenceTab.tsx` / `ReportDetailView.tsx`.
 - **Config Snapshot Read-Side Verify UI (`FR-6.3`)**: Wired `decryptAndVerifyConfigSnapshot` into `ReportRemediationTab.tsx`.
-- **Registered-Hunter "My Reports" (`FR-1.3` / `FR-8.2c`)**: Added migration `20261221090000_hunter_my_reports_rls` (`fn_list_hunter_reports(TEXT)` bound in-database to `app.current_user_id` + active `sessions.token_hash`), `GET /api/v1/hunter/reports`, and `/hunter/reports` UI.
+- **Registered-Hunter "My Reports" (`FR-1.3` / `FR-8.2c`)**: Added migration `20261221090000_hunter_my_reports_rls` (`fn_list_hunter_reports(TEXT)` bound in-database to `app.current_user_id` + `pg_catalog.sha256(p_raw_session_token)` preimage match against active `sessions.token_hash`), `GET /api/v1/hunter/reports`, and `/hunter/reports` UI.
 - **Performance Smoke Script (`NFR-01`) & Word Deliverable**: Added `apps/api/test/perf/k6-smoke.js` and generated formatted `requirements/TRACEABILITY_MATRIX.docx`.
 
 ### Remaining Pending External / Academic Items

@@ -1,7 +1,10 @@
 -- Hardened SECURITY DEFINER lookup for registered hunters to list ONLY their own submitted reports (FR-1.3 / FR-8.2c).
--- In-database identity binding: requires BOTH transaction-local `app.current_user_id` (set by withUserContext)
--- AND a matching, non-expired `bbt_core.sessions` row (`token_hash = p_session_token_hash AND user_id = app.current_user_id`).
--- Direct callers at the bbt_app_runtime boundary cannot request another hunter's reports without holding that hunter's active session hash.
+-- Cryptographic in-database identity proof: accepts the caller's RAW session token (never stored in the DB),
+-- hashes it inside PostgreSQL via built-in pg_catalog.sha256(), and verifies BOTH:
+--   1. transaction-local `app.current_user_id` is set, AND
+--   2. `bbt_core.sessions` holds an active, non-expired row with `token_hash = sha256(p_raw_session_token)` and `user_id = app.current_user_id`.
+-- Because `bbt_core.sessions` only stores SHA-256 hashes, even a compromised bbt_app_runtime caller that SELECTs
+-- another user's `token_hash` from `bbt_core.sessions` cannot forge the preimage to read that user's reports.
 
 GRANT SELECT ON bbt_core.reports, bbt_core.programs, bbt_core.sessions TO bbt_fn_owner;
 
@@ -17,7 +20,7 @@ CREATE POLICY rls_reports_hunter_self_definer ON bbt_core.reports
 
 DROP FUNCTION IF EXISTS bbt_core.fn_list_hunter_reports(UUID);
 
-CREATE OR REPLACE FUNCTION bbt_core.fn_list_hunter_reports(p_session_token_hash TEXT)
+CREATE OR REPLACE FUNCTION bbt_core.fn_list_hunter_reports(p_raw_session_token TEXT)
 RETURNS TABLE (
   id UUID,
   display_id TEXT,
@@ -40,7 +43,8 @@ SET search_path = pg_catalog, bbt_core, pg_temp
 AS $$
 DECLARE
   v_caller_id UUID := NULLIF(pg_catalog.current_setting('app.current_user_id', true), '')::uuid;
-  v_clean_hash TEXT := trim(COALESCE(p_session_token_hash, ''));
+  v_clean_token TEXT := trim(COALESCE(p_raw_session_token, ''));
+  v_computed_hash TEXT;
   v_session_valid BOOLEAN := false;
   v_rep RECORD;
   v_prog RECORD;
@@ -53,15 +57,17 @@ BEGIN
           pg_catalog.set_config('app.definer_public_directory', 'OFF', true),
           pg_catalog.set_config('app.quota_exempt_reason', '', true);
 
-  IF v_caller_id IS NULL OR v_clean_hash = '' THEN
+  IF v_caller_id IS NULL OR v_clean_token = '' THEN
     RETURN;
   END IF;
 
-  -- In-database identity proof: verify caller holds an active, non-expired session for v_caller_id
+  -- Preimage proof: hash the raw session token inside PostgreSQL so stolen DB token_hash values cannot pass
+  v_computed_hash := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(v_clean_token, 'UTF8')), 'hex');
+
   SELECT EXISTS (
     SELECT 1
     FROM bbt_core.sessions s
-    WHERE s.token_hash = v_clean_hash
+    WHERE s.token_hash = v_computed_hash
       AND s.user_id = v_caller_id
       AND s.expires_at > NOW()
   ) INTO v_session_valid;

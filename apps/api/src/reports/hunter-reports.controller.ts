@@ -21,10 +21,29 @@ interface HunterReportDefinerRow {
   updated_at: Date;
 }
 
+function extractRawSessionToken(req: Request): string | null {
+  const cookies = (req as { cookies?: Record<string, string> }).cookies;
+  if (cookies?.caulvyn_session) {
+    return cookies.caulvyn_session;
+  }
+  const cookieHeader = req.headers?.cookie;
+  if (typeof cookieHeader === 'string') {
+    const match = cookieHeader.match(/(?:^|;\s*)caulvyn_session=([^;]+)/);
+    if (match?.[1]) return decodeURIComponent(match[1]);
+  }
+  const authHeader = req.headers?.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  return null;
+}
+
 /**
  * Registered-hunter self-service report list (FR-1.3 / FR-8.2c).
- * Binds caller identity strictly in-database via `withUserContext(userId)` + active
- * `sessions.token_hash` verification inside `bbt_core.fn_list_hunter_reports(TEXT)`.
+ * Proves caller identity cryptographically in-database: passes the raw session token
+ * inside `withUserContext(userId)` so `bbt_core.fn_list_hunter_reports(TEXT)` computes
+ * `sha256(p_raw_session_token)` inside PostgreSQL and verifies an active `sessions` row.
  */
 @Controller('v1/hunter')
 @UseGuards(SessionAuthGuard)
@@ -33,13 +52,13 @@ export class HunterReportsController {
 
   @Get('reports')
   async listMyReports(@CurrentUser('id') userId: string, @Req() req: Request) {
-    const tokenHash = (req as { session?: { tokenHash?: string } }).session?.tokenHash;
-    if (!tokenHash) {
-      throw new UnauthorizedException('Active session hash is required to list hunter reports.');
+    const rawToken = extractRawSessionToken(req);
+    if (!rawToken) {
+      throw new UnauthorizedException('Active session token is required to list hunter reports.');
     }
     const rows = await this.prisma.withUserContext(userId, (tx) =>
       tx.$queryRaw<HunterReportDefinerRow[]>`
-        SELECT * FROM bbt_core.fn_list_hunter_reports(${tokenHash})
+        SELECT * FROM bbt_core.fn_list_hunter_reports(${rawToken})
       `,
     );
     return rows.map((row) => ({

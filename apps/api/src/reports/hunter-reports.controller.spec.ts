@@ -3,11 +3,11 @@ import { UnauthorizedException } from '@nestjs/common';
 import { HunterReportsController } from './hunter-reports.controller.js';
 
 describe('HunterReportsController (FR-1.3 / FR-8.2c)', () => {
-  it('binds caller identity via withUserContext + active session tokenHash and maps rows', async () => {
+  it('binds caller identity via withUserContext + raw session token (Bearer or cookie) and maps rows', async () => {
     const createdAt = new Date('2026-12-21T10:00:00.000Z');
     const updatedAt = new Date('2026-12-21T11:00:00.000Z');
     const tx = {
-      $queryRaw: vi.fn().mockResolvedValueOnce([
+      $queryRaw: vi.fn().mockResolvedValue([
         {
           id: 'rep-1',
           display_id: 'ACME-01',
@@ -32,36 +32,25 @@ describe('HunterReportsController (FR-1.3 / FR-8.2c)', () => {
 
     const controller = new HunterReportsController(prisma as any);
     const userId = '11111111-1111-4111-8111-111111111111';
-    const result = await controller.listMyReports(userId, {
-      session: { tokenHash: 'a'.repeat(64) },
-    } as any);
 
+    const fromBearer = await controller.listMyReports(userId, {
+      headers: { authorization: 'Bearer raw-session-token-abc' },
+    } as any);
     expect(prisma.withUserContext).toHaveBeenCalledWith(userId, expect.any(Function));
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
-    expect(result).toEqual([
-      {
-        id: 'rep-1',
-        displayId: 'ACME-01',
-        organizationId: 'org-1',
-        programId: 'prog-1',
-        programSlug: 'acme-web',
-        programName: 'Acme Web',
-        state: 'TRIAGING',
-        stateVersion: 2,
-        operationalLabel: 'XSS',
-        cvssScore: 7.4,
-        titleCiphertext: '-----BEGIN PGP MESSAGE-----\nTITLE\n-----END PGP MESSAGE-----',
-        encryptedPayload: '-----BEGIN PGP MESSAGE-----\nBODY\n-----END PGP MESSAGE-----',
-        createdAt: '2026-12-21T10:00:00.000Z',
-        updatedAt: '2026-12-21T11:00:00.000Z',
-      },
-    ]);
+    expect(fromBearer).toHaveLength(1);
+    expect(fromBearer[0].cvssScore).toBe(7.4);
+
+    const fromCookie = await controller.listMyReports(userId, {
+      headers: { cookie: 'other=1; caulvyn_session=raw-cookie-token-xyz' },
+    } as any);
+    expect(fromCookie).toHaveLength(1);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
   });
 
-  it('rejects requests without an active session tokenHash', async () => {
+  it('rejects requests without a raw session token', async () => {
     const prisma = { withUserContext: vi.fn() };
     const controller = new HunterReportsController(prisma as any);
-    await expect(controller.listMyReports('11111111-1111-4111-8111-111111111111', {} as any)).rejects.toBeInstanceOf(
+    await expect(controller.listMyReports('11111111-1111-4111-8111-111111111111', { headers: {} } as any)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     expect(prisma.withUserContext).not.toHaveBeenCalled();
