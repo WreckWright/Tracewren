@@ -290,20 +290,16 @@ export function VideoGuideSection() {
                 aspectRatio: "16 / 9",
                 maxHeight: "680px",
                 backgroundColor: "#0D1214",
-                cursor: "pointer",
                 overflow: "hidden",
               }}
-              onClick={() => setModalOpen(true)}
-              role="button"
-              tabIndex={0}
-              aria-label="Play Caulvyn product walkthrough video"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setModalOpen(true);
-                }
-              }}
             >
+              {/* One real button covers the poster; the player chrome below stays visible but outside its name. */}
+              <button
+                type="button"
+                className="video-poster-hit"
+                aria-label="Play Caulvyn product walkthrough video"
+                onClick={() => setModalOpen(true)}
+              />
               {/* Loading Shimmer Placeholder until completely loaded */}
               {!videoThumbLoaded && (
                 <div className="skeleton-shimmer-effect" aria-hidden="true" />
@@ -318,7 +314,7 @@ export function VideoGuideSection() {
                 <img
                   ref={thumbImgRef}
                   src="/hero-product-preview.png"
-                  alt="Caulvyn vulnerability report interface preview with workspace export across authorization boundary"
+                  alt=""
                   loading="lazy"
                   decoding="async"
                   onLoad={() => setVideoThumbLoaded(true)}
@@ -447,7 +443,7 @@ export function VideoGuideSection() {
                         <polygon points="5 3 19 12 5 21 5 3" />
                       </svg>
                     </Box>
-                    <Text
+                    <Text aria-hidden="true"
                       style={{
                         fontFamily: "var(--font-mono)",
                         fontSize: "0.74rem",
@@ -459,7 +455,7 @@ export function VideoGuideSection() {
                   </Group>
 
                   <Group gap={10} wrap="nowrap" align="center">
-                    <span
+                    <span aria-hidden="true"
                       style={{
                         padding: "2px 6px",
                         borderRadius: "4px",

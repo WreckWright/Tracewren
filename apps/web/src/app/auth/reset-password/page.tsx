@@ -3,11 +3,10 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Alert, Anchor, Button, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
-import { AuthShell } from "@/components/auth/AuthShell";
+import { Alert, Button, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
+import { AuthFrame } from "@/components/auth/AuthFrame";
+import { LockIcon, MailIcon } from "@/components/auth/AuthFieldIcons";
 import { confirmPasswordReset, requestPasswordReset } from "@/lib/account-api";
-
-const TOUCH = { root: { minHeight: 44 } };
 
 function RequestForm() {
   const [email, setEmail] = useState("");
@@ -41,8 +40,19 @@ function RequestForm() {
     <form onSubmit={submit} noValidate>
       <Stack gap="md">
         {error && <Alert color="red" variant="light" role="alert">{error}</Alert>}
-        <TextInput label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.currentTarget.value)} required />
-        <Button type="submit" loading={busy} styles={TOUCH}>Send reset link</Button>
+        <TextInput
+          label="Email"
+          type="email"
+          placeholder="you@example.com"
+          leftSection={<MailIcon />}
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.currentTarget.value)}
+          required
+        />
+        <Button type="submit" loading={busy} fullWidth>
+          Send reset link
+        </Button>
       </Stack>
     </form>
   );
@@ -77,7 +87,9 @@ function ConfirmForm({ token }: { token: string }) {
         <Alert color="teal" variant="light" role="status">
           Password changed. Every device that was signed in has been signed out.
         </Alert>
-        <Button component={Link} href="/auth/login" styles={TOUCH}>Sign in</Button>
+        <Button component={Link} href="/auth/login" fullWidth>
+          Sign in
+        </Button>
       </Stack>
     );
   }
@@ -85,10 +97,31 @@ function ConfirmForm({ token }: { token: string }) {
     <form onSubmit={submit} noValidate>
       <Stack gap="md">
         {error && <Alert color="red" variant="light" role="alert">{error}</Alert>}
-        <PasswordInput label="New password" description="At least 12 characters." autoComplete="new-password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} required />
-        <PasswordInput label="Confirm new password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.currentTarget.value)} required />
-        <Text size="xs" c="dimmed">Your encryption keys and their passphrases do not change.</Text>
-        <Button type="submit" loading={busy} styles={TOUCH}>Set new password</Button>
+        <PasswordInput
+          label="New password"
+          description="At least 12 characters."
+          placeholder="Your new password"
+          leftSection={<LockIcon />}
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.currentTarget.value)}
+          required
+        />
+        <PasswordInput
+          label="Confirm new password"
+          placeholder="Repeat your new password"
+          leftSection={<LockIcon />}
+          autoComplete="new-password"
+          value={confirm}
+          onChange={(e) => setConfirm(e.currentTarget.value)}
+          required
+        />
+        <Text size="xs" c="dimmed">
+          Your encryption keys and their passphrases do not change.
+        </Text>
+        <Button type="submit" loading={busy} fullWidth>
+          Set new password
+        </Button>
       </Stack>
     </form>
   );
@@ -98,16 +131,24 @@ function ResetPasswordContent() {
   const token = useSearchParams().get("token");
   const validToken = token && /^[0-9a-f]{64}$/.test(token) ? token : null;
   return (
-    <AuthShell
-      title={validToken ? "Choose a new password" : "Reset your password"}
-      subtitle={validToken ? "Setting a new password signs out every device." : "We will email you a link to choose a new password."}
+    <AuthFrame
+      title={validToken ? ["Choose a", "new password"] : ["Reset your", "password"]}
+      subtitle={
+        validToken
+          ? "Setting a new password signs out every device."
+          : "We will email you a link to choose a new password."
+      }
+      footer={<Link href="/auth/login">Back to sign in</Link>}
     >
       <Stack gap="md">
-        {token && !validToken && <Alert color="red" variant="light" role="alert">This reset link is not valid. Ask for a new one below.</Alert>}
+        {token && !validToken && (
+          <Alert color="red" variant="light" role="alert">
+            This reset link is not valid. Ask for a new one below.
+          </Alert>
+        )}
         {validToken ? <ConfirmForm token={validToken} /> : <RequestForm />}
-        <Anchor component={Link} href="/auth/login" size="sm">Back to sign in</Anchor>
       </Stack>
-    </AuthShell>
+    </AuthFrame>
   );
 }
 

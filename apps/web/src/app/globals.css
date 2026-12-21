@@ -65,7 +65,12 @@
   --accent-coral-text: #B4432F;
   /* Text on the warm severity fills (coral High, apricot Medium): 6.29:1 on coral. */
   --severity-on-warm-text: #3B1610;
+  /* Severity label text on cards (light): critical 6.47, high 5.18, medium 13.9 on #FFFFFF. */
+  --sev-critical-text: #B91C1C;
+  --sev-high-text: #C2410C;
+  --sev-medium-text: #0B2E22;
   --accent-teal-text: #2D7A76;
+  --badge-open-text: var(--heading-accent);
   --accent-sage-text: #4F6B45;
 
   /* Typography Colors (Near-Black Ink) */
@@ -146,12 +151,43 @@
   /* Touch / Click Accessibility Invariant */
   --target-min-height: 44px;
 
+  /* Auth Split-Screen & Editorial Showcase Tokens (Light) */
+  --auth-bg: #FFFFFF;
+  --auth-field: #F2F4F3;
+  --auth-input-bg: #FFFFFF;
+  --auth-input-border: #D9DEDB;
+  --auth-input-hover: #B8C4C1;
+  --auth-focus-ring: rgba(24, 96, 93, 0.14);
+  --auth-panel-bg: linear-gradient(160deg, #134441 0%, #0D2F2D 55%, #091F1E 100%);
+  --auth-panel-border: rgba(161, 206, 197, 0.14);
+  --auth-panel-ink: #F7F8F7;
+  --auth-panel-muted: rgba(247, 248, 247, 0.76);
+  --auth-pill-bg: rgba(255, 255, 255, 0.08);
+  --auth-pill-border: rgba(161, 206, 197, 0.24);
+  --auth-pill-ink: #E6F2EF;
+  --auth-qr-bg: #FFFFFF;
+  --auth-art-card-1: #184744;
+  --auth-art-card-2: #0F2E2C;
+  --auth-art-card-back: #113533;
+  --auth-art-deep: #0D2624;
+  --auth-art-glow-end: #0E312F;
+
   /* Responsive Spatial Grid (Max width 1600px) */
   --sidebar-width: 260px;
   --topbar-height: 100px;
   --container-max-width: 1600px;
   --content-padding-x: 2rem;
   --content-padding-y: 1.5rem;
+}
+
+[data-mantine-color-scheme="dark"] {
+  --auth-bg: #0C1214;
+  --auth-field: #162226;
+  --auth-input-bg: #121C20;
+  --auth-input-border: #25363D;
+  --auth-input-hover: #38515B;
+  --auth-focus-ring: rgba(161, 206, 197, 0.18);
+  --auth-panel-bg: linear-gradient(160deg, #102A29 0%, #0A1B1B 60%, #071213 100%);
 }
 
 /* --------------------------------------------------------------------------
@@ -754,7 +790,9 @@ svg.theme-toggle-icon-moon {
   color: var(--text-secondary);
   text-decoration: none;
   transition: color 150ms ease, transform 150ms ease;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   line-height: 1.5;
 }
 
@@ -827,6 +865,7 @@ svg.theme-toggle-icon-moon {
 .nav-link {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   padding: 0.5rem 0.85rem;
   border-radius: var(--radius-sm);
   font-size: 0.92rem;

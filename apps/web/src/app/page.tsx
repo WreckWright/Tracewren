@@ -16,6 +16,7 @@ import { CtaBannerSection } from "@/components/landing/CtaBannerSection";
 export default function HomePage() {
   return (
     <Box
+      className="landing-root"
       style={{
         minHeight: "100vh",
         display: "flex",

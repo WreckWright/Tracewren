@@ -116,7 +116,7 @@ export function Navbar() {
             {/* 1. Left: Simple Avatar Placeholder + Brand Title */}
             <Link
               href="/"
-              aria-label="caulvyn home"
+              className="touch-link"
               style={{
                 textDecoration: "none",
                 display: "inline-flex",
@@ -126,6 +126,7 @@ export function Navbar() {
             >
               {/* Avatar Placeholder */}
               <Avatar
+                aria-hidden="true"
                 radius="xl"
                 size={34}
                 color="gray"
@@ -169,6 +170,7 @@ export function Navbar() {
                   <Link
                     key={link.label}
                     href={link.href}
+                    className="touch-link"
                     style={{
                       fontFamily: "var(--font-sans)",
                       fontSize: "1rem",
@@ -260,6 +262,7 @@ export function Navbar() {
                 <>
                   <Link
                     href="/auth/login"
+                    className="touch-link"
                     style={{
                       fontFamily: "var(--font-sans)",
                       fontSize: "0.98rem",
@@ -284,6 +287,7 @@ export function Navbar() {
 
                   <Link
                     href="/workspace/new"
+                    className="touch-link"
                     style={{
                       fontFamily: "var(--font-sans)",
                       fontSize: "0.95rem",
@@ -323,8 +327,8 @@ export function Navbar() {
                 onClick={toggle}
                 aria-label={opened ? "Close navigation menu" : "Open navigation menu"}
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: 44,
+                  height: 44,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -419,7 +423,7 @@ export function Navbar() {
               <Link
                 href="/"
                 onClick={close}
-                aria-label="caulvyn home"
+                className="touch-link"
                 style={{
                   textDecoration: "none",
                   display: "inline-flex",
@@ -428,6 +432,7 @@ export function Navbar() {
                 }}
               >
                 <Avatar
+                  aria-hidden="true"
                   radius="xl"
                   size={32}
                   variant="filled"
@@ -524,6 +529,7 @@ export function Navbar() {
                   <Link
                     key={link.label}
                     href={link.href}
+                    className="touch-link"
                     onClick={close}
                     style={{
                       fontFamily: "var(--font-sans)",

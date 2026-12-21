@@ -2,13 +2,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Alert, Anchor, Button, Group, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
-import { AuthShell } from "@/components/auth/AuthShell";
+import { Alert, Button, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
+import { AuthFrame } from "@/components/auth/AuthFrame";
+import { KeyIcon, LockIcon, MailIcon, UserIcon } from "@/components/auth/AuthFieldIcons";
 import { registerResearcher } from "@/lib/account-api";
 import { downloadTextFile } from "@/lib/settings-api";
 import { setCachedAuthUser } from "@/lib/auth-session-cache";
-
-const TOUCH = { root: { minHeight: 44 } };
 
 /** SCR-09 /auth/register: researcher accounts. Organizations are created at /workspace/new. */
 export default function RegisterPage() {
@@ -44,42 +43,102 @@ export default function RegisterPage() {
 
   if (created) {
     return (
-      <AuthShell title="Account created" subtitle="Your private key was downloaded to this device.">
+      <AuthFrame
+        title="Account created"
+        subtitle="Your private key was downloaded to this device."
+        footer={<Link href="/auth/login">Go to sign in</Link>}
+      >
         <Stack gap="md">
           <Alert color="teal" variant="light" role="status">
             Keep the downloaded key file and its passphrase together somewhere safe. Replies to your reports are encrypted to it,
             and the server cannot recover it for you.
           </Alert>
           <Text size="xs" c="dimmed" ff="monospace" style={{ wordBreak: "break-all" }}>Key fingerprint {created.fingerprint}</Text>
-          <Button component={Link} href="/programs" styles={TOUCH}>Browse programs</Button>
+          <Button component={Link} href="/programs" fullWidth>Browse programs</Button>
         </Stack>
-      </AuthShell>
+      </AuthFrame>
     );
   }
 
   return (
-    <AuthShell title="Create a researcher account" subtitle="Report vulnerabilities under your name and follow every fix to verification.">
+    <AuthFrame
+      title={["Report under", "your own name"]}
+      subtitle="Create a researcher account to follow every report you send through to a verified fix."
+      footer={
+        <Stack gap={6} align="center">
+          <span>
+            Already have an account? <Link href="/auth/login">Log in</Link>
+          </span>
+          <span>
+            Setting up a team? <Link href="/workspace/new">Create an organization</Link>
+          </span>
+        </Stack>
+      }
+    >
       <form onSubmit={submit} noValidate>
         <Stack gap="md">
           {error && <Alert color="red" variant="light" role="alert">{error}</Alert>}
-          <TextInput label="Name or handle" description="Optional. Shown to programs you report to." value={fullName} onChange={(e) => setFullName(e.currentTarget.value)} autoComplete="nickname" maxLength={80} />
-          <TextInput label="Email" type="email" value={email} onChange={(e) => setEmail(e.currentTarget.value)} autoComplete="email" required />
-          <PasswordInput label="Password" description="At least 12 characters." value={password} onChange={(e) => setPassword(e.currentTarget.value)} autoComplete="new-password" required />
-          <Stack gap={4}>
+          <TextInput
+            label="Name or handle"
+            description="Optional. Shown to programs you report to."
+            placeholder="alex-rivera"
+            leftSection={<UserIcon />}
+            value={fullName}
+            onChange={(e) => setFullName(e.currentTarget.value)}
+            autoComplete="nickname"
+            maxLength={80}
+          />
+          <TextInput
+            label="Email"
+            type="email"
+            placeholder="you@example.com"
+            leftSection={<MailIcon />}
+            value={email}
+            onChange={(e) => setEmail(e.currentTarget.value)}
+            autoComplete="email"
+            required
+          />
+          <PasswordInput
+            label="Password"
+            description="At least 12 characters."
+            placeholder="Your password"
+            leftSection={<LockIcon />}
+            value={password}
+            onChange={(e) => setPassword(e.currentTarget.value)}
+            autoComplete="new-password"
+            required
+          />
+          <Stack gap={4} mt={6}>
             <Text size="sm" fw={600}>Encryption key</Text>
             <Text size="xs" c="dimmed">
               Your browser makes a key that only you hold. Its passphrase protects the key file you will download; a password reset does not change it.
             </Text>
           </Stack>
-          <PasswordInput label="Key passphrase" description="At least 12 characters, different from your password." value={keyPassphrase} onChange={(e) => setKeyPassphrase(e.currentTarget.value)} autoComplete="new-password" required />
-          <PasswordInput label="Confirm key passphrase" value={keyConfirm} onChange={(e) => setKeyConfirm(e.currentTarget.value)} autoComplete="new-password" required />
-          <Button type="submit" loading={busy} styles={TOUCH}>Create account and download key</Button>
-          <Group justify="space-between" gap="xs">
-            <Anchor component={Link} href="/auth/login" size="sm">I already have an account</Anchor>
-            <Anchor component={Link} href="/workspace/new" size="sm">Set up an organization instead</Anchor>
-          </Group>
+          <PasswordInput
+            label="Key passphrase"
+            description="At least 12 characters, different from your password."
+            placeholder="Key passphrase"
+            leftSection={<KeyIcon />}
+            value={keyPassphrase}
+            onChange={(e) => setKeyPassphrase(e.currentTarget.value)}
+            autoComplete="new-password"
+            required
+          />
+          <PasswordInput
+            label="Confirm key passphrase"
+            placeholder="Repeat the key passphrase"
+            leftSection={<KeyIcon />}
+            value={keyConfirm}
+            onChange={(e) => setKeyConfirm(e.currentTarget.value)}
+            autoComplete="new-password"
+            required
+          />
+          <Button type="submit" loading={busy} fullWidth mt={4}>Create account and download key</Button>
+          <Button component={Link} href="/programs" variant="default" fullWidth>
+            Report without an account
+          </Button>
         </Stack>
       </form>
-    </AuthShell>
+    </AuthFrame>
   );
 }

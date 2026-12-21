@@ -219,7 +219,12 @@
   /* Accent text on dark cards (#152024): >= 7:1. */
   --accent-coral-text: #F9A093;
   --accent-teal-text: #7FC4BA;
+  --badge-open-text: #7FC4BA;
   --accent-sage-text: #B5CCAB;
+  /* Severity label text on dark cards (#152024): 6.0 / 7.3 / 9.6. */
+  --sev-critical-text: #F87171;
+  --sev-high-text: #FB923C;
+  --sev-medium-text: #A1CEC5;
 
   /* Alternating Section Background Tokens (Dark) */
   --section-alt-bg: #12181B;         /* Elevated dark slate differentiator */
@@ -560,4 +565,28 @@
 .mantine-Checkbox-body {
   min-height: 44px;
   align-items: center;
+}
+
+/* Landing: every button-like control meets the 44px floor, including ones sized inline. */
+.landing-root button,
+.landing-root [role="button"] {
+  min-height: 44px !important;
+}
+
+/* Full-cover play target over the landing video poster. */
+.video-poster-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.video-poster-hit:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: -3px;
 }

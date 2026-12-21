@@ -98,7 +98,7 @@ export function WorkBehindSection() {
 
           <Link
             href="/platform"
-            className="link-accent"
+            className="link-accent touch-link"
             style={{
               color: "var(--link-accent, #0B2E22)",
             }}

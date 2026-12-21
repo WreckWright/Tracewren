@@ -8,7 +8,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Divider,
   Group,
   PasswordInput,
   SegmentedControl,
@@ -16,7 +15,8 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { AuthShell } from "@/components/auth/AuthShell";
+import { AuthFrame } from "@/components/auth/AuthFrame";
+import { CodeIcon, LockIcon, MailIcon } from "@/components/auth/AuthFieldIcons";
 import { setCachedAuthUser } from "@/lib/auth-session-cache";
 import { isMfaRequiredResponse } from "@/lib/auth-login";
 
@@ -54,7 +54,6 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      // Dispatch authentication request to backend
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -71,7 +70,9 @@ export default function LoginPage() {
       const loginData = await response.json().catch(() => null);
       if (isMfaRequiredResponse(loginData)) {
         setShowMfa(true);
-        setErrorMessage(loginData.message || "Step-up TOTP MFA required for this account. Please enter your 6-digit code.");
+        setErrorMessage(
+          loginData.message || "Step-up TOTP MFA required for this account. Please enter your 6-digit code.",
+        );
         return;
       }
 
@@ -86,8 +87,8 @@ export default function LoginPage() {
         setCachedAuthUser(loginData.user);
       }
 
-      // Researchers without an organization go to the program directory instead of an empty workspace.
-      const destination = Array.isArray(loginData.memberships) && loginData.memberships.length === 0 ? "/programs" : "/workspace";
+      const destination =
+        Array.isArray(loginData.memberships) && loginData.memberships.length === 0 ? "/programs" : "/workspace";
       setSuccessMessage("Signed in. Redirecting...");
       setTimeout(() => {
         window.location.href = destination;
@@ -101,393 +102,150 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthShell
-      title="Sign in to your workspace"
-      subtitle="Access end-to-end encrypted vulnerability triage, remediation pipelines, and verified retests."
+    <AuthFrame
+      title={["Welcome", "back"]}
+      subtitle="Sign in to access encrypted vulnerability reports, fixes, and verified retests."
+      footer={
+        <Stack gap={6} align="center">
+          <span>
+            New organization? <Link href="/workspace/new">Create workspace</Link>
+          </span>
+          <span>
+            Reporting vulnerabilities? <Link href="/auth/register">Create a researcher account</Link>
+          </span>
+        </Stack>
+      }
     >
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} noValidate>
         <Stack gap="md">
-          {/* Account Category Selector */}
-          <Box>
-            <Text
-              size="xs"
-              fw={600}
-              style={{
-                fontFamily: "var(--font-sans)",
-                color: "var(--text-secondary)",
-                marginBottom: 6,
-              }}
-            >
-              Signing in as
-            </Text>
-            <SegmentedControl
-              value={accountType}
-              onChange={(val) => setAccountType(val as "defender" | "hunter")}
-              fullWidth
-              size="sm"
-              data={[
-                {
-                  label: (
-                    <span>
-                      <span className="auth-segmented-full">Organization Defender / Owner</span>
-                      <span className="auth-segmented-short">Defender / Owner</span>
-                    </span>
-                  ),
-                  value: "defender",
-                },
-                {
-                  label: (
-                    <span>
-                      <span className="auth-segmented-full">Security Researcher</span>
-                      <span className="auth-segmented-short">Researcher</span>
-                    </span>
-                  ),
-                  value: "hunter",
-                },
-              ]}
-              styles={{
-                root: {
-                  backgroundColor: "var(--surface-subtle)",
-                  border: "1px solid var(--border-subtle)",
-                },
-                indicator: {
-                  backgroundColor: "var(--surface-card)",
-                  boxShadow: "0 1px 3px rgba(0, 0, 0, 0.1)",
-                },
-                label: {
-                  fontFamily: "var(--font-sans)",
-                  fontSize: "0.80rem",
-                  fontWeight: 600,
-                  color: "var(--text-primary)",
-                  padding: "6px 8px",
-                },
-              }}
-            />
-          </Box>
+          <SegmentedControl
+            value={accountType}
+            onChange={(val) => setAccountType(val as "defender" | "hunter")}
+            fullWidth
+            size="sm"
+            aria-label="Account type"
+            data={[
+              {
+                label: (
+                  <span>
+                    <span className="auth-segmented-full">Defender / Owner</span>
+                    <span className="auth-segmented-short">Defender</span>
+                  </span>
+                ),
+                value: "defender",
+              },
+              {
+                label: (
+                  <span>
+                    <span className="auth-segmented-full">Researcher</span>
+                    <span className="auth-segmented-short">Researcher</span>
+                  </span>
+                ),
+                value: "hunter",
+              },
+            ]}
+          />
 
-          {/* Feedback Alerts */}
           {errorMessage && (
-            <Alert
-              color="red"
-              variant="light"
-              title="Authentication Notice"
-              styles={{
-                root: {
-                  borderRadius: "8px",
-                  border: "1px solid rgba(220, 38, 38, 0.25)",
-                },
-                title: { fontWeight: 600, fontSize: "0.85rem" },
-                message: { fontSize: "0.82rem" },
-              }}
-            >
+            <Alert color="red" variant="light" title="Authentication Notice" role="alert">
               {errorMessage}
             </Alert>
           )}
 
           {successMessage && (
-            <Alert
-              color="green"
-              variant="light"
-              title="Clearance Granted"
-              styles={{
-                root: {
-                  borderRadius: "8px",
-                  border: "1px solid rgba(34, 197, 94, 0.25)",
-                },
-                title: { fontWeight: 600, fontSize: "0.85rem" },
-                message: { fontSize: "0.82rem" },
-              }}
-            >
+            <Alert color="teal" variant="light" title="Clearance Granted" role="status">
               {successMessage}
             </Alert>
           )}
 
-          {/* Email Input */}
           <TextInput
             label="Work email"
             type="email"
             required
             placeholder={accountType === "defender" ? "sarah@startup.io" : "alex@analytical.org"}
+            leftSection={<MailIcon />}
             value={email}
             onChange={(e) => setEmail(e.currentTarget.value)}
             disabled={loading}
-            styles={{
-              label: {
-                fontFamily: "var(--font-sans)",
-                fontSize: "0.84rem",
-                fontWeight: 600,
-                color: "var(--text-primary)",
-                marginBottom: 4,
-              },
-              input: {
-                fontFamily: "var(--font-sans)",
-                fontSize: "0.9rem",
-                backgroundColor: "var(--canvas-bg)",
-                borderColor: "var(--border-contrast)",
-                borderRadius: "8px",
-                color: "var(--text-primary)",
-                height: 42,
-              },
-            }}
+            autoComplete="email"
           />
 
-          {/* Password is always required; TOTP is an additional factor. */}
           <Box>
-              <Group justify="space-between" mb={4}>
-                <Text
-                  component="label"
-                  size="sm"
-                  fw={600}
-                  style={{
-                    fontFamily: "var(--font-sans)",
-                    fontSize: "0.84rem",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  Password
-                </Text>
-                <Anchor
-                  component={Link}
-                  href="/auth/reset-password"
-                  className="touch-link"
-                  size="xs"
-                  style={{
-                    color: "var(--heading-accent, #16654C)",
-                    fontWeight: 500,
-                  }}
-                >
-                  Forgot password?
-                </Anchor>
-              </Group>
-              <PasswordInput
-                required
-                placeholder="••••••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.currentTarget.value)}
-                disabled={loading}
-                styles={{
-                  input: {
-                    fontFamily: "var(--font-sans)",
-                    fontSize: "0.9rem",
-                    backgroundColor: "var(--canvas-bg)",
-                    borderColor: "var(--border-contrast)",
-                    borderRadius: "8px",
-                    color: "var(--text-primary)",
-                    height: 42,
-                  },
-                }}
-              />
+            <Group justify="space-between" align="center" mb={4}>
+              <Text component="label" htmlFor="login-password" size="xs" fw={600}>
+                Password
+              </Text>
+              <Anchor component={Link} href="/auth/reset-password" size="xs" fw={600}>
+                Forgot password?
+              </Anchor>
+            </Group>
+            <PasswordInput
+              id="login-password"
+              required
+              placeholder="Your password"
+              leftSection={<LockIcon />}
+              value={password}
+              onChange={(e) => setPassword(e.currentTarget.value)}
+              disabled={loading}
+              autoComplete="current-password"
+            />
           </Box>
 
-          {/* Authenticator TOTP is shown for step-up MFA. */}
           {showMfa ? (
             <TextInput
               required
               label="6-Digit Authenticator TOTP Code"
               description="Required for Workspace Administrator and privileged roles."
               placeholder="123456"
+              inputMode="numeric"
               maxLength={6}
+              leftSection={<CodeIcon />}
               value={totpCode}
               onChange={(e) => setTotpCode(e.currentTarget.value.replace(/\D/g, ""))}
               disabled={loading}
+              autoComplete="one-time-code"
               autoFocus
-              styles={{
-                label: {
-                  fontFamily: "var(--font-sans)",
-                  fontSize: "0.84rem",
-                  fontWeight: 600,
-                  color: "var(--text-primary)",
-                },
-                description: {
-                  fontSize: "0.76rem",
-                  color: "var(--text-muted)",
-                  marginBottom: 6,
-                },
-                input: {
-                  fontFamily: "var(--font-mono)",
-                  letterSpacing: "0.25em",
-                  textAlign: "center",
-                  fontSize: "1.1rem",
-                  backgroundColor: "var(--canvas-bg)",
-                  borderColor: "var(--heading-accent)",
-                  borderRadius: "8px",
-                  height: 44,
-                  fontWeight: 700,
-                },
-              }}
             />
           ) : (
-            <Group justify="flex-end">
+            <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+              <Checkbox
+                label="Remember for 30 days"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.currentTarget.checked)}
+                disabled={loading}
+                size="xs"
+              />
               <Anchor
                 component="button"
                 type="button"
-                className="touch-link"
                 size="xs"
+                fw={600}
                 onClick={() => setShowMfa(true)}
-                style={{
-                  color: "var(--text-muted)",
-                  textDecoration: "underline",
-                  cursor: "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                }}
               >
-                <span>Sign in with Step-Up TOTP Code</span>
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="m9 18 6-6-6-6" />
-                </svg>
+                Use 6-digit TOTP code
               </Anchor>
             </Group>
           )}
 
-          {/* Remember this Device */}
-          <Checkbox
-            label="Remember this session for 30 days"
-            checked={rememberMe}
-            onChange={(e) => setRememberMe(e.currentTarget.checked)}
-            disabled={loading}
-            styles={{
-              label: {
-                fontFamily: "var(--font-sans)",
-                fontSize: "0.82rem",
-                color: "var(--text-secondary)",
-              },
-            }}
-          />
+          {showMfa && (
+            <Checkbox
+              label="Remember this session for 30 days"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.currentTarget.checked)}
+              disabled={loading}
+              size="xs"
+            />
+          )}
 
-          {/* Submit Action Button */}
-          <Button
-            type="submit"
-            fullWidth
-            loading={loading}
-            style={{
-              backgroundColor: "var(--color-primary, #0B2E22)",
-              color: "#FFFFFF",
-              fontFamily: "var(--font-sans)",
-              fontWeight: 600,
-              fontSize: "0.92rem",
-              height: 44,
-              borderRadius: "8px",
-              boxShadow: "0 2px 8px rgba(11, 46, 34, 0.2)",
-              transition: "all 150ms ease",
-              marginTop: 4,
-            }}
-          >
-            {loading ? "Authenticating..." : "Sign in to workspace"}
+          <Button type="submit" fullWidth loading={loading} mt={4}>
+            {loading ? "Authenticating..." : "Sign in"}
           </Button>
 
-          {/* Divider */}
-          <Divider my={6} label="OR" labelPosition="center" />
-
-          {/* Anonymous Guest Intake Helper Callout */}
-          <Box
-            style={{
-              backgroundColor: "var(--surface-subtle)",
-              borderRadius: "10px",
-              border: "1px dashed var(--border-contrast)",
-              padding: "12px 14px",
-              textAlign: "center",
-            }}
-          >
-            <Text
-              size="xs"
-              fw={600}
-              style={{
-                color: "var(--text-primary)",
-                fontFamily: "var(--font-sans)",
-                marginBottom: 3,
-              }}
-            >
-              Reporting a security defect?
-            </Text>
-            <Text
-              size="xs"
-              style={{
-                color: "var(--text-muted)",
-                lineHeight: 1.4,
-                marginBottom: 8,
-              }}
-            >
-              You do not need an account or password to submit a report.
-            </Text>
-            <Link
-              href="/programs/default/submit"
-              className="touch-link"
-              style={{
-                fontFamily: "var(--font-sans)",
-                fontSize: "0.82rem",
-                fontWeight: 600,
-                color: "var(--heading-accent, #16654C)",
-                textDecoration: "none",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-              }}
-            >
-              <span>Submit encrypted report without account</span>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="m9 18 6-6-6-6" />
-              </svg>
-            </Link>
-          </Box>
-
-          {/* Link to Create Workspace */}
-          <Group justify="center" gap={6} mt={4}>
-            <Text size="xs" style={{ color: "var(--text-secondary)" }}>
-              Need a new workspace for your company?
-            </Text>
-            <Link
-              href="/workspace/new"
-              className="touch-link"
-              style={{
-                fontFamily: "var(--font-sans)",
-                fontSize: "0.82rem",
-                fontWeight: 600,
-                color: "var(--heading-accent, #16654C)",
-                textDecoration: "none",
-              }}
-            >
-              Create workspace
-            </Link>
-          </Group>
-          <Group justify="center" gap={6}>
-            <Text size="xs" style={{ color: "var(--text-secondary)" }}>
-              Reporting vulnerabilities?
-            </Text>
-            <Link
-              href="/auth/register"
-              style={{
-                fontFamily: "var(--font-sans)",
-                fontSize: "0.82rem",
-                fontWeight: 600,
-                color: "var(--heading-accent, #16654C)",
-                textDecoration: "none",
-              }}
-            >
-              Create a researcher account
-            </Link>
-          </Group>
+          <Button component={Link} href="/programs" variant="default" fullWidth>
+            Report without an account
+          </Button>
         </Stack>
       </form>
-    </AuthShell>
+    </AuthFrame>
   );
 }
