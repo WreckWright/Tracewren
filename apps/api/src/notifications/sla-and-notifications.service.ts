@@ -1,8 +1,10 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { NotificationStatus, MembershipRole } from '@prisma/client';
 import * as nodemailer from 'nodemailer';
 import { PrismaService } from '../database/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { decryptSlackWebhook, encryptSlackWebhook } from '../crypto/secret-envelope.util.js';
+import { SLACK_CHANNEL, SLACK_WEBHOOK_RE, formatSlackText, postSlackMessage } from './team-slack.js';
 
 // FR-5.5a duplicate linking runs through the audited lifecycle transition (PATCH v1/reports/:id/state),
 // which enforces the state machine, the stateVersion check, the ordered row locks and the outbox row.
@@ -149,11 +151,14 @@ export class SlaAndNotificationsService {
       };
     }
 
-    // Fail closed when SMTP is unconfigured outside tests: release owned lease & record lastError without burning retryCount.
-    if (!transporter && !isTestEnv) {
+    // Fail closed when SMTP is unconfigured outside tests: release owned lease & record lastError without burning
+    // retryCount. This applies to email rows only; BR-5.3 Slack rows do not depend on SMTP.
+    const unconfiguredEmail = !transporter && !isTestEnv ? pending.filter((item) => item.channel !== SLACK_CHANNEL) : [];
+    const deliverable = pending.filter((item) => !unconfiguredEmail.includes(item));
+    if (unconfiguredEmail.length > 0) {
       const unconfiguredError = 'SMTP delivery is not configured (EMAIL_HOST is unset).';
       await this.prisma.withTenantContext(organizationId, async (tx) => {
-        for (const item of pending) {
+        for (const item of unconfiguredEmail) {
           await tx.$executeRaw`
             UPDATE bbt_core.notification_outbox
             SET last_error = ${unconfiguredError},
@@ -165,17 +170,30 @@ export class SlaAndNotificationsService {
           `;
         }
       });
-      return {
-        processed: pending.length,
-        sent: 0,
-        failed: pending.length,
-        deliveryMode: 'unconfigured',
-      };
+      if (deliverable.length === 0) {
+        return {
+          processed: pending.length,
+          sent: 0,
+          failed: pending.length,
+          deliveryMode: 'unconfigured',
+        };
+      }
     }
+
+    // BR-5.3: read the team webhook once, in its own short transaction, only when the batch holds Slack rows.
+    // Network delivery stays outside every database transaction.
+    let slackUrl: string | null = null;
+    if (deliverable.some((item) => item.channel === SLACK_CHANNEL)) {
+      const org = await this.prisma.withTenantContext(organizationId, (tx) =>
+        tx.organization.findUnique({ where: { id: organizationId }, select: { slackWebhookCipher: true } }),
+      );
+      slackUrl = org?.slackWebhookCipher ? decryptSlackWebhook(org.slackWebhookCipher) : null;
+    }
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
 
     // Phase 2: Perform SMTP delivery OUTSIDE any database transaction, respecting hard wall-clock deadlines.
     const outcomes: Array<{ id: string; status: 'sent' | 'failed' | 'deferred'; retryCount: number; error: string | null }> = [];
-    for (const item of pending) {
+    for (const item of deliverable) {
       const remainingMs = batchHardStopAtMs - Date.now();
       if (remainingMs <= 0) {
         // Hard batch cutoff reached before lease expiry: release lease cleanly without burning retryCount.
@@ -183,7 +201,12 @@ export class SlaAndNotificationsService {
         continue;
       }
       try {
-        if (transporter) {
+        if (item.channel === SLACK_CHANNEL) {
+          // Slack posts carry Class A fields only; postSlackMessage refuses redirects and times out at 5 s,
+          // well inside the per-item deadline. Tests never reach the network.
+          if (!slackUrl) throw new Error('The team webhook was removed before delivery.');
+          if (!isTestEnv) await postSlackMessage(slackUrl, formatSlackText(item.payloadJson, frontendUrl));
+        } else if (transporter) {
           const perEmailDeadline = Math.min(PER_EMAIL_HARD_DEADLINE_MS, remainingMs);
           await this.sendWithHardDeadline(
             transporter,
@@ -253,8 +276,34 @@ export class SlaAndNotificationsService {
     return {
       processed: pending.length,
       sent,
-      failed,
-      deliveryMode: transporter ? 'smtp' : 'dry_run',
+      failed: failed + unconfiguredEmail.length,
+      deliveryMode: transporter ? 'smtp' : isTestEnv ? 'dry_run' : 'unconfigured',
     };
+  }
+
+  /** BR-5.3: whether a team webhook is configured. The URL itself is a secret and is never returned. */
+  async getSlackStatus(organizationId: string, actorRole: MembershipRole | undefined) {
+    if (!actorRole || !ADMIN_ROLES.has(actorRole)) {
+      throw new ForbiddenException('Only ORG_OWNER or ORG_ADMIN can view notification settings.');
+    }
+    const org = await this.prisma.withTenantContext(organizationId, (tx) =>
+      tx.organization.findUnique({ where: { id: organizationId }, select: { slackWebhookCipher: true } }),
+    );
+    return { configured: Boolean(org?.slackWebhookCipher) };
+  }
+
+  /** BR-5.3: sets or removes the team webhook. ORG_OWNER only; the route also requires a fresh TOTP step-up. */
+  async saveSlackWebhook(organizationId: string, actorRole: MembershipRole | undefined, webhookUrl: string | null) {
+    if (actorRole !== MembershipRole.ORG_OWNER) {
+      throw new ForbiddenException('Only the organization owner can change the team webhook.');
+    }
+    const url = webhookUrl?.trim() || null;
+    if (url && !SLACK_WEBHOOK_RE.test(url)) {
+      throw new BadRequestException('Use a Slack incoming webhook URL (https://hooks.slack.com/services/...).');
+    }
+    await this.prisma.withTenantContext(organizationId, (tx) =>
+      tx.organization.update({ where: { id: organizationId }, data: { slackWebhookCipher: url ? encryptSlackWebhook(url) : null } }),
+    );
+    return { configured: Boolean(url) };
   }
 }

@@ -15,6 +15,8 @@ import { AppModule } from '../../src/app.module.js';
 import { EmailService } from '../../src/email/email.service.js';
 import { computeOpenPgpV6FingerprintFromArmor } from '../../src/keys/keys.service.js';
 import { parseOpenPgpV6EncryptedMessage } from '../../src/crypto/openpgp-envelope.helper.js';
+import { encryptSlackWebhook } from '../../src/crypto/secret-envelope.util.js';
+import { SlaAndNotificationsService } from '../../src/notifications/sla-and-notifications.service.js';
 
 const APP_URL = process.env.LIVE_PG_APP_URL || '';
 const SUPER_URL = process.env.LIVE_PG_SUPER_URL || '';
@@ -145,12 +147,26 @@ describe('Live account flows and registered-researcher intake (runtime role)', (
     expect(missing.status).toBe(400);
     expect(JSON.stringify(missing.body)).toMatch(/registered public key/);
 
+    // BR-5.3: with a team webhook configured, the submission queues one Class A Slack row under RLS.
+    await superDb.organization.update({
+      where: { id: ORG },
+      data: { slackWebhookCipher: encryptSlackWebhook('https://hooks.slack.com/services/T0ABCDEF/B0ABCDEF/abcdefghijklmnopqrstuvwx') },
+    });
     const ok = await submit([recovery, defender, researcher.publicKey]);
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect(ok.body.encryptedGuestCredentialsArmored ?? null).toBeNull();
     const report = await superDb.report.findUniqueOrThrow({ where: { id: ok.body.report.id } });
     const key = await superDb.userKey.findFirstOrThrow({ where: { user: { email: 'alex@researcher.test' } } });
     expect(report).toMatchObject({ hunterId: key.userId, submitterKeyId: key.id, guestPublicKey: key.publicKeyArmor, guestTokenHash: null });
+
+    const slackRows = await superDb.notificationOutbox.findMany({ where: { organizationId: ORG, channel: 'SLACK' } });
+    expect(slackRows).toHaveLength(1);
+    expect(slackRows[0]).toMatchObject({ reportId: report.id, eventType: 'REPORT_SUBMITTED', recipientEmail: 'org-webhook', status: 'PENDING' });
+    expect(slackRows[0].payloadJson).not.toContain('PGP');
+    // Delivery as the runtime role (dry run under test) decrypts the webhook and marks the row sent.
+    const delivered = await app.get(SlaAndNotificationsService).deliverPendingOutbox(ORG, 25);
+    expect(delivered).toMatchObject({ processed: 1, sent: 1, failed: 0 });
+    expect((await superDb.notificationOutbox.findUniqueOrThrow({ where: { id: slackRows[0].id } })).status).toBe('SENT');
   });
 
   it('a reset link works once, sets the new password and signs out every session', async () => {

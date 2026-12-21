@@ -29,6 +29,7 @@ import {
   verifyCloudflareTurnstile,
 } from '../crypto/openpgp-envelope.helper.js';
 import { ActorType, MembershipRole, Prisma, ReportState, SubmissionSessionStatus } from '@prisma/client';
+import { enqueueTeamSlack } from '../notifications/team-slack.js';
 
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -339,6 +340,7 @@ export class ReportsService {
         },
         select: {
           id: true,
+          displayId: true,
           organizationId: true,
           programId: true,
           guestPublicKey: true,
@@ -413,6 +415,17 @@ export class ReportsService {
           },
           tx,
         );
+      }
+      // BR-5.3: tell the team channel a report arrived (Class A only), when a webhook is configured.
+      {
+        await enqueueTeamSlack(tx, {
+          organizationId: dto.organizationId,
+          reportId: persisted.id,
+          eventType: 'REPORT_SUBMITTED',
+          displayId: persisted.displayId,
+          operationalLabel: dto.operationalLabel,
+          toState: 'NEW',
+        });
       }
 
       return { cached: false as const, program: foundProgram, createdReport: persisted, response: responsePayload };

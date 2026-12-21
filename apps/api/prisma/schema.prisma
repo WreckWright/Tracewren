@@ -179,6 +179,7 @@ model Organization {
   id                    String    @id @default(uuid()) @db.Uuid
   name                  String
   slug                  String    @unique
+  slackWebhookCipher    String?   @map("slack_webhook_cipher") // BR-5.3 AES-256-GCM envelope of the team webhook URL
   domain                String?   @unique
   domainVerified        Boolean   @default(false) @map("domain_verified")
   planTier              String    @default("FREE_PILOT") @map("plan_tier")
@@ -768,6 +769,7 @@ model NotificationOutbox {
   organizationId String             @map("organization_id") @db.Uuid
   reportId       String?            @map("report_id") @db.Uuid
   eventType      String             @map("event_type")
+  channel        String             @default("EMAIL") // EMAIL (one per recipient) | SLACK (one per event, BR-5.3)
   recipientEmail String             @map("recipient_email")
   payloadJson    String             @map("payload_json") // Class A metadata ONLY; zero Class B/C bytes
   status         NotificationStatus @default(PENDING)

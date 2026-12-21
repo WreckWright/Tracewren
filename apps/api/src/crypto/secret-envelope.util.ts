@@ -36,3 +36,24 @@ export function decryptGithubPat(envelope: string): string {
   decipher.setAuthTag(Buffer.from(parts[2], 'base64url'));
   return Buffer.concat([decipher.update(Buffer.from(parts[3], 'base64url')), decipher.final()]).toString('utf8');
 }
+
+// BR-5.3: the organization's Slack-compatible webhook URL is a bearer secret. Same key, separate AAD, so an
+// envelope can never be swapped between the GitHub token and webhook columns.
+const SLACK_AAD = Buffer.from('bbt:slack-webhook:v1', 'utf8');
+
+export function encryptSlackWebhook(plaintext: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', resolveGithubCipherKey(), iv);
+  cipher.setAAD(SLACK_AAD);
+  const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  return [ENVELOPE_VERSION, iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ct.toString('base64url')].join('.');
+}
+
+export function decryptSlackWebhook(envelope: string): string {
+  const parts = envelope.split('.');
+  if (parts.length !== 4 || parts[0] !== ENVELOPE_VERSION) throw new Error('Unsupported webhook envelope.');
+  const decipher = createDecipheriv('aes-256-gcm', resolveGithubCipherKey(), Buffer.from(parts[1], 'base64url'));
+  decipher.setAAD(SLACK_AAD);
+  decipher.setAuthTag(Buffer.from(parts[2], 'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(parts[3], 'base64url')), decipher.final()]).toString('utf8');
+}

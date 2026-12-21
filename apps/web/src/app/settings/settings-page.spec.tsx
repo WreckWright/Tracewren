@@ -24,6 +24,7 @@ function mockServer(role: string, extra: (url: string, init?: RequestInit) => Re
     if (url === "/api/v1/keys") return json([{ id: "k-1", fingerprint: "b".repeat(64), isActive: true, createdAt: "2026-12-01T00:00:00Z", revokedAt: null }]);
     if (url === "/api/v1/rewrap/pending") return json([]);
     if (url.includes("/github")) return json(null);
+    if (url === "/api/v1/notifications/slack") return json({ configured: false });
     return json({ message: "unexpected" }, 404);
   });
 }
@@ -51,6 +52,7 @@ describe("Settings page (SCR-10/11)", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
     expect(screen.getByText("Only the organization owner can rotate the recovery key.")).toBeTruthy();
     expect(screen.getByText("Only the organization owner can change the GitHub connection.")).toBeTruthy();
+    expect(screen.getByText("Only organization owners and admins can see notification settings.")).toBeTruthy();
   });
 
   it("revokes a key only after the step-up code and lists the reports to re-encrypt", async () => {
@@ -78,5 +80,36 @@ describe("Settings page (SCR-10/11)", () => {
     expect(await screen.findByText(/removed from 1 report/)).toBeTruthy();
     await waitFor(() => expect(screen.getByText("COR-01")).toBeTruthy());
     expect(screen.getByText("A defender with a key on this report must do it")).toBeTruthy();
+  });
+
+  it("connects Slack only with a Slack webhook URL and a step-up code, and never echoes the URL", async () => {
+    const hook = "https://hooks.slack.com/services/T0ABCDEF/B0ABCDEF/abcdefghijklmnopqrstuvwx";
+    const calls: string[] = [];
+    mockServer("ORG_OWNER", (url, init) => {
+      if (url === "/api/auth/mfa/step-up") {
+        calls.push("step-up");
+        return new Response(JSON.stringify({ verified: true }), { status: 200 });
+      }
+      if (url === "/api/v1/notifications/slack" && init?.method === "PUT") {
+        calls.push(`put:${JSON.parse(String(init.body)).webhookUrl}`);
+        return new Response(JSON.stringify({ configured: true }), { status: 200 });
+      }
+      return null;
+    });
+    renderWithMantine(<SettingsPage />);
+    const connect = await screen.findByRole("button", { name: "Connect Slack" }, { timeout: 5000 });
+    const section = connect.closest("section") ?? document.body;
+    fireEvent.change(within(section as HTMLElement).getByLabelText(/Webhook URL/), { target: { value: "https://example.com/hook" } });
+    fireEvent.click(connect);
+    expect(await screen.findByText(/Paste a Slack incoming webhook URL/)).toBeTruthy();
+    expect(calls).toEqual([]);
+
+    fireEvent.change(within(section as HTMLElement).getByLabelText(/Webhook URL/), { target: { value: hook } });
+    fireEvent.change(within(section as HTMLElement).getByLabelText(/Authenticator code/i), { target: { value: "123456" } });
+    fireEvent.click(connect);
+    expect(await screen.findByText(/Saved\. New reports/)).toBeTruthy();
+    expect(calls).toEqual(["step-up", `put:${hook}`]);
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(hook);
   });
 });

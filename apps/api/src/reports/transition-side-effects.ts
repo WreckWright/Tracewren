@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { NotificationStatus, Prisma, ReportState } from '@prisma/client';
 import { parseOpenPgpV6EncryptedMessage } from '../crypto/openpgp-envelope.helper.js';
 import { REOPENABLE_TERMINAL_STATES } from './report-fsm.js';
+import { enqueueTeamSlack } from '../notifications/team-slack.js';
 
 /** Encrypted transition fields. Each must be a real OpenPGP v6 message, never plaintext (FR-7.3, FR-7.6). */
 const CIPHERTEXT_FIELDS = ['rejectionReasonCiphertext', 'riskRationaleCiphertext', 'auditJustificationCiphertext'] as const;
@@ -90,6 +91,17 @@ export async function recordTransitionSideEffects(tx: Prisma.TransactionClient, 
       },
     });
   }
+
+  // BR-5.3: the team channel hears about every transition (Class A only), when a webhook is configured.
+  await enqueueTeamSlack(tx, {
+    organizationId: t.organizationId,
+    reportId: t.reportId,
+    eventType: 'REPORT_STATE_CHANGED',
+    displayId: t.displayId,
+    operationalLabel: t.operationalLabel,
+    fromState: t.fromState,
+    toState: t.toState,
+  });
 
   if (!t.hunterId || t.hunterId === t.actorUserId) return;
   const hunter = await tx.user.findUnique({ where: { id: t.hunterId }, select: { email: true } });

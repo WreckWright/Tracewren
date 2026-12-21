@@ -9,6 +9,7 @@ import { SettingsSection } from "@/components/settings/SettingsSection";
 import { MembersSettings } from "@/components/settings/MembersSettings";
 import { KeysSettings } from "@/components/settings/KeysSettings";
 import { GithubSettings } from "@/components/settings/GithubSettings";
+import { SlackSettings } from "@/components/settings/SlackSettings";
 import { RecoveryKeySettings } from "@/components/settings/RecoveryKeySettings";
 import { RewrapSettings } from "@/components/settings/RewrapSettings";
 
@@ -24,6 +25,7 @@ const SECTIONS = [
   { id: "reencrypt", label: "Re-encryption" },
   { id: "recovery", label: "Recovery key" },
   { id: "github", label: "GitHub" },
+  { id: "notifications", label: "Notifications" },
 ];
 
 /** SCR-10 / SCR-11: organization and personal security settings. */
@@ -120,6 +122,9 @@ export default function SettingsPage() {
               </SettingsSection>
               <SettingsSection id="github" title="GitHub" description="Lets defenders check that a fix commit really exists before asking for a retest.">
                 <GithubSettings key={org.organizationId} organizationId={org.organizationId} isOwner={isOwner} />
+              </SettingsSection>
+              <SettingsSection id="notifications" title="Notifications" description="Tell your team's chat channel when reports arrive, change status or miss a deadline.">
+                <SlackSettings key={org.organizationId} organizationId={org.organizationId} isOwner={isOwner} canView={canManage} />
               </SettingsSection>
             </>
           )}

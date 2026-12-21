@@ -1,5 +1,6 @@
 import { ActorType, NotificationStatus, Prisma, ReportState } from '@prisma/client';
 import type { AuditService } from '../audit/audit.service.js';
+import { enqueueTeamSlack } from '../notifications/team-slack.js';
 
 /**
  * Per-tenant deadline handling for the hourly scheduler (FR-5.4, FR-7.5; DEC-028).
@@ -160,6 +161,15 @@ export async function applyTenantDeadlines(params: {
       },
       tx,
     );
+
+    await enqueueTeamSlack(tx, {
+      organizationId,
+      reportId: report.id,
+      eventType: outcome,
+      displayId: report.displayId,
+      fromState: report.state,
+      toState: closeTo ?? report.state,
+    });
 
     // Closures notify the submitting researcher; SLA breaches notify the assigned defender.
     // Guest reporters have no e-mail on file and follow status through their tracking link.
