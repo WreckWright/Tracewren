@@ -51,7 +51,8 @@
 }
 
 .secretRow {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 8px;
 }
 
 @media (max-width: 560px) {

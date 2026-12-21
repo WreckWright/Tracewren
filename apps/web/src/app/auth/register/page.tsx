@@ -84,7 +84,7 @@ export default function RegisterPage() {
     return (
       <AuthFrame
         title={["Report under", "your own name"]}
-        subtitle="Follow every report you send through to a verified fix."
+        subtitle="Create a researcher account to send reports and track each one."
         footer={footer}
       >
         <AuthSteps steps={STEPS} current={1} />

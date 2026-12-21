@@ -1,52 +1,37 @@
-/* Auth frame: frost canvas, one rounded frame, a centred card between two object scenes standing on a baseline.
-   Frost tints are surfaces only, never text (PRODUCT.md brand commitments). */
+/* Auth layout: an open form column beside the showcase panel (AuthShowcase.module.css).
+   Colours bind to the app tokens; frost tints are surfaces, never text. */
 
 .page {
-  --auth-page: #dceaea;
-  --auth-frame: #eef5f5;
-  --auth-field: #eef4f4;
-  --auth-field-hover: #e6efef;
-  --auth-ink: #0e3b39;
-  --auth-line: #9bb7b5;
-  --auth-accent: #cfe3e1;
+  --auth-field: #f1f5f4;
+  --auth-field-hover: #eaf0ef;
+  --auth-focus: rgba(24, 96, 93, 0.16);
   --auth-qr-bg: #ffffff;
-  --auth-focus: rgba(24, 96, 93, 0.18);
-  --auth-card-shadow: 0 22px 48px -26px rgba(14, 59, 57, 0.32), 0 2px 6px -2px rgba(14, 59, 57, 0.08);
 
   min-height: 100dvh;
   display: grid;
-  place-items: stretch;
-  padding: clamp(0px, 2.6vw, 36px);
-  background: var(--auth-page);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: 16px;
+  padding: 16px;
+  background: var(--surface-card);
   color: var(--text-primary);
 }
 
 :global([data-mantine-color-scheme="dark"]) .page {
-  --auth-page: #091012;
-  --auth-frame: #0f181b;
-  --auth-field: #19272c;
-  --auth-field-hover: #1e2f35;
-  --auth-ink: #a1cec5;
-  --auth-line: #34505a;
-  --auth-accent: rgba(74, 157, 147, 0.24);
-  --auth-focus: rgba(161, 206, 197, 0.22);
-  --auth-card-shadow: 0 22px 48px -26px rgba(0, 0, 0, 0.7), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+  --auth-field: #1a272b;
+  --auth-field-hover: #1f2f34;
+  --auth-focus: rgba(74, 157, 147, 0.24);
 }
 
 .page ::selection {
-  background: var(--auth-accent);
+  background: rgba(24, 96, 93, 0.2);
   color: var(--text-primary);
 }
 
-.frame {
-  width: min(1240px, 100%);
-  margin: 0 auto;
-  display: grid;
-  grid-template-rows: auto 1fr;
-  background: var(--auth-frame);
-  border-radius: 20px;
-  padding: 24px 36px 0;
-  overflow: hidden;
+.formSide {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 24px 24px;
 }
 
 .topbar {
@@ -54,123 +39,46 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 60px;
 }
 
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.iconLink {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  color: var(--text-primary);
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  text-decoration: none;
-  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.iconLink:hover {
-  background: var(--surface-card);
-}
-
-.iconLink:active {
-  transform: translateY(1px);
-}
-
-.iconLink:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.stage {
+.formMain {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, var(--card-w)) minmax(0, 1fr);
-  align-items: center;
-  padding: 28px 0 56px;
+  place-items: center;
+  padding: 40px 0 24px;
 }
 
-.side {
-  position: relative;
-  align-self: stretch;
-  display: flex;
-  align-items: flex-end;
-  padding-bottom: 8px;
-}
-
-.sideStart {
-  justify-content: flex-end;
-}
-
-.sideEnd {
-  justify-content: flex-start;
-}
-
-.side::after {
-  content: "";
-  position: absolute;
-  bottom: 8px;
-  height: 1px;
-  background: var(--auth-line);
-}
-
-.sideStart::after {
-  left: -36px;
-  right: 0;
-}
-
-.sideEnd::after {
-  left: 0;
-  right: -36px;
-}
-
-.scene {
-  width: min(320px, 100%);
-  height: auto;
-  color: var(--auth-ink);
-  margin-bottom: -1px;
-}
-
-.card {
+.form {
   --input-placeholder-color: var(--text-muted);
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  background: var(--surface-card);
-  border-radius: 16px;
-  padding: 40px 40px 30px;
-  box-shadow: var(--auth-card-shadow);
+  width: min(var(--form-w), 100%);
 }
 
 .title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.75rem;
-  line-height: 1.16;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.375rem);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
   color: var(--text-primary);
   text-wrap: balance;
 }
 
 .subtitle {
-  margin: 12px 0 28px;
-  font-size: 0.875rem;
-  line-height: 1.5;
+  margin: 14px 0 32px;
+  font-size: 0.9375rem;
+  line-height: 1.55;
   color: var(--text-secondary);
-  max-width: 44ch;
+  max-width: 46ch;
 }
 
 .footer {
-  margin-top: 18px;
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-subtle);
   text-align: center;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   color: var(--text-secondary);
 }
 
@@ -182,36 +90,17 @@
   min-width: 44px;
   color: var(--heading-accent);
   font-weight: 600;
+  text-decoration: none;
+}
+
+.footer a:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
 }
 
-/* Segment labels centre inside the 44px control floor. */
-.card :global(.mantine-SegmentedControl-label) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-}
-
-/* Inline links and text buttons inside the card (e.g. "Forgot password?") get the 44px target. */
-.card :global(.mantine-Anchor-root) {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-}
-
-/* Links inside running text (checkbox labels, notes) follow the footer link style. */
-.card :global(.mantine-Checkbox-label) a {
-  color: var(--heading-accent);
-  font-weight: 600;
-  text-underline-offset: 2px;
-}
-
-/* Step progress */
+/* Step progress (AuthSteps) */
 .steps {
-  margin: -8px 0 24px;
+  margin: -12px 0 28px;
 }
 
 .stepBars {
@@ -224,140 +113,162 @@
   height: 4px;
   border-radius: 2px;
   background: var(--border-subtle);
-  transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .stepBar[data-done="true"] {
   background: var(--color-primary);
 }
 
+:global([data-mantine-color-scheme="dark"]) .stepBar[data-done="true"] {
+  background: var(--heading-accent);
+}
+
 .stepLabel {
   margin: 10px 0 0;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  letter-spacing: 0.01em;
   color: var(--text-secondary);
 }
 
-.card :global(.mantine-InputWrapper-label) {
+/* Inline links and text buttons in the form get the 44px target. */
+.form :global(.mantine-Anchor-root) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.form :global(.mantine-Checkbox-label) a {
+  color: var(--heading-accent);
+  font-weight: 600;
+  text-underline-offset: 2px;
+}
+
+.form :global(.mantine-SegmentedControl-label) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+}
+
+.form :global(.mantine-InputWrapper-label) {
   font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
-.card :global(.mantine-InputWrapper-description) {
+.form :global(.mantine-InputWrapper-description) {
   font-size: 0.75rem;
   color: var(--text-muted);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
-.card :global(.mantine-Input-input) {
+.form :global(.mantine-Input-input) {
   min-height: 48px;
   border-radius: 12px;
   border: 1px solid transparent;
   background: var(--auth-field);
   color: var(--text-primary);
   font-size: 0.9375rem;
-  transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.card :global(.mantine-Input-input:hover) {
+.form :global(.mantine-Input-input:hover) {
   background: var(--auth-field-hover);
 }
 
-.card :global(.mantine-Input-input:focus),
-.card :global(.mantine-Input-input:focus-within) {
+.form :global(.mantine-Input-input:focus),
+.form :global(.mantine-Input-input:focus-within) {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--auth-focus);
+  box-shadow: 0 0 0 4px var(--auth-focus);
   background: var(--surface-card);
 }
 
-.card :global(.mantine-Input-input[data-error]) {
+.form :global(.mantine-Input-input[data-error]) {
   border-color: var(--mantine-color-error);
 }
 
-.card :global(.mantine-Input-section[data-position="left"]) {
+.form :global(.mantine-Input-section[data-position="left"]) {
   color: var(--text-muted);
 }
 
-/* The password text box fills its 48px field, so the whole field is the target. */
-.card :global(.mantine-PasswordInput-innerInput) {
+.form :global(.mantine-PasswordInput-innerInput) {
   height: 46px;
   min-height: 46px;
 }
 
-.card :global(.mantine-Button-root) {
+.form :global(.mantine-Button-root) {
   min-height: 48px;
   border-radius: 12px;
   font-weight: 600;
   font-size: 0.9375rem;
+  transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.card :global(.mantine-Button-root[data-variant="default"]) {
+.form :global(.mantine-Button-root:active) {
+  transform: translateY(1px);
+}
+
+.form :global(.mantine-Button-root[data-variant="default"]) {
   background: var(--surface-card);
   border: 1px solid var(--border-contrast);
   color: var(--text-primary);
 }
 
-.card :global(.mantine-Button-root[data-variant="default"]:hover) {
+.form :global(.mantine-Button-root[data-variant="default"]:hover) {
   background: var(--surface-subtle);
 }
 
-.card :global(.mantine-Alert-root) {
+.form :global(.mantine-Alert-root) {
   border-radius: 12px;
 }
 
-@media (max-width: 1080px) {
-  .stage {
-    grid-template-columns: minmax(0, var(--card-w));
-    justify-content: center;
-    padding-bottom: 40px;
-  }
-
-  .side {
-    display: none;
-  }
-}
-
-@media (max-width: 560px) {
+@media (max-width: 1023px) {
   .page {
+    grid-template-columns: minmax(0, 1fr);
     padding: 0;
   }
 
-  .frame {
-    border-radius: 0;
-    padding: 14px 14px 0;
+  .formSide {
+    padding: 8px 20px 24px;
   }
 
-  .stage {
-    padding: 18px 0 28px;
+  .formMain {
+    place-items: start center;
+    padding-top: 32px;
+  }
+}
+
+@media (max-width: 400px) {
+  .formSide {
+    padding: 4px 16px 20px;
   }
 
-  .card {
-    padding: 28px 20px 22px;
+  .formMain {
+    padding-top: 20px;
   }
 
-  .title {
-    font-size: 1.5rem;
+  .subtitle {
+    margin-bottom: 26px;
   }
 
   /* Paired actions (Back + primary) stack, primary on top, so neither label is cut. */
-  .card :global(.mantine-Group-root[data-grow]) {
+  .form :global(.mantine-Group-root[data-grow]) {
     flex-direction: column-reverse;
     align-items: stretch;
   }
 
-  .card :global(.mantine-Group-root[data-grow] > *) {
+  .form :global(.mantine-Group-root[data-grow] > *) {
     max-width: 100%;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .iconLink,
   .stepBar,
-  .card :global(.mantine-Input-input) {
+  .form :global(.mantine-Input-input),
+  .form :global(.mantine-Button-root) {
     transition: none;
   }
 }

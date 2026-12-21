@@ -178,6 +178,7 @@ export default function CreateWorkspacePage() {
 
   return (
     <AuthFrame
+      audience="team"
       title={COPY[step].title}
       subtitle={COPY[step].subtitle}
       footer={

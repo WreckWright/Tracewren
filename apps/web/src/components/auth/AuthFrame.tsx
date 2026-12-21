@@ -1,11 +1,9 @@
 "use client";
 
 import type { CSSProperties, ReactNode } from "react";
-import Link from "next/link";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
-import { HomeIcon } from "./AuthFieldIcons";
-import { DefenderScene, ResearcherScene } from "./AuthScenes";
+import { AuthShowcase, type ShowcaseAudience } from "./AuthShowcase";
 import styles from "./AuthFrame.module.css";
 
 interface AuthFrameProps {
@@ -13,40 +11,33 @@ interface AuthFrameProps {
   title: string | [string, string];
   subtitle?: ReactNode;
   children: ReactNode;
-  /** Small line under the card content, e.g. the sign-in link. */
+  /** Line under the form, e.g. the sign-in link. */
   footer?: ReactNode;
-  /** narrow: a short form. wide: a sectioned form. */
+  /** narrow: short forms. wide: forms with a QR code or longer labels. */
   width?: "narrow" | "wide";
+  /** Whose journey the showcase panel tells. */
+  audience?: ShowcaseAudience;
 }
 
 /**
- * Sign-in, sign-up and registration frame: brand and controls on top, one centred card, and two line-art
- * scenes (a researcher at a laptop, a defender checking a fix) standing on a shared baseline. The scenes are
- * decorative and hidden below 1080px.
+ * Sign-in, sign-up and registration layout. The form owns an open column (no card); on wide screens a deep teal
+ * panel, in the landing page's palette, shows a sample report moving to a verified fix. Below 1024px only the
+ * form remains.
  */
-export function AuthFrame({ title, subtitle, children, footer, width = "narrow" }: AuthFrameProps) {
+export function AuthFrame({ title, subtitle, children, footer, width = "narrow", audience = "researcher" }: AuthFrameProps) {
   const lines = Array.isArray(title) ? title : [title];
-  const stageStyle = { "--card-w": width === "wide" ? "500px" : "440px" } as CSSProperties;
+  const formStyle = { "--form-w": width === "wide" ? "460px" : "400px" } as CSSProperties;
 
   return (
     <div className={styles.page}>
-      <div className={styles.frame}>
+      <div className={styles.formSide}>
         <header className={styles.topbar}>
           <BrandLogo size="md" />
-          <div className={styles.actions}>
-            <ThemeToggle />
-            <Link href="/" className={styles.iconLink} aria-label="Back to home" title="Back to home">
-              <HomeIcon />
-            </Link>
-          </div>
+          <ThemeToggle />
         </header>
 
-        <main className={styles.stage} style={stageStyle}>
-          <div className={`${styles.side} ${styles.sideStart}`} aria-hidden="true">
-            <ResearcherScene className={styles.scene} />
-          </div>
-
-          <section className={styles.card} aria-labelledby="auth-frame-title">
+        <main className={styles.formMain}>
+          <section className={styles.form} style={formStyle} aria-labelledby="auth-frame-title">
             <h1 id="auth-frame-title" className={styles.title}>
               {lines.map((line, i) => (
                 <span key={line}>
@@ -59,12 +50,10 @@ export function AuthFrame({ title, subtitle, children, footer, width = "narrow" 
             {children}
             {footer && <div className={styles.footer}>{footer}</div>}
           </section>
-
-          <div className={`${styles.side} ${styles.sideEnd}`} aria-hidden="true">
-            <DefenderScene className={styles.scene} />
-          </div>
         </main>
       </div>
+
+      <AuthShowcase audience={audience} />
     </div>
   );
 }

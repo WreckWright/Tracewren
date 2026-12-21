@@ -103,7 +103,8 @@ export default function LoginPage() {
 
   return (
     <AuthFrame
-      title={["Welcome", "back"]}
+      audience="team"
+      title="Welcome back"
       subtitle="Sign in to access encrypted vulnerability reports, fixes, and verified retests."
       footer={
         <Stack gap={6} align="center">
