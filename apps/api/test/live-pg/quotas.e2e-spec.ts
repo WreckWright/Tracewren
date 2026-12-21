@@ -179,6 +179,10 @@ describe('Live FR-8.4 tenant and cluster quotas (runtime role, FORCE RLS)', () =
         .set('x-organization-id', ORG)
         .send({ exactCiphertextBytes: bytes, ciphertextSha256: 'c'.repeat(64) });
 
+    // Adding attachments needs a recipient binding on the report (audit #118 F1).
+    await superDb.reportRecipient.create({
+      data: { reportId: REPORT, userId: ADMIN, keyFingerprint: 'e'.repeat(64), recipientLane: 'CLASS_C', wrappedSessionKey: 'PKESK_EMBEDDED_IN_MESSAGE' },
+    });
     await setUsage({ dbIntakeBytesUsed: 0n, dbReserveBytesUsed: 0n, r2UsedBytes: 0n });
     const clusterBefore = (await superDb.clusterStorageState.findUniqueOrThrow({ where: { singletonId: 1 } })).totalR2AllocatedBytes;
     const ok = await reserve(4096);

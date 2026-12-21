@@ -238,11 +238,19 @@ describe('Live runtime role (bbt_app_runtime, FORCE RLS): login, session guard a
     expect(defenders.status).toBe(200);
 
     // FR-3.5b/c: R2 encrypted attachment reserve -> R2 HEAD fail-closed (404) -> verified HEAD (200) commit -> list under bbt_app_runtime FORCE RLS
-    const reserve = await request(app.getHttpServer())
-      .post(`/api/v1/reports/${reportUuid}/attachments/reserve`)
-      .set('Authorization', `Bearer ${token}`)
-      .set('x-organization-id', ORG_A)
-      .send({ exactCiphertextBytes: 4096, ciphertextSha256: 'b'.repeat(64) });
+    const reserveAttachment = () =>
+      request(app.getHttpServer())
+        .post(`/api/v1/reports/${reportUuid}/attachments/reserve`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', ORG_A)
+        .send({ exactCiphertextBytes: 4096, ciphertextSha256: 'b'.repeat(64) });
+    // Audit #118 F1: the owner role alone does not allow adding to a report; a recipient binding does.
+    expect((await reserveAttachment()).status).toBe(403);
+    const ownerUser = await superDb.user.findUniqueOrThrow({ where: { email: 'runtime-a@tenant.test' } });
+    await superDb.reportRecipient.create({
+      data: { reportId: reportUuid, userId: ownerUser.id, keyFingerprint: 'f'.repeat(64), recipientLane: 'CLASS_C', wrappedSessionKey: 'PKESK_EMBEDDED_IN_MESSAGE' },
+    });
+    const reserve = await reserveAttachment();
     expect(reserve.status).toBe(201);
     expect(reserve.body.uploadUrl).toContain('X-Amz-Signature=');
 

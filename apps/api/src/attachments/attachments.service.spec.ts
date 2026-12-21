@@ -23,7 +23,8 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     delete process.env.R2_ENDPOINT;
 
     prisma = {
-      report: { findFirst: vi.fn() },
+      // Default: the caller holds a REPORT_RECIPIENT binding on the report (required to add attachments).
+      report: { findFirst: vi.fn().mockResolvedValue({ id: reportId, hunterId: null, recipients: [{ id: 'binding-1' }] }) },
       attachment: { count: vi.fn(), create: vi.fn() },
       uploadReservation: { create: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
       $executeRaw: vi.fn().mockResolvedValue(1),
@@ -69,7 +70,6 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     ).rejects.toThrow(BadRequestException);
 
     // Reserve succeeds
-    prisma.report.findFirst.mockResolvedValueOnce({ id: reportId });
     prisma.attachment.count.mockResolvedValueOnce(0);
     prisma.uploadReservation.create.mockResolvedValueOnce({
       id: reservationId,
@@ -192,7 +192,6 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
     const orgId = '11111111-1111-4111-8111-111111111111';
     const reportId = '22222222-2222-4222-8222-222222222222';
     const dto = { exactCiphertextBytes: 4096, ciphertextSha256: 'a'.repeat(64) } as any;
-    prisma.report.findFirst.mockResolvedValue({ id: reportId });
     prisma.attachment.count.mockResolvedValue(0);
     prisma.uploadReservation.create.mockResolvedValue({ id: 'r1', r2ObjectKey: 'k', expiresAt: new Date() });
 
@@ -214,5 +213,40 @@ describe('FR-3.5b/c R2 SigV4 Presigner & AttachmentsService', () => {
       errorCode: 'TENANT_R2_QUOTA_EXCEEDED',
     });
     expect(prisma.uploadReservation.create).not.toHaveBeenCalled();
+  });
+
+  it('audit #118 F1: only the submitter or a recipient of the report may reserve or commit, whatever their org role', async () => {
+    const dto = { exactCiphertextBytes: 2048, ciphertextSha256: 'a'.repeat(64) } as any;
+    const commitDto = {
+      reservationId,
+      originalFilenameCiphertext: '-----BEGIN PGP MESSAGE-----\nx\n-----END PGP MESSAGE-----',
+      encryptedFileKeyPacket: '-----BEGIN PGP MESSAGE-----\nx\n-----END PGP MESSAGE-----',
+    } as any;
+    const unbound = { id: reportId, hunterId: 'someone-else', recipients: [] };
+
+    for (const role of ['ORG_OWNER', 'ORG_ADMIN', 'ORG_DEFENDER']) {
+      prisma.report.findFirst.mockResolvedValueOnce(unbound);
+      await expect(service.reserveUpload(orgId, reportId, userId, role, dto)).rejects.toThrow(ForbiddenException);
+      prisma.report.findFirst.mockResolvedValueOnce(unbound);
+      await expect(service.commitAttachment(orgId, reportId, userId, role, commitDto)).rejects.toThrow(ForbiddenException);
+    }
+    // Refused before any quota is charged or any reservation is read or written.
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.uploadReservation.create).not.toHaveBeenCalled();
+    expect(prisma.uploadReservation.findFirst).not.toHaveBeenCalled();
+    // The binding lookup is scoped to the caller.
+    expect(prisma.report.findFirst.mock.calls[0][0].select.recipients.where).toEqual({ userId });
+
+    // Another tenant's report id is simply not found.
+    prisma.report.findFirst.mockResolvedValueOnce(null);
+    await expect(service.reserveUpload(orgId, reportId, userId, 'ORG_OWNER', dto)).rejects.toThrow(/not found/);
+
+    // The submitting researcher and a bound defender are allowed.
+    prisma.attachment.count.mockResolvedValue(0);
+    prisma.uploadReservation.create.mockResolvedValue({ id: reservationId, r2ObjectKey: 'k', expiresAt: new Date(Date.now() + 600_000) });
+    prisma.report.findFirst.mockResolvedValueOnce({ id: reportId, hunterId: userId, recipients: [] });
+    await expect(service.reserveUpload(orgId, reportId, userId, 'ORG_DEFENDER', dto)).resolves.toMatchObject({ reservationId });
+    prisma.report.findFirst.mockResolvedValueOnce({ id: reportId, hunterId: null, recipients: [{ id: 'b' }] });
+    await expect(service.reserveUpload(orgId, reportId, userId, 'ORG_DEFENDER', dto)).resolves.toMatchObject({ reservationId });
   });
 });

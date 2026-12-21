@@ -165,4 +165,39 @@ describe('Live dual-lane encrypted discussions (runtime role, FORCE RLS)', () =>
 
     expect(await superDb.discussionMessage.count({ where: { reportId: REPORT } })).toBe(before);
   });
+
+  it('audit #118 F1: only a recipient of the report may reserve an attachment upload, whatever the org role', async () => {
+    process.env.R2_BUCKET ??= 'live-test-bucket';
+    process.env.R2_ACCESS_KEY_ID ??= 'live-test-key';
+    process.env.R2_SECRET_ACCESS_KEY ??= 'live-test-secret';
+    process.env.R2_ACCOUNT_ID ??= 'livetest01';
+    const reserve = (token: string, org = ORG) =>
+      request(app.getHttpServer())
+        .post(`/api/v1/reports/${REPORT}/attachments/reserve`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-organization-id', org)
+        .send({ exactCiphertextBytes: 2048, ciphertextSha256: 'c'.repeat(64) });
+    const r2Used = async () => (await superDb.organization.findUniqueOrThrow({ where: { id: ORG } })).r2UsedBytes;
+
+    // ORG_ADMIN with no key binding on this report: refused, nothing charged or reserved.
+    await superDb.reportRecipient.deleteMany({ where: { reportId: REPORT, userId: DEFENDER } });
+    const before = await r2Used();
+    const denied = await reserve(defenderToken);
+    expect(denied.status, JSON.stringify(denied.body)).toBe(403);
+    expect(await r2Used()).toBe(before);
+    expect(await superDb.uploadReservation.count({ where: { reportId: REPORT } })).toBe(0);
+    // A member of another organization cannot reach the report at all.
+    expect((await reserve(outsiderToken, OTHER_ORG)).status).toBe(403);
+    expect((await reserve(outsiderToken)).status).toBe(403);
+
+    // With a binding the same admin may reserve.
+    const key = await superDb.userKey.findFirstOrThrow({ where: { userId: DEFENDER, isActive: true } });
+    await superDb.reportRecipient.create({
+      data: { reportId: REPORT, userId: DEFENDER, keyFingerprint: key.fingerprint, recipientLane: 'CLASS_C', wrappedSessionKey: 'PKESK_EMBEDDED_IN_MESSAGE' },
+    });
+    const ok = await reserve(defenderToken);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(await superDb.uploadReservation.count({ where: { reportId: REPORT } })).toBe(1);
+    await superDb.reportRecipient.deleteMany({ where: { reportId: REPORT, userId: DEFENDER } });
+  });
 });

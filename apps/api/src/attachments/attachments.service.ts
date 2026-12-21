@@ -18,6 +18,30 @@ import {
   ReserveAttachmentUploadDto,
 } from './dto/attachment.dto.js';
 
+/**
+ * FR-1.2b / FR-3.5b: only someone who can read a report may add to it. Attachments are Class B ciphertext
+ * encrypted for the report's recipients, so the writer must be the submitting researcher or hold a
+ * REPORT_RECIPIENT binding on that report (rows exist only while active; offboarding deletes them).
+ * Organization role alone is not enough, owners and admins included (audit #118 F1).
+ */
+async function assertCanWriteReportAttachments(
+  tx: PrismaService,
+  organizationId: string,
+  reportId: string,
+  actorUserId: string,
+): Promise<void> {
+  const report = await tx.report.findFirst({
+    where: { id: reportId, organizationId },
+    select: { id: true, hunterId: true, recipients: { where: { userId: actorUserId }, select: { id: true }, take: 1 } },
+  });
+  if (!report) {
+    throw new NotFoundException(`Report '${reportId}' not found.`);
+  }
+  if (report.hunterId !== actorUserId && (report.recipients ?? []).length === 0) {
+    throw new ForbiddenException('Only the submitting researcher or a recipient of this report can add attachments.');
+  }
+}
+
 /** SRS Section 2.6: cluster-wide R2 allocation ceiling (9.5 GiB). The per-tenant 1 GiB cap is organizations.storage_quota_bytes. */
 export const CLUSTER_R2_CEILING_BYTES = 10_200_547_328n;
 
@@ -64,15 +88,10 @@ export class AttachmentsService {
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
     return this.runWithTenant(organizationId, async (tx) => {
-      const report = await tx.report.findFirst({
-        where: { id: reportId, organizationId },
-        select: { id: true } satisfies Prisma.ReportSelect,
-      });
-      if (!report) {
-        throw new NotFoundException(`Report '${reportId}' not found.`);
-      }
+      // Authorize before any quota is charged.
+      await assertCanWriteReportAttachments(tx, organizationId, reportId, actorUserId);
 
-      const existingCount = await tx.attachment.count({ where: { reportId: report.id } });
+      const existingCount = await tx.attachment.count({ where: { reportId } });
       if (existingCount >= MAX_ATTACHMENTS_PER_REPORT) {
         throw new BadRequestException(`Report has reached the maximum of ${MAX_ATTACHMENTS_PER_REPORT} attachments.`);
       }
@@ -98,7 +117,7 @@ export class AttachmentsService {
       const reservation = await tx.uploadReservation.create({
         data: {
           organizationId,
-          reportId: report.id,
+          reportId,
           submissionSessionId: dto.submissionSessionId ?? null,
           r2ObjectKey,
           exactCiphertextBytes: BigInt(dto.exactCiphertextBytes),
@@ -152,6 +171,8 @@ export class AttachmentsService {
     }
 
     return this.runWithTenant(organizationId, async (tx) => {
+      // A reservation alone is not authority: the committer must still be able to read the report.
+      await assertCanWriteReportAttachments(tx, organizationId, reportId, actorUserId);
       const now = new Date();
       const reservation = await tx.uploadReservation.findFirst({
         where: {
