@@ -1,32 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
+import { normalizeSafeBranch, normalizeSafeRepo, requireAuthenticatedSession } from "../_auth";
 
 export async function POST(req: NextRequest) {
+  const authError = await requireAuthenticatedSession(req);
+  if (authError) return authError;
+
   try {
     const body = await req.json().catch(() => ({}));
-    const token = body.token?.trim() || process.env.GITHUB_TOKEN;
-    const { repo, branch = "main" } = body;
+    const token = typeof body?.token === "string" ? body.token.trim() : "";
+    const cleanRepo = normalizeSafeRepo(body?.repo);
 
-    if (!repo || typeof repo !== "string" || !repo.includes("/")) {
+    if (!cleanRepo) {
       return NextResponse.json(
-        { ok: false, error: "Repository in 'owner/repo' format is required." },
+        { ok: false, error: "Repository in valid 'owner/repo' format is required." },
         { status: 400 }
       );
     }
 
-    const cleanRepo = repo.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "");
-    const cleanBranch = branch.trim() || "main";
+    const cleanBranch = normalizeSafeBranch(body?.branch, "main");
+    if (!cleanBranch) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid branch name." },
+        { status: 400 }
+      );
+    }
 
     const headers: Record<string, string> = {
       Accept: "application/vnd.github.v3+json",
-      "User-Agent": "BugBountyTrack-Verifier/1.0",
+      "User-Agent": "Caulvyn-Verifier/1.0",
     };
 
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const commitsUrl = `https://api.github.com/repos/${cleanRepo}/commits?sha=${encodeURIComponent(cleanBranch)}&per_page=15`;
-    const commitsRes = await fetch(commitsUrl, { headers });
+    const [owner, repoName] = cleanRepo.split("/");
+    const commitsUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/commits?sha=${encodeURIComponent(cleanBranch)}&per_page=15`;
+    const commitsRes = await fetch(commitsUrl, { headers, signal: AbortSignal.timeout(10000) });
 
     if (!commitsRes.ok) {
       if (commitsRes.status === 404) {
@@ -54,7 +64,7 @@ export async function POST(req: NextRequest) {
     }
 
     interface RawCommitItem {
-      sha: string;
+      sha?: string;
       commit?: {
         message?: string;
         author?: { name?: string; email?: string; date?: string };
@@ -64,24 +74,28 @@ export async function POST(req: NextRequest) {
       html_url?: string;
     }
 
-    const commits = commitsData.map((c: RawCommitItem) => ({
-      sha: c.sha,
-      shortSha: c.sha.slice(0, 7),
-      message: c.commit?.message?.split("\n")[0] || "No commit message",
-      fullMessage: c.commit?.message || "",
-      authorName: c.commit?.author?.name || c.author?.login || "Unknown Author",
-      authorEmail: c.commit?.author?.email || "",
-      authorLogin: c.author?.login || null,
-      authorAvatar: c.author?.avatar_url || null,
-      committedAt: c.commit?.author?.date || new Date().toISOString(),
-      gpgVerified: Boolean(c.commit?.verification?.verified),
-      gpgReason: c.commit?.verification?.reason || "unsigned",
-      htmlUrl: c.html_url || `https://github.com/${cleanRepo}/commit/${c.sha}`,
-    }));
+    const commits = commitsData
+      .filter((c: RawCommitItem) => typeof c?.sha === "string" && c.sha.length > 0)
+      .map((c: RawCommitItem) => {
+        const sha = c.sha as string;
+        return {
+          sha,
+          shortSha: sha.slice(0, 7),
+          message: c.commit?.message?.split("\n")[0] || "No commit message",
+          fullMessage: c.commit?.message || "",
+          authorName: c.commit?.author?.name || c.author?.login || "Unknown Author",
+          authorEmail: c.commit?.author?.email || "",
+          authorLogin: c.author?.login || null,
+          authorAvatar: c.author?.avatar_url || null,
+          committedAt: c.commit?.author?.date || new Date().toISOString(),
+          gpgVerified: Boolean(c.commit?.verification?.verified),
+          gpgReason: c.commit?.verification?.reason || "unsigned",
+          htmlUrl: c.html_url || `https://github.com/${cleanRepo}/commit/${sha}`,
+        };
+      });
 
     return NextResponse.json({ ok: true, commits });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal error fetching GitHub commits.";
-    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Internal error fetching GitHub commits." }, { status: 500 });
   }
 }

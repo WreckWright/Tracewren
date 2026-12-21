@@ -10,21 +10,51 @@ import {
   Divider,
   Group,
   Paper,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
   Text,
+  Textarea,
   TextInput,
 } from "@mantine/core";
 import { CheckIcon, GitCommitIcon, GithubIcon, LockIcon } from "../../icons";
+import {
+  computeUtf8Sha256Hex,
+  decryptAndVerifyConfigSnapshot,
+  encryptForRecipients,
+  parseProgramKeyringArmor,
+} from "@/lib/openpgp-v6";
 import { GitHubCommitPicker } from "../../github/GitHubCommitPicker";
 import { GithubConnectionState } from "../../github/types";
 import {
   loadGithubConnection,
   saveGithubConnection,
   fetchServerGithubConfig,
-  saveServerGithubConfig,
 } from "../../storage";
+import { REMEDIATION_PANEL_LABEL, type RemediationPanelState } from "../remediation-state";
+
+function StepMarker({ n, done, active }: { n: number; done: boolean; active?: boolean }) {
+  return (
+    <Box
+      aria-hidden
+      style={{
+        width: 22,
+        height: 22,
+        borderRadius: "50%",
+        backgroundColor: done ? "var(--color-primary)" : active ? "var(--accent-apricot)" : "var(--border-contrast)",
+        color: "var(--color-primary-contrast)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: "11px",
+        fontWeight: 700,
+      }}
+    >
+      {n}
+    </Box>
+  );
+}
 
 export interface GitHubCommitData {
   sha: string;
@@ -49,16 +79,17 @@ export interface GitHubCommitData {
 
 export interface ReportRemediationTabProps {
   currentOrgId?: string | null;
+  programSlug?: string;
   remediationFeedback: string | null;
   onClearRemediationFeedback: () => void;
   remediationAttempt: number;
-  remediationState: "FIX_PROPOSED" | "RETEST_PENDING" | "VERIFIED_RESEARCHER" | "ACCEPTED";
+  remediationState: RemediationPanelState;
+  /** When the researcher's 14-day retest window closes (FR-6.1c); null when unknown. */
+  retestTimeoutDue?: string | null;
   deploymentEnv: string;
   onDeploymentEnvChange: (v: string) => void;
   deployedVersion: string;
   onDeployedVersionChange: (v: string) => void;
-  deployedAt: string;
-  onDeployedAtChange: (v: string) => void;
   repoName: string;
   onRepoNameChange: (v: string) => void;
   commitSha: string;
@@ -73,23 +104,26 @@ export interface ReportRemediationTabProps {
   onVerifyGitHubCommit: (tokenOverride?: string) => void;
   onRequestRetest: () => void;
   onCancelProposedFix: () => void;
-  onRecordRetestPass: () => void;
-  onRecordRetestFail: () => void;
   onProposeNewFix: () => void;
+  onSaveConfigSnapshot?: (payload: {
+    configHash: string;
+    configArtifactCiphertext: string;
+    remediationNotesCiphertext?: string;
+  }) => Promise<void> | void;
 }
 
 export function ReportRemediationTab({
   currentOrgId,
+  programSlug,
   remediationFeedback,
   onClearRemediationFeedback,
   remediationAttempt,
   remediationState,
+  retestTimeoutDue,
   deploymentEnv,
   onDeploymentEnvChange,
   deployedVersion,
   onDeployedVersionChange,
-  deployedAt,
-  onDeployedAtChange,
   repoName,
   onRepoNameChange,
   commitSha,
@@ -104,28 +138,146 @@ export function ReportRemediationTab({
   onVerifyGitHubCommit,
   onRequestRetest,
   onCancelProposedFix,
-  onRecordRetestPass,
-  onRecordRetestFail,
   onProposeNewFix,
+  onSaveConfigSnapshot,
 }: ReportRemediationTabProps) {
   const [githubConn, setGithubConn] = useState<GithubConnectionState | null>(() =>
     loadGithubConnection(currentOrgId)
   );
+  const [evidenceType, setEvidenceType] = useState<"CODE_COMMIT" | "CONFIG_SNAPSHOT">("CODE_COMMIT");
+  const [configArtifact, setConfigArtifact] = useState("");
+  const [configHash, setConfigHash] = useState("");
+  const [configNotes, setConfigNotes] = useState("");
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [configSaved, setConfigSaved] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [verifyCiphertext, setVerifyCiphertext] = useState("");
+  const [verifyExpectedHash, setVerifyExpectedHash] = useState("");
+  const [verifyPrivateKey, setVerifyPrivateKey] = useState("");
+  const [verifyPassphrase, setVerifyPassphrase] = useState("");
+  const [verifyingSnapshot, setVerifyingSnapshot] = useState(false);
+  const [verifiedSnapshotPlaintext, setVerifiedSnapshotPlaintext] = useState<string | null>(null);
+  const [verifySnapshotError, setVerifySnapshotError] = useState<string | null>(null);
+
+  const handleConfigArtifactChange = (value: string) => {
+    setConfigArtifact(value);
+    setConfigSaved(false);
+    const byteLen = new TextEncoder().encode(value).length;
+    if (byteLen > 163_840) {
+      setConfigError("Plaintext configuration snapshot exceeds the 160 KiB FR-6.3 limit.");
+      setConfigHash("");
+      return;
+    }
+    setConfigError(null);
+    setConfigHash("");
+  };
+
+  const handleSaveSnapshot = async () => {
+    const plaintext = configArtifact.trim();
+    const byteLen = new TextEncoder().encode(plaintext).length;
+    if (!plaintext) {
+      setConfigError("Provide a configuration snapshot (<= 160 KiB plaintext) to encrypt and save.");
+      return;
+    }
+    if (byteLen > 163_840) {
+      setConfigError("Plaintext configuration snapshot exceeds the 160 KiB FR-6.3 limit.");
+      return;
+    }
+    setSavingConfig(true);
+    setConfigError(null);
+    try {
+      // FR-6.3: Fetch program keyring and encrypt snapshot in-browser with OpenPGP v6 (zero compression)
+      const slug = (programSlug || "").trim();
+      if (!slug) {
+        throw new Error("Active program slug is required to fetch the OpenPGP v6 recipient keyring.");
+      }
+      const keyringRes = await fetch(`/api/v1/programs/${encodeURIComponent(slug)}/pgp-key.asc`, {
+        credentials: "include",
+      });
+      if (!keyringRes.ok) {
+        throw new Error(`Could not fetch program OpenPGP v6 keyring (HTTP ${keyringRes.status}).`);
+      }
+      const keyringText = await keyringRes.text();
+      const { publicKeys } = parseProgramKeyringArmor(keyringText);
+      if (publicKeys.length === 0) {
+        throw new Error("Program keyring does not contain any valid OpenPGP v6 public keys.");
+      }
+
+      // FR-6.3: Compute SHA-256 of the PLAINTEXT snapshot before encryption
+      const plaintextHash = await computeUtf8Sha256Hex(plaintext);
+      const encryptedSnapshot = await encryptForRecipients({
+        plaintext,
+        recipientPublicKeysArmored: publicKeys,
+      });
+      const cipherBytes = new TextEncoder().encode(encryptedSnapshot.armored).length;
+      if (cipherBytes > 262_144) {
+        throw new Error("Encrypted configuration snapshot exceeds the 256 KiB FR-6.3 ciphertext ceiling.");
+      }
+      let encryptedNotes: string | undefined;
+      if (configNotes.trim()) {
+        const encNotes = await encryptForRecipients({
+          plaintext: configNotes.trim(),
+          recipientPublicKeysArmored: publicKeys,
+        });
+        encryptedNotes = encNotes.armored;
+      }
+
+      await onSaveConfigSnapshot?.({
+        configHash: plaintextHash,
+        configArtifactCiphertext: encryptedSnapshot.armored,
+        remediationNotesCiphertext: encryptedNotes,
+      });
+      setConfigHash(plaintextHash);
+      setVerifyCiphertext(encryptedSnapshot.armored);
+      setVerifyExpectedHash(plaintextHash);
+      setConfigSaved(true);
+    } catch (err: unknown) {
+      setConfigError(err instanceof Error ? err.message : "Failed to encrypt & save configuration snapshot.");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleVerifySnapshot = async () => {
+    setVerifyingSnapshot(true);
+    setVerifySnapshotError(null);
+    setVerifiedSnapshotPlaintext(null);
+    try {
+      const res = await decryptAndVerifyConfigSnapshot({
+        armoredCiphertext: verifyCiphertext.trim(),
+        expectedConfigHash: verifyExpectedHash.trim(),
+        privateKeyArmored: verifyPrivateKey.trim(),
+        passphrase: verifyPassphrase,
+      });
+      setVerifiedSnapshotPlaintext(res.plaintext);
+    } catch (err: unknown) {
+      setVerifySnapshotError(
+        err instanceof Error ? err.message : "Configuration snapshot integrity verification failed.",
+      );
+    } finally {
+      setVerifyingSnapshot(false);
+    }
+  };
 
   useEffect(() => {
-    const saved = loadGithubConnection(currentOrgId);
-    if (saved) {
-      setGithubConn(saved);
-      if (saved.selectedRepo) {
-        onRepoNameChange(saved.selectedRepo);
-        if (saved.selectedBranch) {
-          onTargetBranchChange(saved.selectedBranch);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const saved = loadGithubConnection(currentOrgId);
+      if (saved) {
+        setGithubConn(saved);
+        if (saved.selectedRepo) {
+          onRepoNameChange(saved.selectedRepo);
+          if (saved.selectedBranch) {
+            onTargetBranchChange(saved.selectedBranch);
+          }
         }
       }
-    }
+    });
 
     if (currentOrgId && currentOrgId !== "org-acme-cyber") {
       fetchServerGithubConfig(currentOrgId).then((serverCfg) => {
+        if (cancelled) return;
         if (serverCfg) {
           setGithubConn(serverCfg);
           saveGithubConnection(serverCfg, currentOrgId);
@@ -138,6 +290,9 @@ export function ReportRemediationTab({
         }
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [currentOrgId]);
 
   return (
@@ -160,13 +315,13 @@ export function ReportRemediationTab({
           <Box>
             <Group gap="xs" align="center" mb={4}>
               <Text size="md" fw={700} style={{ color: "var(--text-primary)" }}>
-                Remediation Lifecycle (Attempt #{remediationAttempt})
+                Remediation{remediationAttempt > 0 ? ` (attempt #${remediationAttempt})` : ""}
               </Text>
               <Badge
                 size="sm"
                 variant="filled"
                 color={
-                  remediationState === "VERIFIED_RESEARCHER"
+                  remediationState === "VERIFIED"
                     ? "teal"
                     : remediationState === "RETEST_PENDING"
                     ? "orange"
@@ -175,62 +330,56 @@ export function ReportRemediationTab({
                     : "gray"
                 }
               >
-                {remediationState.replace(/_/g, " ")}
+                {REMEDIATION_PANEL_LABEL[remediationState]}
               </Badge>
             </Group>
             <Text size="xs" c="dimmed">
-              Governed by IEEE/ISO 29147 remediation state machine &amp; FR-6 cryptographic commit proofs.
+              Propose a fix, record where it is deployed, then ask the researcher to retest that exact attempt.
             </Text>
           </Box>
 
           {remediationState === "RETEST_PENDING" && (
             <Badge size="sm" variant="outline" color="orange" leftSection={<LockIcon size={12} />}>
-              14-Day SLA Retest Window Active (11 Days Remaining)
+              {retestTimeoutDue
+                ? `Retest window closes ${new Date(retestTimeoutDue).toLocaleDateString()}`
+                : "14-day retest window open"}
             </Badge>
           )}
         </Group>
 
-        {/* 3-Step Visual Progress Indicator */}
+        {/* FR-6.1 three steps, driven by the server state */}
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
-            <Group gap="xs">
-              <Box style={{ width: 22, height: 22, borderRadius: "50%", backgroundColor: "#16654C", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700 }}>
-                1
-              </Box>
+            <Group gap="xs" wrap="nowrap">
+              <StepMarker n={1} done={["FIX_PROPOSED", "RETEST_PENDING", "VERIFIED"].includes(remediationState)} active={remediationState === "ACCEPTED"} />
               <Box>
-                <Text size="xs" fw={700}>Step 1: Propose Fix</Text>
-                <Text size="11px" c="dimmed">Git commit &amp; evidence linked</Text>
+                <Text size="xs" fw={700}>Propose fix</Text>
+                <Text size="11px" c="dimmed">Commit or configuration snapshot</Text>
               </Box>
             </Group>
           </Card>
-
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
-            <Group gap="xs">
-              <Box style={{ width: 22, height: 22, borderRadius: "50%", backgroundColor: deploymentEnv ? "#16654C" : "#9E9E9E", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700 }}>
-                2
-              </Box>
+            <Group gap="xs" wrap="nowrap">
+              <StepMarker n={2} done={["RETEST_PENDING", "VERIFIED"].includes(remediationState)} active={remediationState === "FIX_PROPOSED"} />
               <Box>
-                <Text size="xs" fw={700}>Step 2: Deployment Live</Text>
-                <Text size="11px" c="dimmed">{deploymentEnv} ({deployedVersion})</Text>
+                <Text size="xs" fw={700}>Record deployment</Text>
+                <Text size="11px" c="dimmed">Environment and version</Text>
               </Box>
             </Group>
           </Card>
-
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
-            <Group gap="xs">
-              <Box style={{ width: 22, height: 22, borderRadius: "50%", backgroundColor: remediationState === "VERIFIED_RESEARCHER" ? "#16654C" : remediationState === "RETEST_PENDING" ? "#F57C00" : "#9E9E9E", color: "#FFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: 700 }}>
-                3
-              </Box>
+            <Group gap="xs" wrap="nowrap">
+              <StepMarker n={3} done={remediationState === "VERIFIED"} active={remediationState === "RETEST_PENDING"} />
               <Box>
-                <Text size="xs" fw={700}>Step 3: Attested Retest</Text>
-                <Text size="11px" c="dimmed">{remediationState === "VERIFIED_RESEARCHER" ? "Verified Passed" : "Pending researcher check"}</Text>
+                <Text size="xs" fw={700}>Retest</Text>
+                <Text size="11px" c="dimmed">{remediationState === "VERIFIED" ? "Fix verified" : "Researcher or internal check"}</Text>
               </Box>
             </Group>
           </Card>
         </SimpleGrid>
       </Paper>
 
-      {/* Section 2: Authentic GitHub Verification Engine (FR-6.2) */}
+      {/* Section 2: Remediation Evidence (FR-6.2 Code Commit OR FR-6.3 Configuration Snapshot) */}
       <Paper p="lg" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
         <Stack gap="md">
           <Group justify="space-between" align="center" wrap="wrap">
@@ -238,23 +387,134 @@ export function ReportRemediationTab({
               <GithubIcon size={18} />
               <Box>
                 <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
-                  GitHub Integration &amp; Commit Verification Engine (FR-6.2)
+                  Remediation Evidence ({evidenceType === "CODE_COMMIT" ? "FR-6.2 GitHub Commit" : "FR-6.3 Configuration Snapshot"})
                 </Text>
                 <Text size="xs" c="dimmed">
-                  Managing live personal &amp; organization repositories directly via authenticated GitHub API (v3).
+                  Attach a verified GitHub commit or a SHA-256 hashed configuration snapshot (&lt;= 256 KiB).
                 </Text>
               </Box>
             </Group>
-            <Badge size="xs" variant="outline" color="teal">FR-6.2a &amp; FR-6.2b Compliant</Badge>
+            <SegmentedControl
+              size="xs"
+              color="teal"
+              value={evidenceType}
+              onChange={(v) => setEvidenceType(v as "CODE_COMMIT" | "CONFIG_SNAPSHOT")}
+              data={[
+                { label: "Code Commit (FR-6.2)", value: "CODE_COMMIT" },
+                { label: "Config Snapshot (FR-6.3)", value: "CONFIG_SNAPSHOT" },
+              ]}
+            />
           </Group>
+
+          {evidenceType === "CONFIG_SNAPSHOT" ? (
+            <Stack gap="sm" data-testid="config-snapshot-panel">
+              <Textarea
+                label="Configuration Snapshot Plaintext (Encrypted in Browser via OpenPGP v6, <= 160 KiB)"
+                placeholder="Paste WAF rule diff, IAM policy JSON, or Nginx header patch (encrypted before upload)..."
+                minRows={4}
+                value={configArtifact}
+                onChange={(e) => handleConfigArtifactChange(e.currentTarget.value)}
+              />
+              <TextInput
+                label="SHA-256 Plaintext Snapshot Hash (FR-6.3)"
+                value={configHash}
+                readOnly
+                placeholder="Computed automatically from plaintext before encryption"
+              />
+              <Textarea
+                label="Remediation Notes (Optional, Encrypted in Browser)"
+                placeholder="Summary of configuration hardening applied"
+                minRows={2}
+                value={configNotes}
+                onChange={(e) => setConfigNotes(e.currentTarget.value)}
+              />
+              {configError && (
+                <Alert color="red" variant="light" title="Configuration Snapshot Error">
+                  {configError}
+                </Alert>
+              )}
+              {configSaved && (
+                <Alert color="teal" variant="light" title="Encrypted Configuration Snapshot Saved">
+                  SHA-256 <code>{configHash}</code> persisted to remediation attempt #{remediationAttempt}.
+                </Alert>
+              )}
+              <Group justify="flex-end">
+                <Button
+                  size="xs"
+                  color="teal"
+                  loading={savingConfig}
+                  disabled={!configArtifact.trim() || Boolean(configError)}
+                  onClick={() => void handleSaveSnapshot()}
+                >
+                  Encrypt &amp; Save Configuration Snapshot (FR-6.3)
+                </Button>
+              </Group>
+
+              <Divider my="xs" label="Verify Saved Configuration Snapshot Locally (FR-6.3)" labelPosition="left" />
+              <Textarea
+                label="Encrypted Snapshot Ciphertext (OpenPGP v6)"
+                placeholder="-----BEGIN PGP MESSAGE-----"
+                minRows={2}
+                value={verifyCiphertext}
+                onChange={(e) => setVerifyCiphertext(e.currentTarget.value)}
+              />
+              <TextInput
+                label="Expected Plaintext SHA-256 Hash"
+                placeholder="64-character hex SHA-256 digest"
+                value={verifyExpectedHash}
+                onChange={(e) => setVerifyExpectedHash(e.currentTarget.value)}
+              />
+              <Textarea
+                label="Verifier OpenPGP v6 Private Key"
+                placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"
+                minRows={2}
+                value={verifyPrivateKey}
+                onChange={(e) => setVerifyPrivateKey(e.currentTarget.value)}
+              />
+              <TextInput
+                label="Verifier Key Passphrase"
+                type="password"
+                placeholder="Enter key passphrase to decrypt and verify hash"
+                value={verifyPassphrase}
+                onChange={(e) => setVerifyPassphrase(e.currentTarget.value)}
+              />
+              {verifySnapshotError && (
+                <Alert color="red" variant="light" title="Snapshot Verification Failed" role="alert">
+                  {verifySnapshotError}
+                </Alert>
+              )}
+              {verifiedSnapshotPlaintext !== null && (
+                <Alert color="teal" variant="light" title="Snapshot SHA-256 Verified" role="status">
+                  Plaintext digest matches <code>{verifyExpectedHash.trim()}</code>:
+                  <Box component="pre" mt={6} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12 }}>
+                    {verifiedSnapshotPlaintext}
+                  </Box>
+                </Alert>
+              )}
+              <Group justify="flex-end">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  color="teal"
+                  loading={verifyingSnapshot}
+                  disabled={!verifyCiphertext.trim() || !verifyExpectedHash.trim() || !verifyPrivateKey.trim() || !verifyPassphrase}
+                  onClick={() => void handleVerifySnapshot()}
+                >
+                  Decrypt &amp; Verify Snapshot Integrity
+                </Button>
+              </Group>
+            </Stack>
+          ) : (
+            <>
 
           <GitHubCommitPicker
             currentOrgId={currentOrgId}
             connection={githubConn}
             onConnectionChange={(conn) => {
+              // In-session only (the token is never written to storage). Saving the organization's
+              // PAT is an owner action with step-up in Settings, Integrations (FR-6.4).
               setGithubConn(conn);
               saveGithubConnection(conn, currentOrgId);
-              saveServerGithubConfig(currentOrgId, conn);
             }}
             selectedRepo={repoName}
             onRepoChange={onRepoNameChange}
@@ -309,11 +569,11 @@ export function ReportRemediationTab({
                         ? verifiedCommitData.gpgVerified
                           ? "GPG Signature Verified: commit.verification.verified = true"
                           : `Signature Status: ${verifiedCommitData.gpgReason}`
-                        : "GPG Signature Verified: commit.verification.verified = true"}
+                        : "Signature status not available"}
                     </Badge>
                   </Group>
                   <Text size="11px" c="dimmed">
-                    Verified at {verifiedCommitData?.verifiedAt ? new Date(verifiedCommitData.verifiedAt).toLocaleTimeString() : deployedAt}
+                    {verifiedCommitData?.verifiedAt ? `Checked at ${new Date(verifiedCommitData.verifiedAt).toLocaleTimeString()}` : ""}
                   </Text>
                 </Group>
 
@@ -321,7 +581,7 @@ export function ReportRemediationTab({
                   <Box>
                     <Text size="11px" c="dimmed">Commit Author &amp; Committer:</Text>
                     <Text size="xs" fw={600}>
-                      {verifiedCommitData?.authorName || "Sarah Chen (Security Lead)"} &lt;{verifiedCommitData?.authorEmail || "sarah@acme.com"}&gt;
+                      {verifiedCommitData?.authorName || "Author not reported"}{verifiedCommitData?.authorEmail ? ` <${verifiedCommitData.authorEmail}>` : ""}
                     </Text>
                     <Text size="10px" ff="monospace" c="dimmed">
                       SHA: {verifiedCommitData?.sha || commitSha}
@@ -331,7 +591,7 @@ export function ReportRemediationTab({
                     <Text size="11px" c="dimmed">Branch Ancestry Comparison ({targetBranch}...HEAD):</Text>
                     <Group gap={6} align="center">
                       <Badge size="xs" variant="outline" color="teal">
-                        Status: {verifiedCommitData?.comparisonStatus || "identical"}
+                        Status: {verifiedCommitData?.comparisonStatus || "verified"}
                       </Badge>
                       <Text size="11px" fw={600}>
                         {verifiedCommitData?.behindBy ?? 0} commits behind {targetBranch}
@@ -346,7 +606,7 @@ export function ReportRemediationTab({
                 <Box>
                   <Text size="11px" c="dimmed">Live GitHub Commit Message:</Text>
                   <Text size="xs" ff="monospace" fw={600} style={{ color: "var(--text-primary)", whiteSpace: "pre-wrap" }}>
-                    {verifiedCommitData?.message || "fix(auth): enforce strict row-level security boundary on export endpoint"}
+                    {verifiedCommitData?.message || "Commit verified via GitHub API."}
                   </Text>
                 </Box>
 
@@ -379,6 +639,8 @@ export function ReportRemediationTab({
               </Stack>
             </Card>
           )}
+            </>
+          )}
         </Stack>
       </Paper>
 
@@ -386,10 +648,13 @@ export function ReportRemediationTab({
       <Paper p="lg" radius="md" style={{ backgroundColor: "var(--surface-card)", border: "1px solid var(--border-contrast)" }}>
         <Stack gap="md">
           <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
-            Deployment Environment Verification (FR-6.1b)
+            Deployment (FR-6.1b)
+          </Text>
+          <Text size="xs" c="dimmed">
+            Recorded on the active attempt when you request the retest. The server stamps the deployment time.
           </Text>
 
-          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
             <Select
               label="Deployment Target"
               data={["Production", "Pre-Production", "Staging"]}
@@ -397,14 +662,10 @@ export function ReportRemediationTab({
               onChange={(v) => onDeploymentEnvChange(v || "Production")}
             />
             <TextInput
-              label="Deployed Version / Tag"
+              label="Deployed version or tag"
+              required
               value={deployedVersion}
               onChange={(e) => onDeployedVersionChange(e.currentTarget.value)}
-            />
-            <TextInput
-              label="Deployment Timestamp"
-              value={deployedAt}
-              onChange={(e) => onDeployedAtChange(e.currentTarget.value)}
             />
           </SimpleGrid>
         </Stack>
@@ -416,13 +677,12 @@ export function ReportRemediationTab({
           <Group justify="space-between" align="center" wrap="wrap">
             <Box>
               <Text size="sm" fw={700} style={{ color: "var(--text-primary)" }}>
-                State Machine Governance &amp; Retest Operations (FR-7)
+                Next step
               </Text>
               <Text size="xs" c="dimmed">
-                Transition report through verified remediation closure states bound to active remediation_record_id.
+                Every action below is an audited server transition bound to the active attempt.
               </Text>
             </Box>
-            <Badge size="xs" variant="light" color="teal">FR-7.1 &amp; FR-7.2 Compliant</Badge>
           </Group>
 
           <Group gap="xs" wrap="wrap" mt="xs">
@@ -432,9 +692,9 @@ export function ReportRemediationTab({
                   color="teal"
                   size="xs"
                   onClick={onRequestRetest}
-                  disabled={!commitVerified}
+                  disabled={!deployedVersion.trim()}
                 >
-                  Request Retest (FIX_PROPOSED &rarr; RETEST_PENDING)
+                  Record deployment and request retest
                 </Button>
                 <Button
                   variant="outline"
@@ -442,44 +702,27 @@ export function ReportRemediationTab({
                   size="xs"
                   onClick={onCancelProposedFix}
                 >
-                  Cancel Proposed Fix (FIX_PROPOSED &rarr; ACCEPTED)
+                  Cancel proposed fix
                 </Button>
               </>
             )}
 
             {remediationState === "RETEST_PENDING" && (
-              <>
-                <Button
-                  color="teal"
-                  size="xs"
-                  leftSection={<CheckIcon size={13} color="#FFF" />}
-                  onClick={onRecordRetestPass}
-                >
-                  Record Retest Pass (&rarr; VERIFIED_RESEARCHER)
-                </Button>
-                <Button
-                  variant="outline"
-                  color="red"
-                  size="xs"
-                  onClick={onRecordRetestFail}
-                >
-                  Record Retest Failure (&rarr; RETEST_FAILED)
-                </Button>
-                <Button
-                  variant="subtle"
-                  color="gray"
-                  size="xs"
-                  onClick={onCancelProposedFix}
-                >
-                  Cancel Fix (Loopback to ACCEPTED)
-                </Button>
-              </>
+              <Text size="sm" c="dimmed">Waiting for the researcher to submit a signed retest from the guest tracking page.</Text>
             )}
 
-            {remediationState === "VERIFIED_RESEARCHER" && (
-              <Badge size="md" variant="filled" color="teal" leftSection={<CheckIcon size={14} color="#FFF" />}>
-                Vulnerability Resolved &amp; Verified by Submitter
+            {remediationState === "VERIFIED" && (
+              <Badge size="md" variant="filled" color="teal" leftSection={<CheckIcon size={14} color="var(--color-primary-contrast)" />}>
+                Fix verified
               </Badge>
+            )}
+
+            {remediationState === "NOT_READY" && (
+              <Text size="sm" c="dimmed">Accept the report in triage before proposing a fix.</Text>
+            )}
+
+            {remediationState === "CLOSED" && (
+              <Text size="sm" c="dimmed">This report is closed; no further remediation can be recorded.</Text>
             )}
 
             {remediationState === "ACCEPTED" && (
@@ -488,7 +731,7 @@ export function ReportRemediationTab({
                 size="xs"
                 onClick={onProposeNewFix}
               >
-                Propose New Fix (Attempt #{remediationAttempt})
+                Propose fix (attempt #{remediationAttempt + 1})
               </Button>
             )}
           </Group>

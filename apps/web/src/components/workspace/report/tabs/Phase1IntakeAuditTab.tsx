@@ -52,17 +52,17 @@ export function Phase1IntakeAuditTab({
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm" mt="md">
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
             <Text size="11px" c="dimmed" fw={600}>RFC 9116 SCOPE STATUS</Text>
-            <Text size="sm" fw={700} style={{ color: "#16654C" }}>IN_SCOPE (100% Match)</Text>
+            <Text size="sm" fw={700} style={{ color: "var(--heading-accent)" }}>IN_SCOPE (100% Match)</Text>
             <Text size="10px" c="dimmed">Target: api.caulvyn.com/export &isin; *.caulvyn.com</Text>
           </Card>
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
             <Text size="11px" c="dimmed" fw={600}>TENANT INTAKE QUOTA (FR-8.4)</Text>
-            <Text size="sm" fw={700} style={{ color: "#16654C" }}>1.42 MiB / 20.0 MiB (7.1%)</Text>
+            <Text size="sm" fw={700} style={{ color: "var(--heading-accent)" }}>1.42 MiB / 20.0 MiB (7.1%)</Text>
             <Text size="10px" c="dimmed">18.58 MiB available intake headroom</Text>
           </Card>
           <Card p="sm" radius="md" style={{ backgroundColor: "var(--surface-subtle)", border: "1px solid var(--border-subtle)" }}>
             <Text size="11px" c="dimmed" fw={600}>CRYPTOGRAPHIC BOUNDARY</Text>
-            <Text size="sm" fw={700} style={{ color: "#16654C" }}>Class B Isolated</Text>
+            <Text size="sm" fw={700} style={{ color: "var(--heading-accent)" }}>Class B Isolated</Text>
             <Text size="10px" c="dimmed">Zero Plaintext Server Exposure</Text>
           </Card>
         </SimpleGrid>

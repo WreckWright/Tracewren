@@ -41,8 +41,10 @@ export interface TriageMemberItem {
   userId: string;
   name: string;
   email: string;
-  role: "ORG_OWNER" | "LEAD_TRIAGER" | "TRIAGER" | "REVIEWER" | "REMEDIATOR";
+  role: "ORG_OWNER" | "ORG_ADMIN" | "LEAD_TRIAGER" | "TRIAGER" | "REVIEWER" | "REMEDIATOR";
+  programId?: string;
   programName: string;
+  programSlug?: string;
   keyStatus: string;
   keyFingerprint: string;
   activeReportsAssigned: number;
@@ -53,6 +55,7 @@ export interface ReportItem {
   id: string;
   reportId?: string;
   uuid?: string;
+  stateVersion?: number;
   programSlug: string;
   title: string;
   summary: string;
@@ -60,9 +63,30 @@ export interface ReportItem {
   severity: "Critical" | "High" | "Medium" | "Low";
   cvss: number;
   status: "Retest pending" | "Triaged" | "Resolved" | "Under review";
-  bounty: string;
-  environment: string;
-  version: string;
+  /** Server lifecycle state (SRS state machine), e.g. ACCEPTED, FIX_PROPOSED, RETEST_PENDING. */
+  state?: string;
+  remediationAttemptNo?: number;
+  retestTimeoutDue?: string | null;
+  /** FR-5.4 / FR-7.5 clocks (ISO); null when the clock is not running. */
+  slaTriageDue?: string | null;
+  slaRemediationDue?: string | null;
+  infoTimeoutDue?: string | null;
+  capacityDeadlinePaused?: boolean;
+  cvssVector?: string | null;
+  /** False while the list shows a display fallback instead of a real score. */
+  cvssScored?: boolean;
+  duplicateOfReportId?: string | null;
+  latestRemediation?: {
+    id: string;
+    attemptNo: number;
+    status: string;
+    deploymentEnv: string | null;
+    deployedVersion: string | null;
+    commitSha: string | null;
+  } | null;
+  /** Where the latest remediation attempt is deployed; null until a deployment is recorded. */
+  environment: string | null;
+  version: string | null;
   assignedDefender: string;
   assignedDefenderId?: string;
   assignedDefenderEmail?: string;

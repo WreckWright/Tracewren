@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { Group, Text, Box } from "@mantine/core";
-import { project } from "@/lib/project";
 
 interface BrandLogoProps {
   size?: "sm" | "md" | "lg";
@@ -16,7 +15,8 @@ export function BrandLogo({ size = "md", withTagline = false }: BrandLogoProps) 
   return (
     <Link
       href="/"
-      aria-label={`${project.displayName} home`}
+      aria-label="caulvyn home"
+      className="touch-link"
       style={{
         textDecoration: "none",
         color: "inherit",

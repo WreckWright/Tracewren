@@ -457,7 +457,7 @@ export function BothSidesSection() {
                               fontSize: "0.72rem",
                               fontWeight: 700,
                               color: isOpen
-                                ? "var(--heading-accent)"
+                                ? "var(--badge-open-text)"
                                 : "var(--text-muted)",
                               backgroundColor: isOpen
                                 ? "var(--card-icon-bg)"

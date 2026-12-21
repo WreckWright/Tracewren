@@ -57,9 +57,12 @@ export function GitHubCommitPicker({
 
   const [showManualInput, setShowManualInput] = useState(false);
 
+  const connectionToken = connection?.token;
+  const isConnected = Boolean(connection?.connected && connectionToken);
+
   // Fetch repositories whenever connection changes or refresh is requested
   const fetchRepositories = useCallback(async () => {
-    if (!connection?.token) {
+    if (!connectionToken) {
       setRepos([]);
       return;
     }
@@ -71,7 +74,7 @@ export function GitHubCommitPicker({
       const res = await fetch("/api/github/repos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: connection.token }),
+        body: JSON.stringify({ token: connectionToken }),
       });
 
       const data = await res.json();
@@ -86,13 +89,13 @@ export function GitHubCommitPicker({
     } finally {
       setLoadingRepos(false);
     }
-  }, [connection?.token]);
+  }, [connectionToken]);
 
   useEffect(() => {
-    if (connection?.connected && connection.token) {
-      fetchRepositories();
+    if (isConnected) {
+      void Promise.resolve().then(() => fetchRepositories());
     }
-  }, [connection?.connected, connection?.token, fetchRepositories]);
+  }, [isConnected, fetchRepositories]);
 
   // Fetch live commits whenever repository or branch changes
   const fetchCommits = useCallback(async (repo: string, branch: string) => {
@@ -109,7 +112,7 @@ export function GitHubCommitPicker({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          token: connection?.token || undefined,
+          token: connectionToken || undefined,
           repo,
           branch: branch || "main",
         }),
@@ -128,11 +131,11 @@ export function GitHubCommitPicker({
     } finally {
       setLoadingCommits(false);
     }
-  }, [connection?.token]);
+  }, [connectionToken]);
 
   useEffect(() => {
     if (selectedRepo && selectedRepo.includes("/")) {
-      fetchCommits(selectedRepo, targetBranch);
+      void Promise.resolve().then(() => fetchCommits(selectedRepo, targetBranch));
     }
   }, [selectedRepo, targetBranch, fetchCommits]);
 

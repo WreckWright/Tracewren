@@ -3,7 +3,7 @@
 **Project**: BugBountyTrack — Vulnerability Disclosure Platform with Remediation Tracking  
 **Classification**: Fifth-Semester Project Proposal (Evaluated Prototype) & Commercial Launch Baseline  
 **Current Phase**: SDLC Phase 2/3 Transition — SRS Revision 2.8 (`5f46e62`) Frozen as Implementation Baseline (`PENDING_LIVE_INTERVIEWS` tracked)  
-**Last Updated**: 2026-10-12  
+**Last Updated**: 2026-12-20  
 **Governing Standard**: IEEE Std 830-1998 / ISO/IEC/IEEE 29148:2018 & Architecture Decision Record (ADR) Governance
 
 ---
@@ -89,6 +89,51 @@
   - Freezes `requirements/SRS.md` (`Revision 2.8`, commit `5f46e62`) as the authoritative engineering baseline and closes specification-level editing unless contradicted by empirical test or interview findings.
   - Enforces client-owned outer transactions with nested PL/pgSQL `BEGIN ... EXCEPTION WHEN SQLSTATE 'P0001'` subtransaction deadline pausing (`bbt_core.fn_process_researcher_response_or_pause`) under held `organizations -> reports FOR UPDATE` locks, universal 6-table canonical lock ordering (`1. cluster_storage_state -> 2. organizations -> 3. programs -> 4. user_memberships/program_defenders -> 5. reports/report_recipients -> 6. organization_audit_heads`), and sequential per-batch R2 cleanup finalization with `lock_timeout = '250ms'` and `statement_timeout = '800ms'`.
   - Tracks live stakeholder interviews explicitly as `PENDING_LIVE_INTERVIEWS` (`0` of `4` completed in `requirements/DISCOVERY_INTERVIEW_LOG.md`) and advances the project to **Stage 2: Working End-to-End Implementation & Executable Verification**.
+
+- **DEC-027 (ADR-015)**: **As-Built Stack: Next.js Web App + Separate NestJS API** *(confirmed by Taha Asadullah, 2026-12-20; amends DEC-002)*:
+  - **What changed**: DEC-002 named a single Next.js 14 app serving both UI and API routes, styled with Tailwind CSS, on Prisma 5. The implemented system is two applications in one npm-workspaces monorepo:
+    - `apps/web`: Next.js 16.4 (App Router), React 19.3, **Mantine 9.8** (replaces Tailwind CSS), OpenPGP.js 6.3. It forwards `/api/*` to the API through a Next.js rewrite (`API_URL`, default `http://127.0.0.1:3001`).
+    - `apps/api`: **NestJS 12** on Node.js 22 LTS, **Prisma 6.19** against PostgreSQL 16, `@nestjs/throttler` 6.7, argon2, nodemailer, OpenPGP.js 6.3.
+  - **Unchanged from DEC-002**: Node.js 22 LTS, PostgreSQL 16 with `FORCE ROW LEVEL SECURITY`, client-side OpenPGP.js v6 cryptography, TypeScript throughout.
+  - **Why**: The workload needs guards, dependency injection, request validation pipes and long transactional services (canonical lock order, audit append in the same transaction). A dedicated NestJS service keeps that boundary explicit and testable, and leaves the web app as a pure client of a versioned `/api/v1` contract. Mantine provides accessible form and overlay components out of the box. The frozen SRS (DEC-026) specifies behaviour, not frameworks, so the functional and security requirements are unaffected.
+  - **Consequences**:
+    - The session cookie is currently named `caulvyn_session` (HttpOnly, SameSite=Lax, Secure in production). The SRS names `__Host-bbt-session`; the rename is deliberately deferred (it would sign out every session) and is tracked as a known deviation.
+    - Hosting is not finalized: CI builds a Docker image (`deploy.yml`, GHCR), Neon and Cloudflare R2 are still the intended managed services, and all database verification so far runs on a disposable local PostgreSQL 16 (`apps/api/test/live-pg/run-live-pg.sh`).
+    - CI currently skips the test step (`deploy.yml`: "Skip tests (no tests configured)") although 329 API and 43 web tests exist locally; wiring them into CI is open work.
+    - `architecture/HIGH_LEVEL_ARCHITECTURE.md` Revision 1.3 and `requirements/WBS.md` statuses are updated to this as-built state.
+- **DEC-028 (ADR-016)**: **Lifecycle Scheduler Closes Overdue Reports in the API, Not in SQL** *(confirmed by Taha Asadullah, 2026-12-20; amends SRS FR-5.4 Phase 1 and Section 2.6)*:
+  - **Conflict**: FR-5.4 has `fn_cron_evaluate_overdue_deadlines` transition overdue reports itself. Every report state change must commit with its audit row in the same transaction (FR-8.5), and each audit row carries an Ed25519 checkpoint signature from a key that exists only in the API process (`AUDIT_CHECKPOINT_*`). SQL cannot produce that signature, so a database-side transition would either skip the audit row or write it later and non-atomically.
+  - **Decision**: Phase 1 keeps the advisory lock (`889001`), the bounded session/nonce purges and the reservation claim-lease exactly as specified, but only **lists** overdue reports (`deadlines: [{report_id, organization_id}]`, at most 50, plus `has_more_deadline_backlog`). The API then runs one transaction per organization that locks `organizations -> reports (ORDER BY id)`, re-checks each condition under the lock and applies the change together with its signed audit row and outbox entry. Phase 2 and Phase 3 are unchanged.
+  - **Also decided in this slice**:
+    - SLA breach alerts fire once per target: new columns `reports.sla_triage_alerted_at` / `sla_remediation_alerted_at`. `sla_triage_due` is set at submission and `sla_remediation_due` at first acceptance from the FR-5.4 targets; a report without a usable CVSS score uses the Low band (longest window). That fallback is an assumption for Taha to confirm.
+    - The human-triggered `POST /api/v1/sla/run-sweeps` route is removed: Table 2.2 permits deadline evaluation to the cron only.
+    - The cron route is exempt from the PostgreSQL-backed throttler, because Section 2.6 requires the HMAC check before any database work.
+  - **Consequences**: A tenant transaction that fails (lock timeout, crash) leaves its reports untouched and they are listed again on the next run; `has_more_deadline_backlog` stays true so the workflow chains a follow-up. Deadline work adds per-tenant transactions inside the 8-second batch window; the 11 s R2 cutoff and 4 s Phase 3 headroom are unchanged.
+
+- **DEC-029 [CONFIRMED-PENDING-AUDIT] SRS closure slice (worktree #25, 2026-12-21): mechanisms and recorded deviations**
+  - **Context**: Report 09 (2026-12-20) listed open items for the core loop, quotas, CSP, sanitizer, scheduling and traceability. These choices were made while closing them; each still needs cross-CLI audit and Taha's approval.
+  - **CSP (NFR-05)**: per-request nonce CSP from `apps/web/src/proxy.ts` (`lib/csp.ts` builds the SRS policy). A nonce requires dynamic rendering, so `cacheComponents` / partial prefetching are switched off. Trade-off: no static page cache.
+  - **Route contract**: the browser calls `/api/v1/reports/:id` and `PATCH /api/v1/reports/:id/state`; the API previously served only `/api/reports/...`, so every workspace transition returned 404. `reports-v1.controller.ts` adds the v1 routes with the same guards.
+  - **Quotas (FR-8.4 / NFR-06)**: DB usage is metered in PostgreSQL by an AFTER-row trigger (`fn_enforce_tenant_db_quota`), with an intake bucket (95% new-intake cap, 100% intake cap) and a security-reserve bucket (Priority-0 only above quota minus 300 KiB, read-only lock at quota). R2 usage is charged at upload reservation (cluster ceiling, then tenant quota). Errors are prefixed `BBT_QUOTA:` and mapped to 413/507/503.
+  - **Capacity pause (deviation in mechanism, not behaviour)**: `fn_process_researcher_response_or_pause` is implemented in Node as a SAVEPOINT around the researcher write; on a quota refusal it rolls back to the savepoint and sets the pause columns under the `CAPACITY_DEADLINE_PAUSE` exemption. Resumption is `fn_cron_resume_capacity_pauses` in the hourly cron.
+  - **Outbox delivery**: the hourly cron delivers pending notification outbox rows per tenant after the deadline batches; the manual dispatch route stays role-gated.
+  - **Remediation lifecycle (FR-6.1)**: remediation writes are state-bound and audited (`REMEDIATION_PROPOSED/UPDATED/DEPLOYED`). VERIFIED/FAILED come only from retest closures and SUPERSEDED only from a new proposal or cancellation. The server stamps `deployed_at`; the browser no longer submits a timestamp.
+  - **Removed, not in the SRS**: OAuth buttons (no OAuth routes exist); invented bounty amounts, environment/version placeholders and a fixed activity feed in the workspace. The activity tab reads the report's audit events (`GET /api/v1/audit/events?reportId=`).
+  - **Re-wrap (FR-3.8)**: re-wrap must replace every ciphertext the report holds (including rejection reason, risk rationale and retest evidence notes) or nothing is written.
+  - **Still open, not decided here**: the browser flow that performs a re-wrap after offboarding (the endpoint and helper exist; no UI calls them), the manual `POST v1/reports/:id/capacity-pause` toggle, the hunter discussion path outside the pause wrapper, physical `disk_full` (53100) mapping, and the "no CVSS uses Low band" assumption from DEC-028.
+
+- **DEC-030 [CONFIRMED-PENDING-AUDIT] UI closure slice (worktree #26, 2026-12-21): route and data changes**
+  - **Context**: Handoff #122 and the gap list after report 09: lifecycle UI, settings, password reset, researcher accounts, security gaps, notifications. Each item still needs cross-CLI audit and Taha's approval.
+  - **Lifecycle (FR-5.5a / FR-7.6)**: duplicate marking and CVSS rescoring go only through the audited routes (`PATCH v1/reports/:id/state`, `POST v1/reports/:id/cvss`); `POST v1/reports/:id/duplicate` and `PATCH v1/reports/:id/cvss` were removed. Mandatory reopen/timeout/risk justifications are stored in the append-only `report_transition_justifications` table (runtime may only replace the ciphertext column, for re-wraps).
+  - **Programs (FR-2.4)**: structured in/out-of-scope arrays and a public directory function; invented public counts removed.
+  - **Removed**: `DELETE v1/defenders/:id` (offboarding is the step-up offboard route) and the manual capacity-pause toggle (pauses are quota-driven, DEC-029).
+  - **Recipient versions (FR-3.8b)**: intake records the recipient set version it was encrypted for, and a complete re-wrap sets it to the program's current version, so the pending list is accurate.
+- **DEC-031 [CONFIRMED-PENDING-AUDIT] Key revocation keeps the program assignment (FR-3.8a)**
+  - Revoking a key removes its report bindings in every organization, bumps each defended program's `recipient_set_version` and audits `USER_KEY_REVOKED`, but leaves `PROGRAM_DEFENDER` active: that row binds a person, not a key. The defender regains access to new reports by registering a new key; old reports need a re-wrap by someone who can still read them.
+- **DEC-032 [CONFIRMED-PENDING-AUDIT] Registered researcher key at intake (FR-3.3a, UC-01 Branch A)**
+  - The server resolves the signed-in researcher's newest active key itself (never from the request), requires it as a recipient of title and payload after the conflict-of-interest check, and stores it in `reports.guest_public_key` (the report's researcher key column used by every Class B write) plus `reports.submitter_key_id`. Deviation: the column name says "guest"; renaming is a contract migration left for later. If the researcher later replaces the key, Class B writes still use the snapshot until the FR-3.8b Path 2 re-wrap exists.
+- **DEC-033 [CONFIRMED-PENDING-AUDIT] Slack-compatible team notifications (BR-5.3)**
+  - Source is the BRD (BR-5.3, Team plan); the frozen SRS has no requirement, so scope is the narrowest safe version: owner-only with TOTP step-up, only `https://hooks.slack.com/services/...` URLs (no SSRF to other hosts), stored as an AES-256-GCM envelope with its own AAD, one outbox row per event (new report, status change, deadline breach or timeout), Class A text only, redirects refused, 5 s timeout. Generic webhooks, other providers and per-event toggles are not built.
 
 ---
 

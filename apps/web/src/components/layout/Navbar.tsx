@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -14,7 +14,15 @@ import {
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { project } from "@/lib/project";
+import {
+  clearCachedAuthUser,
+  getCachedAuthUser,
+  setCachedAuthUser,
+} from "@/lib/auth-session-cache";
 import { ThemeToggle } from "./ThemeToggle";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const NAV_LINKS = [
   { label: "Platform", href: "/#platform" },
@@ -35,13 +43,25 @@ export function Navbar() {
   const [authUser, setAuthUser] = useState<NavbarUser | null>(null);
   const pathname = usePathname();
 
+  useIsomorphicLayoutEffect(() => {
+    const cached = getCachedAuthUser();
+    if (cached) {
+      setAuthUser(cached);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    fetch("/api/auth/me", { credentials: "include" })
+    fetch("/api/auth/me", { credentials: "include", cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (active && data?.user) {
+        if (!active) return;
+        if (data?.user) {
           setAuthUser(data.user);
+          setCachedAuthUser(data.user);
+        } else {
+          setAuthUser(null);
+          clearCachedAuthUser();
         }
       })
       .catch(() => {});
@@ -51,6 +71,7 @@ export function Navbar() {
   }, [pathname]);
 
   const handleLogout = async () => {
+    clearCachedAuthUser();
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
     } catch {}
@@ -95,7 +116,7 @@ export function Navbar() {
             {/* 1. Left: Simple Avatar Placeholder + Brand Title */}
             <Link
               href="/"
-              aria-label={`${project.displayName} home`}
+              className="touch-link"
               style={{
                 textDecoration: "none",
                 display: "inline-flex",
@@ -105,6 +126,7 @@ export function Navbar() {
             >
               {/* Avatar Placeholder */}
               <Avatar
+                aria-hidden="true"
                 radius="xl"
                 size={34}
                 color="gray"
@@ -148,6 +170,7 @@ export function Navbar() {
                   <Link
                     key={link.label}
                     href={link.href}
+                    className="touch-link"
                     style={{
                       fontFamily: "var(--font-sans)",
                       fontSize: "1rem",
@@ -177,7 +200,7 @@ export function Navbar() {
             {/* 3. Right: Action Buttons (Visible on md and up) */}
             <Group gap="sm" visibleFrom="md" align="center">
               {/* Theme Toggle Button with Ripple Effect */}
-              <ThemeToggle size={36} />
+              <ThemeToggle size={36} surface="dark" />
 
               {authUser ? (
                 <>
@@ -239,6 +262,7 @@ export function Navbar() {
                 <>
                   <Link
                     href="/auth/login"
+                    className="touch-link"
                     style={{
                       fontFamily: "var(--font-sans)",
                       fontSize: "0.98rem",
@@ -263,6 +287,7 @@ export function Navbar() {
 
                   <Link
                     href="/workspace/new"
+                    className="touch-link"
                     style={{
                       fontFamily: "var(--font-sans)",
                       fontSize: "0.95rem",
@@ -295,15 +320,15 @@ export function Navbar() {
 
             {/* 4. Mobile & Tablet Controls (Theme Toggle + Clean Ghost Menu Trigger) */}
             <Group gap="xs" hiddenFrom="md" align="center">
-              <ThemeToggle size={38} />
+              <ThemeToggle size={38} surface="dark" />
 
               <button
                 type="button"
                 onClick={toggle}
                 aria-label={opened ? "Close navigation menu" : "Open navigation menu"}
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: "var(--target-min-height)",
+                  height: "var(--target-min-height)",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -398,7 +423,7 @@ export function Navbar() {
               <Link
                 href="/"
                 onClick={close}
-                aria-label={`${project.displayName} home`}
+                className="touch-link"
                 style={{
                   textDecoration: "none",
                   display: "inline-flex",
@@ -407,6 +432,7 @@ export function Navbar() {
                 }}
               >
                 <Avatar
+                  aria-hidden="true"
                   radius="xl"
                   size={32}
                   variant="filled"
@@ -434,7 +460,7 @@ export function Navbar() {
 
               {/* Drawer Controls: Theme Toggle + Close Button */}
               <Group gap="xs" align="center">
-                <ThemeToggle size={34} />
+                <ThemeToggle size={34} surface="dark" />
 
                 <button
                   type="button"
@@ -503,6 +529,7 @@ export function Navbar() {
                   <Link
                     key={link.label}
                     href={link.href}
+                    className="touch-link"
                     onClick={close}
                     style={{
                       fontFamily: "var(--font-sans)",

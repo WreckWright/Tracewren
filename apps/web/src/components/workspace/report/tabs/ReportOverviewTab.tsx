@@ -174,7 +174,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
               <Text size="11px" c="dimmed" mb={4}>
                 Original test — expected
               </Text>
-              <Text size="xl" fw={700} style={{ color: "#16654C" }}>
+              <Text size="xl" fw={700} style={{ color: "var(--heading-accent)" }}>
                 403 Forbidden
               </Text>
               <Text size="xs" c="dimmed" mt={4}>
@@ -219,7 +219,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   Version
                 </Text>
                 <Text size="xs" fw={700}>
-                  {report.version}
+                  {report.version ?? "Not deployed"}
                 </Text>
               </Box>
               <Box>
@@ -227,7 +227,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   Deployed to
                 </Text>
                 <Text size="xs" fw={700}>
-                  {report.environment}
+                  {report.environment ?? "Not deployed"}
                 </Text>
               </Box>
               <Box>
@@ -286,7 +286,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   <Text size="xs" fw={600}>
                     evidence-request.txt
                   </Text>
-                  <ActionIcon component="a" href="/evidence-request.txt" download variant="subtle" size="sm">
+                  <ActionIcon component="a" href="/evidence-request.txt" download variant="subtle" size="sm" aria-label="Download evidence-request.txt">
                     <DownloadIcon size={14} />
                   </ActionIcon>
                 </Group>
@@ -296,7 +296,7 @@ export function ReportOverviewTab({ report }: ReportOverviewTabProps) {
                   <Text size="xs" fw={600}>
                     response-comparison.txt
                   </Text>
-                  <ActionIcon component="a" href="/response-comparison.txt" download variant="subtle" size="sm">
+                  <ActionIcon component="a" href="/response-comparison.txt" download variant="subtle" size="sm" aria-label="Download response-comparison.txt">
                     <DownloadIcon size={14} />
                   </ActionIcon>
                 </Group>

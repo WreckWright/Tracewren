@@ -1,5 +1,7 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
@@ -16,6 +18,41 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
               { emit: 'stdout', level: 'error' },
             ]
           : [{ emit: 'stdout', level: 'error' }],
+    });
+  }
+
+  /**
+   * Executes a callback inside an interactive PostgreSQL transaction with transaction-local
+   * RLS tenant context (`SET LOCAL app.current_tenant_id = :orgId`, PgBouncer transaction-mode safe).
+   */
+  async withTenantContext<T>(
+    organizationId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    const cleanOrgId = typeof organizationId === 'string' ? organizationId.trim() : '';
+    if (!UUID_REGEX.test(cleanOrgId)) {
+      throw new Error('withTenantContext requires a valid UUID organizationId.');
+    }
+
+    return this.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_tenant_id', ${cleanOrgId}, true)`;
+      return fn(tx);
+    });
+  }
+
+  /**
+   * Executes a callback in a transaction with transaction-local `app.current_user_id`, the
+   * signed-in user's own-row scope for `user_memberships` under FORCE RLS (lets the session
+   * guard resolve which tenants a user belongs to before any tenant context exists).
+   */
+  async withUserContext<T>(userId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    const cleanUserId = typeof userId === 'string' ? userId.trim() : '';
+    if (!UUID_REGEX.test(cleanUserId)) {
+      throw new Error('withUserContext requires a valid UUID userId.');
+    }
+    return this.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_user_id', ${cleanUserId}, true)`;
+      return fn(tx);
     });
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import {
   ActionIcon,
   Box,
@@ -22,15 +22,29 @@ export type UserInteraction = "N" | "R";
 export type Scope = "U" | "C";
 export type ImpactMetric = "N" | "L" | "H";
 
-export const CvssCalculatorWidget: React.FC = () => {
-  const [av, setAv] = useState<AttackVector>("N");
-  const [ac, setAc] = useState<AttackComplexity>("L");
-  const [pr, setPr] = useState<PrivilegesRequired>("N");
-  const [ui, setUi] = useState<UserInteraction>("N");
-  const [scope, setScope] = useState<Scope>("U");
-  const [c, setC] = useState<ImpactMetric>("H");
-  const [i, setI] = useState<ImpactMetric>("H");
-  const [a, setA] = useState<ImpactMetric>("H");
+export interface CvssCalculatorWidgetProps {
+  /** Starting CVSS 3.1 base vector, e.g. the report's current one. Invalid or missing metrics use the defaults. */
+  initialVector?: string | null;
+  /** Called with the vector and the preview score whenever a metric changes. The server recalculates on save. */
+  onVectorChange?: (vector: string, previewScore: number) => void;
+}
+
+/** Reads one metric from a CVSS 3.1 vector, falling back when it is missing or not an allowed value. */
+function metricFrom<T extends string>(vector: string | null | undefined, key: string, allowed: readonly T[], fallback: T): T {
+  const match = vector?.match(new RegExp(`(?:^|/)${key}:([A-Z])(?:/|$)`));
+  const value = match?.[1] as T | undefined;
+  return value && allowed.includes(value) ? value : fallback;
+}
+
+export const CvssCalculatorWidget: React.FC<CvssCalculatorWidgetProps> = ({ initialVector, onVectorChange }) => {
+  const [av, setAv] = useState<AttackVector>(() => metricFrom(initialVector, "AV", ["N", "A", "L", "P"] as const, "N"));
+  const [ac, setAc] = useState<AttackComplexity>(() => metricFrom(initialVector, "AC", ["L", "H"] as const, "L"));
+  const [pr, setPr] = useState<PrivilegesRequired>(() => metricFrom(initialVector, "PR", ["N", "L", "H"] as const, "N"));
+  const [ui, setUi] = useState<UserInteraction>(() => metricFrom(initialVector, "UI", ["N", "R"] as const, "N"));
+  const [scope, setScope] = useState<Scope>(() => metricFrom(initialVector, "S", ["U", "C"] as const, "U"));
+  const [c, setC] = useState<ImpactMetric>(() => metricFrom(initialVector, "C", ["N", "L", "H"] as const, "H"));
+  const [i, setI] = useState<ImpactMetric>(() => metricFrom(initialVector, "I", ["N", "L", "H"] as const, "H"));
+  const [a, setA] = useState<ImpactMetric>(() => metricFrom(initialVector, "A", ["N", "L", "H"] as const, "H"));
 
   const [copied, setCopied] = useState(false);
 
@@ -49,7 +63,7 @@ export const CvssCalculatorWidget: React.FC = () => {
 
     const iss = 1.0 - (1.0 - impW[c]) * (1.0 - impW[i]) * (1.0 - impW[a]);
     if (iss <= 0) {
-      return { score: 0.0, severity: "NONE", bounty: "$0", sla: "30 Days" };
+      return { score: 0.0, severity: "NONE", triage: "14 days", sla: "180 days" };
     }
 
     const impact = scope === "C"
@@ -65,30 +79,33 @@ export const CvssCalculatorWidget: React.FC = () => {
     const rounded9 = Math.round(raw * 1000000000) / 1000000000;
     const score = Math.round(Math.ceil(rounded9 * 10) * 10) / 100;
 
+    // SRS FR-5.4 targets, the same table the API uses (apps/api/src/reports/sla-policy.ts).
     let severity = "NONE";
-    let bounty = "$0";
-    let sla = "30 Days";
+    let triage = "14 days";
+    let sla = "180 days";
 
     if (score >= 9.0) {
       severity = "CRITICAL";
-      bounty = "$7,500 – $10,000";
-      sla = "24 Hours";
+      triage = "48 hours";
+      sla = "14 days";
     } else if (score >= 7.0) {
       severity = "HIGH";
-      bounty = "$3,500 – $7,500";
-      sla = "72 Hours";
+      triage = "72 hours";
+      sla = "30 days";
     } else if (score >= 4.0) {
       severity = "MEDIUM";
-      bounty = "$1,000 – $3,500";
-      sla = "14 Days";
+      triage = "7 days";
+      sla = "90 days";
     } else if (score > 0.0) {
       severity = "LOW";
-      bounty = "$200 – $1,000";
-      sla = "30 Days";
     }
 
-    return { score, severity, bounty, sla };
+    return { score, severity, triage, sla };
   }, [av, ac, pr, ui, scope, c, i, a]);
+
+  useEffect(() => {
+    onVectorChange?.(vectorString, calculation.score);
+  }, [vectorString, calculation.score, onVectorChange]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(vectorString);
@@ -453,7 +470,7 @@ export const CvssCalculatorWidget: React.FC = () => {
           </Box>
         </SimpleGrid>
 
-        {/* Dynamic SLA & Bounty Impact Cards (Zero Chips, Mantine Cards) */}
+        {/* FR-5.4 triage and fix targets for the calculated severity */}
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
           <Paper
             p="md"
@@ -465,7 +482,7 @@ export const CvssCalculatorWidget: React.FC = () => {
             }}
           >
             <Text size="10px" fw={700} c="dimmed" style={{ letterSpacing: "0.08em", textTransform: "uppercase" }}>
-              Suggested Bounty Award Bracket
+              Triage target
             </Text>
             <Text
               size="lg"
@@ -476,10 +493,10 @@ export const CvssCalculatorWidget: React.FC = () => {
                 fontFamily: "var(--font-mono)",
               }}
             >
-              {calculation.bounty}
+              {calculation.triage}
             </Text>
             <Text size="xs" c="dimmed" mt={4}>
-              Calculated based on program severity multipliers and organizational allocation policy.
+              Time from submission to a first triage decision for this severity.
             </Text>
           </Paper>
 
@@ -493,7 +510,7 @@ export const CvssCalculatorWidget: React.FC = () => {
             }}
           >
             <Text size="10px" fw={700} c="dimmed" style={{ letterSpacing: "0.08em", textTransform: "uppercase" }}>
-              Target SLA Resolution Countdown
+              Fix target
             </Text>
             <Text
               size="lg"
@@ -507,7 +524,7 @@ export const CvssCalculatorWidget: React.FC = () => {
               {calculation.sla}
             </Text>
             <Text size="xs" c="dimmed" mt={4}>
-              Enforced by automated compliance countdown timers aligned with SOC 2 &amp; ISO 27001 remediation windows.
+              Time from acceptance to a deployed fix. The hourly job alerts the team before it is missed.
             </Text>
           </Paper>
         </SimpleGrid>

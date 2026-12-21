@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
 import {
   ActionIcon,
   Badge,
@@ -15,13 +15,17 @@ import {
 } from "@mantine/core";
 import { ArrowLeftIcon, CopyIcon, GitCommitIcon, LockIcon } from "../icons";
 import { DiscussionMessageItem, ReportItem, TriageMemberItem, formatRole } from "../types";
+import { decryptArmoredOpenPgpText, isArmoredPgpMessage } from "@/lib/openpgp-v6";
+import { SafeMarkdown } from "@/components/SafeMarkdown";
+import { ReportDecryptPanel } from "./ReportDecryptPanel";
 import { ReportOverviewTab } from "./tabs/ReportOverviewTab";
 import { Phase1IntakeAuditTab } from "./tabs/Phase1IntakeAuditTab";
 import { ReportEvidenceTab } from "./tabs/ReportEvidenceTab";
 import { ReportRemediationTab, ReportRemediationTabProps } from "./tabs/ReportRemediationTab";
 import { ReportDiscussionsTab } from "./tabs/ReportDiscussionsTab";
 import { ReportActivityTab } from "./tabs/ReportActivityTab";
-import { CvssCalculatorWidget } from "../CvssCalculatorWidget";
+import { ReportTriagePanel, type ReportTransitionResult } from "./ReportTriagePanel";
+import { ReportCvssRescore, type CvssAssessmentResult } from "./ReportCvssRescore";
 
 export interface ReportDetailViewProps {
   activeReport: ReportItem;
@@ -40,22 +44,22 @@ export interface ReportDetailViewProps {
   discussionLane: "RESEARCHER_ORG" | "REVIEWER_INTERNAL";
   onDiscussionLaneChange: (lane: "RESEARCHER_ORG" | "REVIEWER_INTERNAL") => void;
   socketLatency: number;
-  researcherTyping: boolean;
-  onSimulateResearcherReply: () => void;
   newDiscussionText: string;
   onNewDiscussionTextChange: (text: string) => void;
   onPostDiscussionMessage: () => void;
-  remediationProps: Omit<ReportRemediationTabProps, "onRequestRetest" | "onCancelProposedFix" | "onRecordRetestPass" | "onRecordRetestFail" | "onProposeNewFix"> & {
+  remediationProps: Omit<ReportRemediationTabProps, "onRequestRetest" | "onCancelProposedFix" | "onProposeNewFix"> & {
     onRequestRetest: () => void;
     onCancelProposedFix: () => void;
-    onRecordRetestPass: () => void;
-    onRecordRetestFail: () => void;
     onProposeNewFix: () => void;
   };
   showRawOpenPgpArmor: boolean;
   onToggleShowRawOpenPgpArmor: () => void;
   triageMembers?: TriageMemberItem[];
   onAssignDefender?: (defender: TriageMemberItem) => void;
+  organizationId?: string | null;
+  isOwner?: boolean;
+  onReportTransitioned?: (result: ReportTransitionResult) => void;
+  onReportRescored?: (result: CvssAssessmentResult) => void;
 }
 
 export function ReportDetailView({
@@ -75,8 +79,6 @@ export function ReportDetailView({
   discussionLane,
   onDiscussionLaneChange,
   socketLatency,
-  researcherTyping,
-  onSimulateResearcherReply,
   newDiscussionText,
   onNewDiscussionTextChange,
   onPostDiscussionMessage,
@@ -85,7 +87,73 @@ export function ReportDetailView({
   onToggleShowRawOpenPgpArmor,
   triageMembers = [],
   onAssignDefender,
+  organizationId = null,
+  isOwner = false,
+  onReportTransitioned,
+  onReportRescored,
 }: ReportDetailViewProps) {
+  const [decryptedByReport, setDecryptedByReport] = useState<
+    Record<string, { title: string; summary: string; messages: Record<string, string> }>
+  >({});
+  const [unlocking, setUnlocking] = useState(false);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
+
+  const hasEncryptedPayload =
+    isArmoredPgpMessage(activeReport.title) ||
+    isArmoredPgpMessage(activeReport.summary) ||
+    reportDiscussions.some((m) => isArmoredPgpMessage(m.content));
+
+  const decryptedEntry = decryptedByReport[activeReport.id];
+  const isUnlocked = !hasEncryptedPayload || Boolean(decryptedEntry);
+  const displayTitle = decryptedEntry?.title ?? activeReport.title;
+  const displaySummary = decryptedEntry?.summary ?? activeReport.summary;
+
+  const displayDiscussions = useMemo(() => {
+    if (!decryptedEntry?.messages) return reportDiscussions;
+    return reportDiscussions.map((m) =>
+      decryptedEntry.messages[m.id] ? { ...m, content: decryptedEntry.messages[m.id] } : m,
+    );
+  }, [reportDiscussions, decryptedEntry]);
+
+  const handleUnlockReport = async (privateKeyArmored: string, passphrase: string) => {
+    setUnlocking(true);
+    setDecryptError(null);
+    try {
+      const nextTitle = isArmoredPgpMessage(activeReport.title)
+        ? await decryptArmoredOpenPgpText({
+            armoredMessage: activeReport.title,
+            privateKeyArmored,
+            passphrase,
+          })
+        : activeReport.title;
+      const nextSummary = isArmoredPgpMessage(activeReport.summary)
+        ? await decryptArmoredOpenPgpText({
+            armoredMessage: activeReport.summary,
+            privateKeyArmored,
+            passphrase,
+          })
+        : activeReport.summary;
+      const nextMessages: Record<string, string> = {};
+      for (const msg of reportDiscussions) {
+        if (isArmoredPgpMessage(msg.content)) {
+          nextMessages[msg.id] = await decryptArmoredOpenPgpText({
+            armoredMessage: msg.content,
+            privateKeyArmored,
+            passphrase,
+          });
+        }
+      }
+      setDecryptedByReport((prev) => ({
+        ...prev,
+        [activeReport.id]: { title: nextTitle, summary: nextSummary, messages: nextMessages },
+      }));
+    } catch (err: unknown) {
+      setDecryptError(err instanceof Error ? err.message : "Could not decrypt OpenPGP v6 payload with that key/passphrase.");
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   return (
     <>
       <Box px={{ base: "md", md: 32 }} pt={{ base: "md", md: 24 }}>
@@ -124,7 +192,9 @@ export function ReportDetailView({
           </Badge>
           <Text size="11px" c="dimmed">·</Text>
           <Text size="11px" c="dimmed">
-            Environment: {activeReport.environment} ({activeReport.version})
+            {activeReport.environment
+              ? `Fix deployed to ${activeReport.environment}${activeReport.version ? ` (${activeReport.version})` : ""}`
+              : "No fix deployed yet"}
           </Text>
         </Group>
 
@@ -134,7 +204,7 @@ export function ReportDetailView({
             <Text size="xs" fw={700} style={{ color: "var(--text-primary)" }}>
               Report {activeReport.id}
             </Text>
-            <ActionIcon variant="subtle" size="xs" color="gray" onClick={onCopyReportId} title="Copy report ID">
+            <ActionIcon variant="subtle" size="xs" color="gray" onClick={onCopyReportId} title="Copy report ID" aria-label="Copy report ID">
               <CopyIcon size={12} />
             </ActionIcon>
             {copiedId && <Text size="10px" c="teal" fw={600}>Copied!</Text>}
@@ -161,13 +231,17 @@ export function ReportDetailView({
             </Text>
             <Divider orientation="vertical" style={{ height: 14 }} />
             <Group gap={4}>
-              <LockIcon size={12} color="#2E7D32" />
-              <Text size="xs" fw={600} style={{ color: "#2E7D32" }}>
-                Unlocked on this device
+              <LockIcon size={12} color={isUnlocked ? "#2E7D32" : "#B45309"} />
+              <Text size="xs" fw={600} style={{ color: isUnlocked ? "#2E7D32" : "#B45309" }}>
+                {isUnlocked ? "Unlocked on this device" : "Encrypted (Unlock required)"}
               </Text>
             </Group>
           </Group>
         </Group>
+
+        {hasEncryptedPayload && !decryptedEntry && (
+          <ReportDecryptPanel onUnlock={handleUnlockReport} unlocking={unlocking} error={decryptError} />
+        )}
 
         {/* Main Headline */}
         <Text
@@ -182,11 +256,17 @@ export function ReportDetailView({
             color: "var(--text-primary)",
           }}
         >
-          {activeReport.title}
+          {isArmoredPgpMessage(displayTitle) ? "[Encrypted Title — Unlock with OpenPGP v6 Key]" : displayTitle}
         </Text>
-        <Text size="sm" c="dimmed" style={{ maxWidth: 840, lineHeight: 1.5 }} mb={18}>
-          {activeReport.summary}
-        </Text>
+        <Box style={{ maxWidth: 840, lineHeight: 1.5 }} mb={18}>
+          {isArmoredPgpMessage(displaySummary) ? (
+            <Text size="sm" c="dimmed">
+              Encrypted OpenPGP v6 report payload. Provide your private key above to decrypt locally.
+            </Text>
+          ) : (
+            <SafeMarkdown content={displaySummary} />
+          )}
+        </Box>
 
         {/* Action Row */}
         <Group justify="space-between" align="center" wrap="wrap" gap="md" mb={18}>
@@ -220,6 +300,16 @@ export function ReportDetailView({
             </Button>
           </Group>
         </Group>
+
+        {activeReport.uuid && onReportTransitioned && (
+          <ReportTriagePanel
+            report={activeReport}
+            reports={reportsList}
+            organizationId={organizationId}
+            isOwner={isOwner}
+            onTransitioned={onReportTransitioned}
+          />
+        )}
 
         {/* Notice Banner */}
         <Box
@@ -255,7 +345,10 @@ export function ReportDetailView({
               i
             </Box>
             <Text size="xs" fw={500} style={{ color: "var(--surface-banner-text, #1E4034)" }}>
-              Fix deployed to {activeReport.environment} ({activeReport.version}). Assigned defender:{" "}
+              {activeReport.environment
+                ? `Fix deployed to ${activeReport.environment}${activeReport.version ? ` (${activeReport.version})` : ""}. `
+                : "No fix deployed yet. "}
+              Assigned defender:{" "}
               <strong>{activeReport.assignedDefender}</strong>
             </Text>
           </Group>
@@ -305,7 +398,7 @@ export function ReportDetailView({
               value="evidence"
               style={{ fontSize: "13px" }}
             >
-              Evidence (2)
+              Evidence
             </Tabs.Tab>
             <Tabs.Tab value="remediation" style={{ fontSize: "13px" }}>
               Remediation
@@ -327,19 +420,22 @@ export function ReportDetailView({
       <Box px={{ base: "md", md: 32 }} pb={{ base: 40, md: 60 }} pt={{ base: "md", md: 28 }} style={{ flex: 1 }}>
         {activeTab === "cvss" ? (
           <Box style={{ maxWidth: 980, margin: "0 auto" }}>
-            <CvssCalculatorWidget />
+            <ReportCvssRescore
+              key={activeReport.uuid ?? activeReport.id}
+              report={activeReport}
+              organizationId={organizationId}
+              onRescored={(r) => onReportRescored?.(r)}
+            />
           </Box>
         ) : activeTab === "remediation" ? (
-          <ReportRemediationTab {...remediationProps} />
+          <ReportRemediationTab {...remediationProps} programSlug={activeReport.programSlug} />
         ) : activeTab === "conversation" ? (
           <ReportDiscussionsTab
             selectedReportId={selectedReportId}
-            reportDiscussions={reportDiscussions}
+            reportDiscussions={displayDiscussions}
             discussionLane={discussionLane}
             onDiscussionLaneChange={onDiscussionLaneChange}
             socketLatency={socketLatency}
-            researcherTyping={researcherTyping}
-            onSimulateResearcherReply={onSimulateResearcherReply}
             newDiscussionText={newDiscussionText}
             onNewDiscussionTextChange={onNewDiscussionTextChange}
             onPostDiscussionMessage={onPostDiscussionMessage}
@@ -350,7 +446,11 @@ export function ReportDetailView({
             onToggleShowRawOpenPgpArmor={onToggleShowRawOpenPgpArmor}
           />
         ) : activeTab === "evidence" ? (
-          <ReportEvidenceTab />
+          <ReportEvidenceTab
+            reportId={activeReport.uuid}
+            organizationId={organizationId}
+            programSlug={activeReport.programSlug}
+          />
         ) : activeTab === "activity" ? (
           <ReportActivityTab report={activeReport} />
         ) : (

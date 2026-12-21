@@ -1,9 +1,12 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CvssService } from './cvss.service.js';
 import { CalculateCvssDto } from './dto/calculate-cvss.dto.js';
+import { EstimateBountyDto } from './dto/estimate-bounty.dto.js';
 import { Public } from '../auth/decorators/public.decorator.js';
 
 @Controller('cvss')
+@Throttle({ default: { limit: 60, ttl: 60_000 } })
 export class CvssController {
   constructor(private readonly cvssService: CvssService) {}
 
@@ -23,7 +26,7 @@ export class CvssController {
   @Public()
   @Post('bounty-estimate')
   @HttpCode(HttpStatus.OK)
-  estimateBounty(@Body() body: { vector: string; programId?: string }) {
-    return this.cvssService.estimateProgramBounty(body.vector, body.programId);
+  estimateBounty(@Body() dto: EstimateBountyDto) {
+    return this.cvssService.estimateProgramBounty(dto.vector, dto.programId);
   }
 }
