@@ -235,12 +235,32 @@ describe('Live FR-8.4 tenant and cluster quotas (runtime role, FORCE RLS)', () =
       runtimeDb.$queryRaw<Array<{ n: number }>>`SELECT bbt_core.fn_cron_resume_capacity_pauses(now(), 200) AS n`;
     await resume();
     expect((await superDb.report.findUniqueOrThrow({ where: { id: REPORT } })).capacityDeadlinePaused).toBe(true);
+    // Audit #117 F1: the tenant has room when the job picks its candidates, but a concurrent write holding the
+    // organization lock pushes it back over 95% before the job gets the lock. The job must decide on the
+    // locked values and leave the report paused.
+    await setUsage({ dbIntakeBytesUsed: 0n });
+    let racedResume: Promise<Array<{ n: number }>> | null = null;
+    await superDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM bbt_core.organizations WHERE id = ${ORG}::uuid FOR UPDATE`;
+      racedResume = resume();
+      await new Promise((r) => setTimeout(r, 400)); // the job has chosen the report and is waiting on the lock
+      await tx.$executeRaw`UPDATE bbt_core.organizations SET db_intake_bytes_used = db_intake_quota_bytes WHERE id = ${ORG}::uuid`;
+    });
+    expect(Number((await racedResume!)[0].n)).toBe(0);
+    expect((await superDb.report.findUniqueOrThrow({ where: { id: REPORT } })).capacityDeadlinePaused).toBe(true);
+
     await setUsage({ dbIntakeBytesUsed: 0n });
     expect(Number((await resume())[0].n)).toBeGreaterThanOrEqual(1);
     const resumed = await superDb.report.findUniqueOrThrow({ where: { id: REPORT } });
     expect(resumed.capacityDeadlinePaused).toBe(false);
     expect(resumed.capacityPausedAt).toBeNull();
     expect(resumed.infoTimeoutDue!.getTime()).toBeGreaterThanOrEqual(Date.now() + 7 * 86_400_000 - 60_000);
+  });
+
+  it('audit #117 F2: the quota trigger function cannot resolve names through pg_temp first', async () => {
+    const rows = await superDb.$queryRaw<Array<{ cfg: string[] }>>`
+      SELECT proconfig AS cfg FROM pg_proc WHERE oid = 'bbt_core.fn_enforce_tenant_db_quota()'::regprocedure`;
+    expect(rows[0].cfg).toContain('search_path=pg_catalog, bbt_core, pg_temp');
   });
 
   it('reports usage warnings, serves health, and lets only an MFA-verified owner grant +1 MiB emergency reserve up to +2 MiB', async () => {

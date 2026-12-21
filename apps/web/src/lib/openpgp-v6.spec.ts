@@ -190,6 +190,7 @@ describe("Browser RFC 9580 OpenPGP v6 Pipeline (FR-3.1, FR-3.2, FR-3.6, FR-1.6c)
         }),
       ).rejects.toThrow(/SHA-256/i);
     },
-    30_000,
+    // Several 64 MiB Argon2id derivations: ~10s alone, past 30s when the API and web suites share the CPU.
+    90_000,
   );
 });
