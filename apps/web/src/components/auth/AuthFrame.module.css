@@ -131,7 +131,7 @@
 }
 
 .scene {
-  width: min(260px, 100%);
+  width: min(320px, 100%);
   height: auto;
   color: var(--auth-ink);
   margin-bottom: -1px;
@@ -144,7 +144,7 @@
   width: 100%;
   background: var(--surface-card);
   border-radius: 16px;
-  padding: 34px 32px 28px;
+  padding: 40px 40px 30px;
   box-shadow: var(--auth-card-shadow);
 }
 
@@ -160,7 +160,7 @@
 }
 
 .subtitle {
-  margin: 10px 0 26px;
+  margin: 12px 0 28px;
   font-size: 0.875rem;
   line-height: 1.5;
   color: var(--text-secondary);
@@ -200,6 +200,43 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+}
+
+/* Links inside running text (checkbox labels, notes) follow the footer link style. */
+.card :global(.mantine-Checkbox-label) a {
+  color: var(--heading-accent);
+  font-weight: 600;
+  text-underline-offset: 2px;
+}
+
+/* Step progress */
+.steps {
+  margin: -8px 0 24px;
+}
+
+.stepBars {
+  display: flex;
+  gap: 6px;
+}
+
+.stepBar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-subtle);
+  transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stepBar[data-done="true"] {
+  background: var(--color-primary);
+}
+
+.stepLabel {
+  margin: 10px 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
 }
 
 .card :global(.mantine-InputWrapper-label) {
@@ -299,16 +336,27 @@
   }
 
   .card {
-    padding: 26px 20px 22px;
+    padding: 28px 20px 22px;
   }
 
   .title {
     font-size: 1.5rem;
   }
+
+  /* Paired actions (Back + primary) stack, primary on top, so neither label is cut. */
+  .card :global(.mantine-Group-root[data-grow]) {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .card :global(.mantine-Group-root[data-grow] > *) {
+    max-width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .iconLink,
+  .stepBar,
   .card :global(.mantine-Input-input) {
     transition: none;
   }

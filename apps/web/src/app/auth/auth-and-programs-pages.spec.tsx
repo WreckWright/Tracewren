@@ -146,50 +146,53 @@ describe("Auth pages, OAuth/AuthShell & Public Programs pages DOM coverage", () 
     freshLogin.unmount();
   });
 
-  it("covers NewWorkspacePage 2-step registration flow, validation, QR, and submission", async () => {
+  it("covers NewWorkspacePage 3-step registration flow, validation, QR, and submission", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const verifySpy = vi.spyOn(totpVerifyModule, "verifyTotpClient");
     const { container, unmount } = renderWithMantine(<NewWorkspacePage />);
+    const form = () => container.querySelector("form")!;
+    const textInputs = () =>
+      Array.from(container.querySelectorAll<HTMLInputElement>('input:not([type="password"]):not([type="checkbox"])'));
+    const passInputs = () => Array.from(container.querySelectorAll<HTMLInputElement>('input[type="password"]'));
 
-    const form = container.querySelector("form")!;
-    // Trigger Step 1 empty validation
-    fireEvent.submit(form);
+    // Step 1: organization. Empty submit is refused.
+    fireEvent.submit(form());
+    expect(container.textContent).toContain("Enter the organization name");
+    fireEvent.change(textInputs()[0], { target: { value: "Acme Security" } });
+    await waitFor(() => expect(textInputs()[1]?.value).toBe("acme-security"));
+    fireEvent.change(textInputs()[1], { target: { value: "acme-sec" } });
+    fireEvent.change(textInputs()[2], { target: { value: "acme.com" } });
+    fireEvent.submit(form());
+    await waitFor(() => expect(container.textContent).toContain("Step 2 of 3: Owner account"));
 
-    // Fill Step 1 inputs (Mantine TextInput omits type="text")
-    const nonPassInputs = Array.from(
-      container.querySelectorAll<HTMLInputElement>('input:not([type="password"]):not([type="checkbox"])'),
-    );
-    const passInputs = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="password"]'));
-    // First set orgName so auto-slug effect runs
-    if (nonPassInputs[0]) fireEvent.change(nonPassInputs[0], { target: { value: "Acme Security" } });
-    await waitFor(() => expect(nonPassInputs[1]?.value).toBe("acme-security"));
-    // Then edit slug manually, domain, fullName, email
-    if (nonPassInputs[1]) fireEvent.change(nonPassInputs[1], { target: { value: "acme-sec" } });
-    if (nonPassInputs[2]) fireEvent.change(nonPassInputs[2], { target: { value: "acme.com" } });
-    if (nonPassInputs[3]) fireEvent.change(nonPassInputs[3], { target: { value: "Sarah Owner" } });
-    if (nonPassInputs[4]) fireEvent.change(nonPassInputs[4], { target: { value: "sarah@acme.com" } });
+    // Back keeps the organization fields, then forward again.
+    fireEvent.click(Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Back")!);
+    await waitFor(() => expect(textInputs()[1]?.value).toBe("acme-sec"));
+    fireEvent.submit(form());
+    await waitFor(() => expect(container.textContent).toContain("Step 2 of 3"));
 
-    // Short password -> mismatch -> valid password without terms -> valid password with terms
-    if (passInputs[0]) fireEvent.change(passInputs[0], { target: { value: "short" } });
-    if (passInputs[1]) fireEvent.change(passInputs[1], { target: { value: "short" } });
-    fireEvent.submit(form);
+    // Step 2: owner account. Short -> mismatch -> no terms -> valid.
+    fireEvent.change(textInputs()[0], { target: { value: "Sarah Owner" } });
+    fireEvent.change(textInputs()[1], { target: { value: "sarah@acme.com" } });
+    fireEvent.change(passInputs()[0], { target: { value: "short" } });
+    fireEvent.change(passInputs()[1], { target: { value: "short" } });
+    fireEvent.submit(form());
     expect(container.textContent).toContain("at least 8 characters");
 
-    if (passInputs[0]) fireEvent.change(passInputs[0], { target: { value: "StrongPass123!" } });
-    if (passInputs[1]) fireEvent.change(passInputs[1], { target: { value: "Mismatch123!" } });
-    fireEvent.submit(form);
+    fireEvent.change(passInputs()[0], { target: { value: "StrongPass123!" } });
+    fireEvent.change(passInputs()[1], { target: { value: "Mismatch123!" } });
+    fireEvent.submit(form());
     expect(container.textContent).toContain("do not match");
 
-    if (passInputs[1]) fireEvent.change(passInputs[1], { target: { value: "StrongPass123!" } });
-    fireEvent.submit(form);
-    expect(container.textContent).toContain("Terms of Service");
+    fireEvent.change(passInputs()[1], { target: { value: "StrongPass123!" } });
+    fireEvent.submit(form());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Terms of Service");
 
-    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    if (checkbox) fireEvent.click(checkbox);
+    fireEvent.click(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
 
-    // Proceed to Step 2
-    fireEvent.submit(form);
-    await waitFor(() => expect(container.textContent).toMatch(/Authenticator|QR|TOTP|Step 2/i));
+    // Step 3: authenticator
+    fireEvent.submit(form());
+    await waitFor(() => expect(container.textContent).toContain("Step 3 of 3: Authenticator"));
 
     // Copy manual secret key button
     const copyBtn = Array.from(container.querySelectorAll("button")).find((b) =>

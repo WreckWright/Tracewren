@@ -2,16 +2,25 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Alert, Box, Button, Checkbox, Grid, Group, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
+import { Alert, Box, Button, Checkbox, Group, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
 import QRCode from "qrcode";
 import { AuthFrame } from "@/components/auth/AuthFrame";
+import { AuthSteps } from "@/components/auth/AuthSteps";
 import { BuildingIcon, CodeIcon, GlobeIcon, LinkIcon, LockIcon, MailIcon, UserIcon } from "@/components/auth/AuthFieldIcons";
 import styles from "./workspace-new.module.css";
 import { verifyTotpClient } from "@/lib/totp-verify";
 import { generateTotpSecret } from "@/lib/totp-secret";
 
+const STEPS = ["Organization", "Owner account", "Authenticator"];
+
+const COPY = {
+  1: { title: ["Set up your", "organization"] as [string, string], subtitle: "Where researchers send you encrypted reports." },
+  2: { title: ["Create the", "owner account"] as [string, string], subtitle: "You will manage members, keys and programs." },
+  3: { title: ["Pair your", "authenticator"] as [string, string], subtitle: "Owner accounts need a code before the workspace is created." },
+};
+
 export default function CreateWorkspacePage() {
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -50,6 +59,17 @@ export default function CreateWorkspacePage() {
       };
     }
   }, [orgName, slugManuallyEdited]);
+
+  const handleOrganizationStep = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSuccessMessage(null);
+    if (!orgName.trim() || !slug.trim()) {
+      setErrorMessage("Enter the organization name and its workspace URL slug.");
+      return;
+    }
+    setErrorMessage(null);
+    setStep(2);
+  };
 
   const handleProceedToStep2 = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +111,7 @@ export default function CreateWorkspacePage() {
       // Fallback
     }
 
-    setStep(2);
+    setStep(3);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -149,31 +169,26 @@ export default function CreateWorkspacePage() {
     }
   };
 
+
+  const onSubmit = step === 1 ? handleOrganizationStep : step === 2 ? handleProceedToStep2 : handleSubmit;
+  const back = (to: 1 | 2) => () => {
+    setErrorMessage(null);
+    setStep(to);
+  };
+
   return (
     <AuthFrame
-      width="wide"
-      title={step === 1 ? ["Set up your", "organization"] : ["Pair your", "authenticator"]}
-      subtitle={
-        step === 1
-          ? "Create the workspace your team uses to receive encrypted vulnerability reports and prove every fix."
-          : "Owner accounts need an authenticator code before the workspace is created."
-      }
+      title={COPY[step].title}
+      subtitle={COPY[step].subtitle}
       footer={
         <span>
-          Already registered your organization? <Link href="/auth/login">Sign in to workspace</Link>
+          Already registered? <Link href="/auth/login">Sign in to workspace</Link>
         </span>
       }
     >
-      <form onSubmit={step === 1 ? handleProceedToStep2 : handleSubmit} noValidate>
+      <AuthSteps steps={STEPS} current={step} />
+      <form onSubmit={onSubmit} noValidate>
         <Stack gap="lg">
-          <div className={styles.progress} aria-label={`Step ${step} of 2`} role="img">
-            <span className={styles.progressBar} data-done="true" />
-            <span className={styles.progressBar} data-done={step === 2 ? "true" : "false"} />
-          </div>
-          <Text size="xs" c="dimmed" mt={-12}>
-            Step {step} of 2: {step === 1 ? "Organization and owner" : "Authenticator (TOTP)"}
-          </Text>
-
           {errorMessage && (
             <Alert color="red" variant="light" title="Could not continue" role="alert">
               {errorMessage}
@@ -188,140 +203,125 @@ export default function CreateWorkspacePage() {
 
           {step === 1 && (
             <>
-              <Stack gap="sm">
-                <h2 className={styles.section}>Organization</h2>
+              <TextInput
+                label="Organization name"
+                required
+                placeholder="Acme Cyber Systems"
+                leftSection={<BuildingIcon />}
+                value={orgName}
+                onChange={(e) => setOrgName(e.currentTarget.value)}
+              />
+              <Box>
                 <TextInput
-                  label="Organization name"
+                  label="Workspace URL"
                   required
-                  placeholder="Acme Cyber Systems"
-                  leftSection={<BuildingIcon />}
-                  value={orgName}
-                  onChange={(e) => setOrgName(e.currentTarget.value)}
-                  disabled={loading}
-                />
-                <Box>
-                  <TextInput
-                    label="Workspace URL slug"
-                    required
-                    description="Researchers find your program at this address."
-                    placeholder="acme-cyber"
-                    leftSection={<LinkIcon />}
-                    value={slug}
-                    onChange={(e) => {
-                      setSlugManuallyEdited(true);
-                      setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]/g, ""));
-                    }}
-                    disabled={loading}
-                    classNames={{ input: styles.mono }}
-                  />
-                  {slug && (
-                    <Text size="xs" mt={6} className={styles.slugPreview}>
-                      Public intake URL: /programs/{slug}
-                    </Text>
-                  )}
-                </Box>
-                <TextInput
-                  label="Primary security domain"
-                  description="Optional. Where your RFC 9116 security.txt will be published."
-                  placeholder="acme.com"
-                  leftSection={<GlobeIcon />}
-                  value={domain}
-                  onChange={(e) => setDomain(e.currentTarget.value)}
-                  disabled={loading}
+                  placeholder="acme-cyber"
+                  leftSection={<LinkIcon />}
+                  value={slug}
+                  onChange={(e) => {
+                    setSlugManuallyEdited(true);
+                    setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]/g, ""));
+                  }}
                   classNames={{ input: styles.mono }}
                 />
-              </Stack>
-
-              <Stack gap="sm">
-                <h2 className={styles.section}>Owner account</h2>
-                <TextInput
-                  label="Your full name"
-                  placeholder="Sarah Chen"
-                  leftSection={<UserIcon />}
-                  value={fullName}
-                  onChange={(e) => setFullName(e.currentTarget.value)}
-                  autoComplete="name"
-                  disabled={loading}
-                />
-                <TextInput
-                  label="Work email"
-                  required
-                  type="email"
-                  placeholder="sarah@acme.com"
-                  leftSection={<MailIcon />}
-                  value={email}
-                  onChange={(e) => setEmail(e.currentTarget.value)}
-                  autoComplete="email"
-                  disabled={loading}
-                />
-                <Grid gap="sm">
-                  <Grid.Col span={{ base: 12, sm: 6 }}>
-                    <PasswordInput
-                      label="Master passphrase"
-                      required
-                      placeholder="At least 8 characters"
-                      leftSection={<LockIcon />}
-                      value={password}
-                      onChange={(e) => setPassword(e.currentTarget.value)}
-                      autoComplete="new-password"
-                      disabled={loading}
-                    />
-                  </Grid.Col>
-                  <Grid.Col span={{ base: 12, sm: 6 }}>
-                    <PasswordInput
-                      label="Confirm passphrase"
-                      required
-                      placeholder="Repeat it"
-                      leftSection={<LockIcon />}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.currentTarget.value)}
-                      autoComplete="new-password"
-                      disabled={loading}
-                    />
-                  </Grid.Col>
-                </Grid>
-                <Text size="xs" className={styles.note}>
-                  After sign-up your browser generates the organization&apos;s offline recovery key. Your master passphrase
-                  encrypts your personal keys (OpenPGP, Argon2id).
+                <Text size="xs" mt={8} className={styles.slugPreview}>
+                  Researchers report at /programs/{slug || "your-slug"}
                 </Text>
-              </Stack>
-
-              <Checkbox
-                required
-                checked={agreedToTerms}
-                onChange={(e) => setAgreedToTerms(e.currentTarget.checked)}
-                disabled={loading}
-                label={
-                  <Text size="xs" c="var(--text-secondary)" lh={1.5}>
-                    I agree to the <strong>Terms of Service</strong> and <strong>Safe Harbor Policy</strong>, and I am authorized
-                    to publish vulnerability disclosure guidelines for this domain.
-                  </Text>
-                }
+              </Box>
+              <TextInput
+                label="Security domain (optional)"
+                placeholder="acme.com"
+                leftSection={<GlobeIcon />}
+                value={domain}
+                onChange={(e) => setDomain(e.currentTarget.value)}
+                classNames={{ input: styles.mono }}
               />
-
-              <Button type="submit" fullWidth loading={loading}>
-                Continue to authenticator setup
+              <Button type="submit" fullWidth mt={4}>
+                Continue
               </Button>
             </>
           )}
 
           {step === 2 && (
-            <Stack gap="md">
+            <>
+              <TextInput
+                label="Full name (optional)"
+                placeholder="Sarah Chen"
+                leftSection={<UserIcon />}
+                value={fullName}
+                onChange={(e) => setFullName(e.currentTarget.value)}
+                autoComplete="name"
+              />
+              <TextInput
+                label="Work email"
+                required
+                type="email"
+                placeholder="sarah@acme.com"
+                leftSection={<MailIcon />}
+                value={email}
+                onChange={(e) => setEmail(e.currentTarget.value)}
+                autoComplete="email"
+              />
+              <PasswordInput
+                label="Master passphrase"
+                required
+                placeholder="At least 8 characters"
+                leftSection={<LockIcon />}
+                value={password}
+                onChange={(e) => setPassword(e.currentTarget.value)}
+                autoComplete="new-password"
+              />
+              <PasswordInput
+                label="Confirm passphrase"
+                required
+                placeholder="Repeat it"
+                leftSection={<LockIcon />}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.currentTarget.value)}
+                autoComplete="new-password"
+              />
+              <Checkbox
+                required
+                checked={agreedToTerms}
+                onChange={(e) => setAgreedToTerms(e.currentTarget.checked)}
+                label={
+                  <Text size="xs" c="var(--text-secondary)" lh={1.55}>
+                    I agree to the <Link href="/terms">Terms of Service</Link> and{" "}
+                    <Link href="/guidelines#safe-harbor">Safe Harbor Policy</Link>, and I may publish disclosure guidelines
+                    for this domain.
+                  </Text>
+                }
+              />
+              <Group gap="sm" grow mt={4}>
+                <Button variant="default" onClick={back(1)}>
+                  Back
+                </Button>
+                <Button type="submit">Continue</Button>
+              </Group>
+            </>
+          )}
+
+          {step === 3 && (
+            <>
               <div className={styles.pairing}>
                 <div className={styles.qr}>
                   {qrCodeDataUrl ? (
                     /* eslint-disable-next-line @next/next/no-img-element -- data URL generated in the browser */
                     <img src={qrCodeDataUrl} alt="QR code for your authenticator app" width={152} height={152} />
                   ) : (
-                    <Text size="xs" c="dimmed">Generating QR code...</Text>
+                    <Text size="xs" c="dimmed">
+                      Generating QR code...
+                    </Text>
                   )}
                 </div>
                 <Stack gap={8} className={styles.pairingText}>
-                  <Text size="sm" fw={600}>Scan with your authenticator</Text>
-                  <Text size="xs" c="dimmed">
-                    Google Authenticator, 1Password, Bitwarden or a hardware key. Or enter this key by hand:
+                  <Text size="sm" fw={600}>
+                    Scan with your authenticator
                   </Text>
-                  <Group gap="xs" wrap="nowrap">
+                  <Text size="xs" c="dimmed">
+                    Or enter this key by hand:
+                  </Text>
+                  <Group gap="xs" className={styles.secretRow}>
                     <code className={styles.secret}>{totpSecret.match(/.{1,4}/g)?.join(" ") || totpSecret}</code>
                     <Button
                       size="xs"
@@ -342,7 +342,6 @@ export default function CreateWorkspacePage() {
 
               <TextInput
                 label="6-digit code"
-                description="The code your authenticator app shows now."
                 required
                 placeholder="000000"
                 leftSection={<CodeIcon />}
@@ -355,15 +354,15 @@ export default function CreateWorkspacePage() {
                 classNames={{ input: styles.code }}
               />
 
-              <Group gap="sm" grow>
-                <Button variant="default" onClick={() => setStep(1)} disabled={loading}>
+              <Group gap="sm" grow mt={4}>
+                <Button variant="default" onClick={back(2)} disabled={loading}>
                   Back
                 </Button>
                 <Button type="submit" loading={loading}>
-                  {loading ? "Creating workspace..." : "Verify and create workspace"}
+                  {loading ? "Creating workspace..." : "Create workspace"}
                 </Button>
               </Group>
-            </Stack>
+            </>
           )}
         </Stack>
       </form>

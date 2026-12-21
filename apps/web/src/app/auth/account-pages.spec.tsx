@@ -74,15 +74,17 @@ describe("SCR-09 account pages", () => {
     renderWithMantine(<RegisterPage />);
     fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "alex@example.com" } });
     fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "same-secret-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Step 2 of 2: Encryption key")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Key passphrase/), { target: { value: "same-secret-123" } });
     fireEvent.change(screen.getByLabelText(/Confirm key passphrase/), { target: { value: "same-secret-123" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create account and download key/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Create account$/ }));
     expect(await screen.findByText(/differs from your password/)).toBeTruthy();
     expect(fetchSpy).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText(/^Key passphrase/), { target: { value: "key-passphrase-456" } });
     fireEvent.change(screen.getByLabelText(/Confirm key passphrase/), { target: { value: "key-passphrase-456" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create account and download key/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Create account$/ }));
     expect(await screen.findByText("Account created")).toBeTruthy();
     const body = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
     expect(body).toMatchObject({ email: "alex@example.com", publicKeyArmor: "RESEARCHER_PUBLIC", fingerprint: "a".repeat(64) });
