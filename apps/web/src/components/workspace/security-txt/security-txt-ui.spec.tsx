@@ -8,11 +8,13 @@ import { ProgramAcknowledgments } from "@/components/programs/ProgramAcknowledgm
 
 const signMock = vi.fn();
 const verifyMock = vi.fn();
+const recoveryMock = vi.fn<(armored: string) => Promise<boolean>>(async () => false);
 vi.mock("@/lib/security-txt", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/security-txt")>();
   return {
     ...actual,
     signSecurityTxtManifest: (...args: unknown[]) => signMock(...args),
+    isRecoveryKey: (armored: string) => recoveryMock(armored),
     verifySecurityTxtInBrowser: (...args: unknown[]) => verifyMock(...args),
   };
 });
@@ -88,9 +90,10 @@ describe("SecurityTxtSignModal", () => {
 
     const file = new File([JSON.stringify({ armored_private_key: PRIVATE_KEY })], ".bbt-user-keys.json", { type: "application/json" });
     fireEvent.change(screen.getByLabelText(/Load your .bbt-user-keys.json/), { target: { files: [file] } });
-    await screen.findByText(/Loaded .bbt-user-keys.json/);
+    await screen.findByText(".bbt-user-keys.json");
     fireEvent.change(screen.getByLabelText("Key passphrase"), { target: { value: PASSPHRASE } });
     fireEvent.change(screen.getByLabelText("Authenticator code"), { target: { value: "123456" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Sign in browser and publish/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Sign in browser and publish/ }));
 
     await waitFor(() => expect(onPublished).toHaveBeenCalled());
@@ -121,11 +124,28 @@ describe("SecurityTxtSignModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Build draft" }));
     await screen.findByTestId("security-txt-draft");
     fireEvent.change(screen.getByLabelText(/Load your .bbt-user-keys.json/), { target: { files: [new File([PRIVATE_KEY], "key.asc")] } });
-    await screen.findByText(/Loaded key.asc/);
+    await screen.findByText("key.asc");
     fireEvent.change(screen.getByLabelText("Key passphrase"), { target: { value: PASSPHRASE } });
     fireEvent.change(screen.getByLabelText("Authenticator code"), { target: { value: "654321" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Sign in browser and publish/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Sign in browser and publish/ }));
     expect(await screen.findByText(/does not verify against your registered signing key/)).toBeInTheDocument();
+  });
+
+  it("names the problem at the file, before asking for a passphrase", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ programId: PROGRAM, slug: "acme", expiresAt: "2027-12-20T00:00:00.000Z", manifest: "Contact: x\n" }));
+    renderWithMantine(<SecurityTxtSignModal opened onClose={() => {}} orgId={ORG} programId={PROGRAM} programSlug="acme" onPublished={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Build draft" }));
+    await screen.findByTestId("security-txt-draft");
+    const input = screen.getByLabelText(/Load your .bbt-user-keys.json/);
+    fireEvent.change(input, { target: { files: [new File(["shopping list"], "notes.txt")] } });
+    expect(await screen.findByText(/There is no private key in this/)).toBeInTheDocument();
+
+    recoveryMock.mockResolvedValueOnce(true);
+    fireEvent.change(input, { target: { files: [new File([PRIVATE_KEY], "org-recovery-key.asc")] } });
+    expect(await screen.findByText(/recovery key. Choose your own key/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove org-recovery-key.asc" }));
+    expect(screen.queryByText(/recovery key. Choose your own key/)).not.toBeInTheDocument();
   });
 });
 
@@ -170,10 +190,61 @@ describe("SecurityTxtVerificationCard (public program page)", () => {
 });
 
 describe("ProgramAcknowledgments (security.txt Acknowledgments target)", () => {
-  it("renders the #acknowledgments anchor with an honest empty state", () => {
-    renderWithMantine(<ProgramAcknowledgments organizationName="Acme" />);
+  it("renders the #acknowledgments anchor with an honest empty state", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]", { status: 200 }));
+    renderWithMantine(<ProgramAcknowledgments slug="acme" organizationName="Acme" />);
     const section = screen.getByTestId("program-acknowledgments");
     expect(section).toHaveAttribute("id", "acknowledgments");
-    expect(section).toHaveTextContent("No one has been listed yet.");
+    await waitFor(() => expect(section).toHaveTextContent("No one has been listed yet."));
+  });
+
+  it("lists the people a program agreed to thank, and says when the list is missing", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify([{ name: "nightowl", acknowledgedAt: "2026-12-20T00:00:00Z" }]), { status: 200 }));
+    const view = renderWithMantine(<ProgramAcknowledgments slug="acme" organizationName="Acme" />);
+    expect(await screen.findByRole("button", { name: "nightowl" })).toBeInTheDocument();
+    expect(String(spy.mock.calls[0][0])).toBe("/api/v1/public/programs/acme/acknowledgments");
+    view.unmount();
+    spy.mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    renderWithMantine(<ProgramAcknowledgments slug="acme" organizationName="Acme" />);
+    expect(await screen.findByText("The list could not be loaded.")).toBeInTheDocument();
+  });
+
+  it("draws the graph: a square answers when pointed at, and older years can be opened", async () => {
+    const now = Date.now(), old = new Date().getFullYear() - 3;
+    const rows = [...Array.from({ length: 8 }, (_, i) => ({ name: `finder${i}`, acknowledgedAt: new Date(now).toISOString() })), { name: "veteran", acknowledgedAt: `${old}-06-15T12:00:00Z` }];
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify(rows), { status: 200 }));
+    const { container } = renderWithMantine(<ProgramAcknowledgments slug="acme" organizationName="Acme" />);
+    expect(await screen.findByRole("heading", { name: "8 acknowledgments in the last 12 months" })).toBeInTheDocument();
+    fireEvent.pointerOver(container.querySelector("[data-newest]")!);
+    expect(screen.getByText(/finder0, finder1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: String(old) }));
+    expect(screen.getByRole("heading", { name: `1 acknowledgment in ${old}` })).toBeInTheDocument();
+  });
+
+  it("ranks the people thanked most, names everybody once, and shows a date only when asked", async () => {
+    const at = (day: number) => `2026-11-${String(day).padStart(2, "0")}T12:00:00Z`;
+    const rows = [["Ana", 1], ["ana ", 9], ["Ben", 5], ["Cy", 7], ["Ben", 3], ...Array.from({ length: 25 }, (_, i) => [`late${i}`, 2])].map(([name, day]) => ({ name, acknowledgedAt: at(day as number) }));
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify(rows), { status: 200 }));
+    renderWithMantine(<ProgramAcknowledgments slug="acme" organizationName="Acme" report="/programs/acme/report" />);
+    const places = (await screen.findByRole("heading", { name: "Top contributors" })).parentElement!.querySelectorAll("li");
+    expect([...places].map((li) => li.textContent)).toEqual(["Place 1ana2 fixes", "Place 1Ben2 fixes", "Place 3Cy1 fix", "Place 3late01 fix", "Place 3late11 fix"]);
+    expect(screen.queryByRole("button", { name: "late24" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show all 28" }));
+    expect(screen.getByRole("button", { name: "late24" })).toBeInTheDocument();
+
+    expect(screen.queryByText("9 November 2026")).not.toBeInTheDocument();
+    const ana = screen.getByRole("button", { name: "ana" });
+    fireEvent.click(ana);
+    expect(await screen.findByText("9 November 2026")).toBeInTheDocument();
+    expect(screen.getByText("1 November 2026")).toBeInTheDocument();
+    fireEvent.keyDown(ana, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("9 November 2026")).not.toBeInTheDocument());
+    // On a phone the second tap closes it again.
+    const tap = () => { fireEvent.pointerDown(ana, { pointerType: "touch" }); fireEvent.focus(ana); fireEvent.click(ana); };
+    tap();
+    expect(await screen.findByText("9 November 2026")).toBeInTheDocument();
+    tap();
+    await waitFor(() => expect(screen.queryByText("9 November 2026")).not.toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "Report a problem" })).toHaveAttribute("href", "/programs/acme/report");
   });
 });

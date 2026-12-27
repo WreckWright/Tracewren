@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'crypto';
@@ -5,6 +6,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { EmailService } from '../email/email.service.js';
 import { computeOpenPgpV6FingerprintFromArmor } from '../keys/keys.service.js';
 import type { ConfirmPasswordResetDto, RegisterResearcherDto } from './dto/account.dto.js';
+import { recordConsent, requireConsent } from './legal.js';
 import { consumeAuthBucket } from './rate-buckets.js';
 
 const RESET_TTL_MS = 30 * 60 * 1000;
@@ -43,7 +45,7 @@ export class AccountService {
     ]);
 
     const link = `${(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '')}/auth/reset-password?token=${rawToken}`;
-    void this.email
+    const sending = this.email
       .sendTemplatedMail({
         to: email,
         subject: 'Reset your BugBountyTracker password',
@@ -52,6 +54,8 @@ export class AccountService {
         templateData: { subject: 'Reset your password', link },
       })
       .catch((err: unknown) => this.logger.error(`Password reset email failed: ${err instanceof Error ? err.message : String(err)}`));
+    // Vercel may freeze the function once it has answered; this keeps it awake until the email is out. Elsewhere it does nothing.
+    waitUntil(sending);
     return { accepted: true };
   }
 
@@ -94,6 +98,7 @@ export class AccountService {
     }
     if (computed !== fingerprint) throw new BadRequestException('The fingerprint does not match the public key.');
 
+    const consents = requireConsent(dto);
     const passwordHash = await argon2.hash(dto.password, ARGON2_OPTIONS);
     const rawToken = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
@@ -108,6 +113,7 @@ export class AccountService {
         data: { email, passwordHash, fullName: dto.fullName?.trim() || null },
         select: { id: true, email: true, fullName: true, mfaEnabled: true, avatarUrl: true, createdAt: true },
       });
+      await recordConsent(tx, created.id, consents);
       await tx.userKey.create({ data: { userId: created.id, publicKeyArmor: dto.publicKeyArmor.trim(), fingerprint, isActive: true } });
       await tx.session.create({
         data: { userId: created.id, tokenHash: sha256(rawToken), expiresAt, userAgent: userAgent || null, ipAddress: ipAddress || null },

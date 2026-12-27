@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
-import { Alert, Box, Button, Code, CopyButton, Group, Modal, Select, Stack, Text, TextInput } from "@mantine/core";
+import { Modal, Select, Stack, TextInput } from "@mantine/core";
+import { Note } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/Button";
+import { PROGRAM_ROLES } from "../roles";
 import type { ProgramItem } from "../types";
-import { CheckIcon, CopyIcon, ShieldIcon } from "../icons";
 import { sendMemberInviteApi, type MemberInviteResponse } from "../workspace-actions";
 import { StepUpCodeInput } from "../StepUpCodeInput";
 
@@ -16,12 +18,19 @@ export interface InviteMemberModalProps {
   onInvited: (result: MemberInviteResponse, email: string) => void;
 }
 
-const ROLES = [
-  { label: "Lead triager: triages and coordinates", value: "LEAD_TRIAGER" },
-  { label: "Triager: reproduces and verifies reports", value: "TRIAGER" },
-  { label: "Code reviewer: checks fix commits", value: "REVIEWER" },
-  { label: "Remediation engineer: writes fixes", value: "REMEDIATOR" },
-];
+const ROLES = [...PROGRAM_ROLES, { value: "RESEARCHER", label: "Researcher: may report to a private program" }];
+
+/** The link works once and only for the invited address, so it is safe to pass on by hand when email is not set up. */
+function InviteLink({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => void navigator.clipboard.writeText(url).then(() => setCopied(true), () => setCopied(false));
+  return (
+    <Stack gap={8}>
+      <TextInput label="Invitation link" readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
+      <div><Button kind="quiet" icon={copied ? "check" : "copy"} onClick={copy}>{copied ? "Copied" : "Copy the link"}</Button></div>
+    </Stack>
+  );
+}
 
 /** FR-1.3c (3): adding a program member is an owner action that needs a fresh authenticator code. */
 export function InviteMemberModal({ opened, onClose, organizationId, programsList, onInvited }: InviteMemberModalProps) {
@@ -31,7 +40,7 @@ export function InviteMemberModal({ opened, onClose, organizationId, programsLis
   const [code, setCode] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ response: MemberInviteResponse; email: string } | null>(null);
+  const [result, setResult] = useState<{ response: MemberInviteResponse; email: string; role: string } | null>(null);
 
   const selectedSlug = programSlug ?? programsList[0]?.slug ?? null;
   const program = programsList.find((p) => p.slug === selectedSlug);
@@ -49,7 +58,7 @@ export function InviteMemberModal({ opened, onClose, organizationId, programsLis
     e.preventDefault();
     setError(null);
     if (!program) {
-      setError("Create a program first: members are invited to a specific program.");
+      setError("Create a program first: people are added to a program.");
       return;
     }
     setSending(true);
@@ -63,11 +72,11 @@ export function InviteMemberModal({ opened, onClose, organizationId, programsLis
         organizationId,
         totpCode: code,
       });
-      setResult({ response, email: target });
+      setResult({ response, email: target, role });
       setCode("");
       onInvited(response, target);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The invitation was not sent.");
+      setError(err instanceof Error ? err.message : "They were not added.");
     } finally {
       setSending(false);
     }
@@ -77,51 +86,33 @@ export function InviteMemberModal({ opened, onClose, organizationId, programsLis
     <Modal
       opened={opened}
       onClose={close}
-      title={
-        <Group gap="xs">
-          <ShieldIcon size={18} color="var(--color-primary)" />
-          <Text fw={700}>{result ? "Invitation sent" : "Invite a program member"}</Text>
-        </Group>
-      }
+      title={result ? (result.response.directAccepted ? "Added" : "Invited") : "Add someone to a program"}
       centered
-      styles={{ content: { backgroundColor: "var(--surface-card)" } }}
+
     >
       {result ? (
-        <Stack gap="md">
-          <Alert color="teal" variant="light" title={result.response.directAccepted ? "Member added" : "Invitation recorded"}>
-            {result.response.message ||
-              (result.response.directAccepted
-                ? `${result.email} already had an account and was added to the program.`
-                : `An invitation for ${result.email} was queued for delivery.`)}
-          </Alert>
-          {result.response.onboardingUrl && (
-            <Box p="sm" style={{ backgroundColor: "var(--surface-subtle)", borderRadius: "var(--radius-md)", border: "1px solid var(--border-subtle)" }}>
-              <Text size="xs" fw={700} c="dimmed" mb="var(--space-1)">Invitation link</Text>
-              <Code block style={{ wordBreak: "break-all", fontSize: "var(--type-micro)", marginBottom: "var(--space-2)" }}>{result.response.onboardingUrl}</Code>
-              <Group justify="space-between" align="center" wrap="wrap">
-                <Text size="xs" c="dimmed">Share it with the invitee if the email does not arrive.</Text>
-                <CopyButton value={result.response.onboardingUrl}>
-                  {({ copied, copy }) => (
-                    <Button size="xs" variant="light" color={copied ? "teal" : "gray"} onClick={copy}
-                      leftSection={copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}>
-                      {copied ? "Copied" : "Copy link"}
-                    </Button>
-                  )}
-                </CopyButton>
-              </Group>
-            </Box>
+        <Stack gap={18}>
+          {result.response.directAccepted ? (
+            <Note kind="ok" title={`${result.email} was added.`}>{result.role === "RESEARCHER" ? "They can open this program and report to it now." : "They can open this program once their key is registered. Older reports have to be sealed again for them."}</Note>
+          ) : (
+            <>
+              <Note kind={result.response.smtpSent ? "ok" : "wait"} title={result.response.smtpSent ? `We emailed ${result.email}.` : `Send ${result.email} this link.`}>
+                {result.response.smtpSent ? "They join when they open the link and sign in with that address." : "The email could not be sent right now. They join when they open the link and sign in with that address."}
+              </Note>
+              {result.response.onboardingUrl && <InviteLink url={result.response.onboardingUrl} />}
+            </>
           )}
-          <Group justify="flex-end">
-            <Button variant="default" onClick={reset}>Invite another</Button>
-            <Button color="teal" onClick={close}>Done</Button>
-          </Group>
+          <div className="u-row">
+            <Button kind="quiet" onClick={reset}>Add another</Button>
+            <Button onClick={close}>Done</Button>
+          </div>
         </Stack>
       ) : (
         <form onSubmit={submit}>
-          <Stack gap="md">
-            <TextInput label="Work email" placeholder="defender@example.com" required type="email" value={email}
+          <Stack gap={18}>
+            <TextInput label="Email" placeholder="name@example.com" required type="email" value={email}
               disabled={sending} onChange={(e) => setEmail(e.currentTarget.value)}
-              description="Someone who already has an account here is added straight away." />
+              description="If they have no account yet, they get a link to join with." />
             <Select label="Role" data={ROLES} value={role} disabled={sending} onChange={(v) => setRole(v || "TRIAGER")} />
             <Select
               label="Program"
@@ -132,12 +123,12 @@ export function InviteMemberModal({ opened, onClose, organizationId, programsLis
               onChange={(v) => setProgramSlug(v)}
             />
             <StepUpCodeInput value={code} onChange={setCode} disabled={sending}
-              description="Adding a member is an owner action and needs a fresh authenticator code." />
-            {error && <Alert color="red" variant="light">{error}</Alert>}
-            <Group justify="flex-end" mt="sm">
-              <Button variant="subtle" color="gray" onClick={close} disabled={sending}>Cancel</Button>
-              <Button type="submit" color="teal" loading={sending} disabled={programsList.length === 0}>Send invitation</Button>
-            </Group>
+              description="Adding a member needs a fresh authenticator code." />
+            {error && <Note kind="bad" title="They were not added">{error}</Note>}
+            <div className="u-row">
+              <Button kind="plain" onClick={close} disabled={sending}>Cancel</Button>
+              <Button type="submit" disabled={sending || programsList.length === 0}>{role === "RESEARCHER" ? "Invite researcher" : "Add to program"}</Button>
+            </div>
           </Stack>
         </form>
       )}

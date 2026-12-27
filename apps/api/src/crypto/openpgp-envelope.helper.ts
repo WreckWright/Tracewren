@@ -144,11 +144,29 @@ export function extractOpenPgpV6KeyFingerprintsFromArmor(armor: string): {
 }
 
 /**
+ * Recipients of an armored message that holds only wrapped session keys (FR-3.5b encrypted_file_key_packet):
+ * one or more v6 PKESK packets and nothing else.
+ */
+export function parseOpenPgpV6KeyPacket(armor: string): { recipientFingerprints: string[] } {
+  const packets = parseOpenPgpPackets(decodeRadix64Armor(armor, 'PGP MESSAGE'));
+  const recipientFingerprints = packets.map((pkt) => {
+    if (pkt.tag !== 1 || pkt.body.length < 35 || pkt.body[0] !== 6 || pkt.body[1] !== 33 || pkt.body[2] !== 6) {
+      throw new BadRequestException('encryptedFileKeyPacket may hold only identified OpenPGP v6 PKESK packets.');
+    }
+    return pkt.body.subarray(3, 35).toString('hex').toLowerCase();
+  });
+  if (recipientFingerprints.length === 0) throw new BadRequestException('encryptedFileKeyPacket has no recipient.');
+  return { recipientFingerprints };
+}
+
+/**
  * Parses an ASCII-armored RFC 9580 OpenPGP v6 encrypted message (`-----BEGIN PGP MESSAGE-----`),
  * verifying at least one v6 PKESK packet (Tag 1, v6) and a single SEIPDv2 AEAD packet (Tag 18, v2).
  */
 export function parseOpenPgpV6EncryptedMessage(armor: string): {
   recipientFingerprints: string[];
+  /** Recipients whose key is not named, so nobody can tell who they are. */
+  anonymousRecipients: number;
   seipdv2BodySha256: string;
   fullMessageSha256: string;
 } {
@@ -159,6 +177,7 @@ export function parseOpenPgpV6EncryptedMessage(armor: string): {
   const packets = parseOpenPgpPackets(bytes);
 
   const recipientFingerprints: string[] = [];
+  let anonymousRecipients = 0;
   let seipdv2Body: Buffer | null = null;
 
   for (const pkt of packets) {
@@ -172,6 +191,8 @@ export function parseOpenPgpV6EncryptedMessage(armor: string): {
         recipientFingerprints.push(pkt.body.subarray(3, 35).toString('hex').toLowerCase());
       } else if (keyInfoLen !== 0) {
         throw new BadRequestException('Malformed RFC 9580 v6 PKESK recipient key identifier.');
+      } else {
+        anonymousRecipients += 1;
       }
     } else if (pkt.tag === 18) {
       // RFC 9580 §5.13.2 SEIPDv2: [0]=2 (AEAD)
@@ -194,6 +215,7 @@ export function parseOpenPgpV6EncryptedMessage(armor: string): {
 
   return {
     recipientFingerprints,
+    anonymousRecipients,
     seipdv2BodySha256: createHash('sha256').update(seipdv2Body).digest('hex'),
     fullMessageSha256: createHash('sha256').update(armor, 'utf8').digest('hex'),
   };

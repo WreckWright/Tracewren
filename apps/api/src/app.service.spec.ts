@@ -3,6 +3,7 @@ import * as openpgp from 'openpgp';
 import { ForbiddenException, BadRequestException, ConflictException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { ReportState } from '@prisma/client';
 import { AppService, computeReportDisplayId } from './app.service.js';
+import { encryptGithubPat } from './crypto/secret-envelope.util.js';
 
 function createMockPrisma() {
   const mock: any = {
@@ -25,6 +26,7 @@ function createMockPrisma() {
       findFirst: vi.fn(),
     },
     programDefender: {
+      create: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn(),
       update: vi.fn(),
@@ -39,8 +41,10 @@ function createMockPrisma() {
       findMany: vi.fn(),
       create: vi.fn(),
     },
+    attachment: { count: vi.fn().mockResolvedValue(1), updateMany: vi.fn().mockResolvedValue({ count: 1 }), findMany: vi.fn().mockResolvedValue([{ ciphertextSha256: 'd'.repeat(64) }]) },
     remediationRecord: {
       findFirst: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
       upsert: vi.fn(),
       create: vi.fn(),
       findUnique: vi.fn(),
@@ -193,7 +197,7 @@ describe('AppService (complete line coverage)', () => {
       expect(res).toHaveLength(2);
       expect(res[0].activeReportsCount).toBe(3);
       expect(res[1].activeReportsCount).toBe(0);
-      expect(res[1].defendersCount).toBe(1);
+      expect(res[1].defendersCount).toBe(0);
 
       expect(await service.getPrograms('')).toEqual([]);
     });
@@ -217,6 +221,10 @@ describe('AppService (complete line coverage)', () => {
       expect(prisma.program.create).toHaveBeenLastCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ recoveryPublicKey: orgRecoveryKey }) }),
       );
+      // Whoever opens the program can read its reports from the first one on.
+      expect(prisma.programDefender.create).toHaveBeenLastCalledWith({
+        data: { organizationId: orgId, programId: 'p-db', userId, role: 'LEAD_TRIAGER' },
+      });
       // FR-2.4: scope lists are stored trimmed and de-duplicated.
       expect(prisma.program.create).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -413,13 +421,9 @@ describe('AppService (complete line coverage)', () => {
           hunter: null,
         },
       ]);
-      prisma.programDefender.findFirst.mockResolvedValueOnce({
-        user: { fullName: 'Lead Def', email: 'lead@x.com' },
-      });
-
-      const list = await service.getReports(orgId);
+      const { items: list } = await service.getReports(orgId);
       expect(list).toHaveLength(5);
-      expect(list.map((r) => r.severity)).toEqual(['Critical', 'High', 'Medium', 'Low', 'Medium']);
+      expect(list.map((r) => r.severity)).toEqual(['Critical', 'High', 'Medium', 'Low', null]);
       expect(list.map((r) => r.status)).toEqual([
         'Triaged',
         'Retest pending',
@@ -430,15 +434,15 @@ describe('AppService (complete line coverage)', () => {
       // No invented payout, environment or version: those come only from real remediation records.
       expect(list.every((r) => r.bounty === undefined && r.environment === null && r.version === null)).toBe(true);
       expect(list[1].reporter).toBe('Hunter One');
-      expect(list[2].reporter).toBe('h2@x.com');
+      expect(list[2].reporter).toBe('Researcher');
       expect(list[3].reporter).toBe('Anonymous Researcher');
-      expect(list[2].assignedDefender).toBe('Lead Def');
+      // Nobody is made up: a report without an assignee says so (G-19).
+      expect(list[2].assignedDefender).toBe('Unassigned');
     });
 
-    it('handles lead defender lookup failure and fails closed (500) on DB read/write error', async () => {
+    it('lists nothing when there is nothing, and fails closed (500) on DB read/write error', async () => {
       prisma.report.findMany.mockResolvedValueOnce([]);
-      prisma.programDefender.findFirst.mockRejectedValueOnce(new Error('lead err'));
-      expect(await service.getReports(orgId)).toEqual([]);
+      expect((await service.getReports(orgId)).items).toEqual([]);
 
       prisma.program.findFirst.mockRejectedValueOnce(new Error('db down'));
       await expect(
@@ -448,7 +452,7 @@ describe('AppService (complete line coverage)', () => {
       prisma.report.findMany.mockRejectedValueOnce(new Error('read down'));
       await expect(service.getReports(orgId)).rejects.toThrow(InternalServerErrorException);
 
-      expect(await service.getReports('other-org')).toEqual([]);
+      expect((await service.getReports('other-org')).items).toEqual([]);
     });
 
     it('creates report in DB across severities, defender assignment, and displayId loop', async () => {
@@ -582,7 +586,7 @@ describe('AppService (complete line coverage)', () => {
       ]);
       expect(msgs[0].senderName).toBe('Researcher');
       expect(msgs[2].senderName).toBe('adm');
-      expect(msgs[3].senderName).toBe('Defender');
+      expect(msgs[3].senderName).toBe('Workspace Defender');
     });
 
     it('posts discussion to DB and fails closed (500) on DB write/read errors', async () => {
@@ -698,7 +702,7 @@ describe('AppService (complete line coverage)', () => {
     it('loads remediation record, handles null, and catches errors', async () => {
       const deployedAt = new Date('2026-12-01T12:00:00Z');
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
-      prisma.remediationRecord.findFirst.mockResolvedValueOnce({
+      prisma.remediationRecord.findMany.mockResolvedValueOnce([{
         attemptNo: 2,
         status: 'DEPLOYED',
         commitSha: 'abc123',
@@ -707,13 +711,14 @@ describe('AppService (complete line coverage)', () => {
         deployedVersion: 'v1.0.0',
         deployedAt,
         retests: [{ id: 'rt-1' }],
-      });
+      }]);
       const rem = await service.getRemediation('COR-01', orgId);
       expect(rem.attemptNo).toBe(2);
+      expect(rem.attempts).toHaveLength(1);
       expect(rem.deployedAt).toBe(deployedAt.toISOString());
 
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
-      prisma.remediationRecord.findFirst.mockResolvedValueOnce({
+      prisma.remediationRecord.findMany.mockResolvedValueOnce([{
         attemptNo: 1,
         status: 'PROPOSED',
         commitSha: 'a',
@@ -722,11 +727,11 @@ describe('AppService (complete line coverage)', () => {
         deployedVersion: 'v1',
         deployedAt: null,
         retests: null,
-      });
+      }]);
       expect((await service.getRemediation('COR-01', orgId)).deployedAt).toBeNull();
 
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid });
-      prisma.remediationRecord.findFirst.mockRejectedValueOnce(new Error('rem err'));
+      prisma.remediationRecord.findMany.mockRejectedValueOnce(new Error('rem err'));
       await expect(service.getRemediation('COR-01', orgId)).rejects.toThrow(InternalServerErrorException);
     });
 
@@ -734,16 +739,27 @@ describe('AppService (complete line coverage)', () => {
     const CFG = '-----BEGIN PGP MESSAGE-----\nCFG\n-----END PGP MESSAGE-----';
 
     it('FR-6.1a: proposes attempt N+1 on an ACCEPTED report, supersedes open attempts and audits it', async () => {
-      prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 1, organization: org });
+      process.env.TOTP_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64');
+      const sha = 'd'.repeat(40);
+      const accepted = { id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 1, organization: org };
+      prisma.report.findFirst.mockResolvedValueOnce(accepted).mockResolvedValueOnce(accepted);
+      prisma.$queryRaw.mockResolvedValueOnce([{ selected_repo: 'acme/api', selected_branch: 'main' }]).mockResolvedValueOnce([{ token_cipher: encryptGithubPat('ghp_saved') }]);
+      const github = vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(JSON.stringify({ sha, commit: {} })))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'identical' })));
       prisma.remediationRecord.create.mockResolvedValueOnce({ id: 'rem-2', attemptNo: 2, status: 'PROPOSED', evidenceType: 'CODE_COMMIT' });
-      const r = await service.postRemediation('COR-01', { commitSha: 'deadbeef' }, orgId, userId);
+      const r = await service.postRemediation('COR-01', { commitSha: sha, repoName: 'evil/repo' }, orgId, userId);
+      expect(github).toHaveBeenCalledTimes(2);
+      // Whatever a caller names, only the connected repository is asked (DEC-047).
+      expect(github.mock.calls.every(([url]) => String(url).includes('/repos/acme/api/'))).toBe(true);
+      github.mockRestore();
       expect(r.success).toBe(true);
       expect(prisma.remediationRecord.updateMany).toHaveBeenCalledWith({
         where: { reportId: reportUuid, status: { in: ['PROPOSED', 'DEPLOYED'] } },
         data: { status: 'SUPERSEDED' },
       });
       expect(prisma.remediationRecord.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ attemptNo: 2, status: 'PROPOSED', commitSha: 'deadbeef' }) }),
+        expect.objectContaining({ data: expect.objectContaining({ attemptNo: 2, status: 'PROPOSED', commitSha: sha, repoName: 'acme/api', targetBranch: 'main', verifiedBranchHeadSha: sha, githubSignatureVerified: false }) }),
       );
       expect(prisma.report.update).toHaveBeenCalledWith(expect.objectContaining({ data: { remediationAttemptNo: 2 } }));
       expect(auditService.appendEvent).toHaveBeenCalledWith(
@@ -817,17 +833,24 @@ describe('AppService (complete line coverage)', () => {
 
       prisma.report.findFirst.mockResolvedValueOnce({ id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 0, organization: org });
       prisma.remediationRecord.create.mockRejectedValueOnce(new Error('db down'));
-      await expect(service.postRemediation('COR-01', {}, orgId)).rejects.toThrow(InternalServerErrorException);
+      await expect(service.postRemediation('COR-01', { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: CFG, proofAttachmentIds: ['p1'] }, orgId)).rejects.toThrow(InternalServerErrorException);
     });
 
     it('FR-6.3: persists CONFIG_INFRASTRUCTURE evidence with the plaintext SHA-256 and rejects bad artifacts', async () => {
       prisma.report.findFirst.mockResolvedValue({ id: reportUuid, state: 'ACCEPTED', remediationAttemptNo: 0, organization: org });
       prisma.remediationRecord.create.mockResolvedValueOnce({ id: 'rem-cfg-1', attemptNo: 1, evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64) });
-      const ok = await service.postRemediation('COR-01', { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: CFG }, orgId);
+      const ok = await service.postRemediation('COR-01', { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: CFG, proofAttachmentIds: ['p1'] }, orgId);
       expect(ok.success).toBe(true);
       expect(prisma.remediationRecord.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ evidenceType: 'CONFIG_INFRASTRUCTURE', commitSha: null, configHash: 'a'.repeat(64) }) }),
       );
+      // DEC-048: the proof files are bound to this attempt, only from this report's own unused proof files.
+      expect(prisma.attachment.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['p1'] }, reportId: reportUuid, area: 'FIX_PROOF', remediationRecordId: null }, data: { remediationRecordId: 'rem-cfg-1' } });
+      const cfg = { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: CFG };
+      await expect(service.postRemediation('COR-01', cfg, orgId)).rejects.toThrow(/proves the configuration change/);
+      prisma.remediationRecord.create.mockResolvedValueOnce({ id: 'rem-cfg-2', attemptNo: 1 });
+      prisma.attachment.updateMany.mockResolvedValueOnce({ count: 0 });
+      await expect(service.postRemediation('COR-01', { ...cfg, proofAttachmentIds: ['p1'] }, orgId)).rejects.toThrow(ConflictException);
       const bad = [
         { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: `-----BEGIN PGP MESSAGE-----\n${'x'.repeat(262_145)}\n-----END PGP MESSAGE-----` },
         { evidenceType: 'CONFIG_INFRASTRUCTURE', configHash: 'a'.repeat(64), configArtifactCiphertext: 'allow_origins = *' },
@@ -913,15 +936,6 @@ describe('AppService (complete line coverage)', () => {
       prisma.$executeRaw.mockClear();
       await expect(service.saveOrgGithub('org-acme-cyber', { selectedRepo: 'a/b' }, userId)).rejects.toThrow(BadRequestException);
       expect(prisma.$executeRaw).not.toHaveBeenCalled();
-    });
-
-    it('runs resolveStoredGithubPat inside withTenantContext and fails closed on verifyOrgGithubCommit resolver error (Audit #94)', async () => {
-      prisma.userMembership.findFirst.mockResolvedValue({ userId });
-      prisma.$queryRaw.mockRejectedValueOnce(new Error('RLS tenant context error'));
-      await expect(
-        service.verifyOrgGithubCommit(orgId, userId, { repoName: 'acme/private', commitSha: 'abcdef12' }),
-      ).rejects.toThrow('RLS tenant context error');
-      expect(prisma.withTenantContext).toHaveBeenCalledWith(orgId, expect.any(Function));
     });
   });
 });

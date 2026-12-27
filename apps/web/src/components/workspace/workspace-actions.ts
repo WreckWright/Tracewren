@@ -1,7 +1,27 @@
-import { ProgramItem } from "./types";
+import type { ProgramItem, ProgramRole } from "./types";
 import { mapServerProgram } from "./storage";
-import { orgRequest, verifyStepUp } from "@/lib/api-client";
-import { GitHubCommitData } from "./report/tabs/ReportRemediationTab";
+import { orgRequest, readApiError, verifyStepUp } from "@/lib/api-client";
+
+export interface GitHubCommitData {
+  sha: string;
+  shortSha: string;
+  authorName: string;
+  authorEmail: string;
+  authorLogin: string | null;
+  authorAvatar: string | null;
+  message: string;
+  committedAt: string;
+  gpgVerified: boolean;
+  gpgReason: string;
+  gpgSignature: string | null;
+  htmlUrl: string;
+  repoUrl: string;
+  comparisonStatus: string;
+  aheadBy: number;
+  behindBy: number;
+  targetBranch: string;
+  verifiedAt: string;
+}
 
 export async function createWorkspaceApi(params: {
   orgName: string;
@@ -37,6 +57,8 @@ export async function createProgramApi(params: {
   inScope: string[];
   outOfScope: string[];
   safeHarborPolicy: string;
+  /** Left out only when no GitHub account is connected. */
+  repository?: string;
   organizationId: string;
   totpCode: string;
 }): Promise<ProgramItem> {
@@ -50,6 +72,17 @@ export async function createProgramApi(params: {
   );
   if (!result.program) throw new Error("The server did not return the new program.");
   return mapServerProgram(result.program);
+}
+
+/** Sets or removes a program's banner. The authenticator code was checked just before, by creating or changing the program. */
+export async function saveBannerApi(organizationId: string, programId: string, banner: Blob | null): Promise<void> {
+  const res = await fetch(`/api/v1/programs/${encodeURIComponent(programId)}/banner`, {
+    method: banner ? "PUT" : "DELETE",
+    credentials: "include",
+    headers: { "x-organization-id": organizationId, ...(banner ? { "Content-Type": banner.type } : {}) },
+    ...(banner ? { body: banner } : {}),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "The banner was not saved"));
 }
 
 export interface MemberInviteResponse {
@@ -79,58 +112,17 @@ export async function sendMemberInviteApi(params: {
   );
 }
 
-export async function verifyGitHubCommitApi(params: {
-  repoName: string;
-  commitSha: string;
-  targetBranch: string;
-  tokenOverride?: string;
-  organizationId?: string;
-}): Promise<{
-  verified?: boolean;
-  error?: string;
-  data?: GitHubCommitData;
-}> {
-  const res = await fetch("/api/github/verify-commit", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      repoName: params.repoName,
-      commitSha: params.commitSha,
-      targetBranch: params.targetBranch,
-      githubToken: params.tokenOverride,
-      organizationId: params.organizationId,
-    }),
-  });
-  return res.json();
-}
-
-export async function executeGitHubCommitVerification(params: {
-  repoName: string;
-  commitSha: string;
-  targetBranch: string;
-  tokenOverride?: string;
-  organizationId?: string;
-}): Promise<{
-  verified: boolean;
-  data?: GitHubCommitData;
-  feedback: string;
-  error?: string;
-}> {
-  try {
-    const data = await verifyGitHubCommitApi(params);
-    if (!data?.verified || !data.data) {
-      const err = data?.error || "GitHub commit verification failed.";
-      return { verified: false, feedback: err, error: err };
-    }
-    return {
-      verified: true,
-      data: data.data,
-      feedback: `Live GitHub Verification: Commit ${data.data.shortSha} authored by ${data.data.authorName} verified on ${params.repoName} (${data.data.targetBranch} branch status: ${data.data.comparisonStatus}).`,
-    };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Network error contacting GitHub REST API.";
-    return { verified: false, feedback: msg, error: msg };
-  }
+/** FR-6.2: asks the server about a commit. It looks in the repository of the report's program, with the token from Settings. */
+export async function checkCommitApi(params: { organizationId: string; reportId: string; commitSha: string; targetBranch?: string }): Promise<GitHubCommitData> {
+  const { organizationId, ...body } = params;
+  const result = await orgRequest<{ verified?: boolean; data?: GitHubCommitData }>(
+    organizationId,
+    `/api/v1/organizations/${encodeURIComponent(organizationId)}/github/verify-commit`,
+    { method: "POST", body },
+    "This commit could not be checked",
+  );
+  if (result.verified !== true || !result.data) throw new Error("GitHub could not confirm this commit.");
+  return result.data;
 }
 
 export async function assignReportDefenderApi(
@@ -143,5 +135,30 @@ export async function assignReportDefenderApi(
     credentials: "include",
     body: JSON.stringify(params),
   });
+  if (!res.ok) throw new Error(await readApiError(res, "The report was not reassigned"));
   return res.json();
+}
+
+export interface ProgramChange {
+  name?: string;
+  visibility?: "PUBLIC" | "INVITE_ONLY";
+  policyMarkdown?: string;
+  /** Empty removes the address. */
+  contactEmail?: string;
+  inScope?: string[];
+  outOfScope?: string[];
+  repository?: string;
+  paused?: boolean;
+}
+
+/** G-11: changes or pauses a program after a fresh TOTP step-up. */
+export async function updateProgramApi(params: { organizationId: string; programId: string; change: ProgramChange; totpCode: string; /** The code was already checked; it works only once. */ verified?: boolean }): Promise<void> {
+  if (!params.verified) await verifyStepUp(params.totpCode);
+  await orgRequest(params.organizationId, `/api/v1/programs/${encodeURIComponent(params.programId)}`, { method: "PATCH", body: params.change }, "The program was not changed");
+}
+
+/** G-12 / FR-1.3c (3): changes a member's role after a fresh TOTP step-up. */
+export async function changeRoleApi(params: { organizationId: string; defenderId: string; change: { programRole?: ProgramRole; organizationRole?: "ORG_ADMIN" | "ORG_DEFENDER" }; totpCode: string }): Promise<void> {
+  await verifyStepUp(params.totpCode);
+  await orgRequest(params.organizationId, `/api/v1/defenders/${encodeURIComponent(params.defenderId)}/role`, { method: "PATCH", body: params.change }, "The role was not changed");
 }

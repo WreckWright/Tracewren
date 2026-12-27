@@ -110,11 +110,24 @@ describe("ReportTriagePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Confirm: reject as invalid/i }));
 
     await waitFor(() => expect(onTransitioned).toHaveBeenCalledWith({ reportUuid: report().uuid, toState: "REJECTED_INVALID", stateVersion: 4 }));
-    expect(encryptReportNote).toHaveBeenCalledWith(expect.objectContaining({ audience: "researcher", programSlug: "core" }));
+    expect(encryptReportNote).toHaveBeenCalledWith(expect.objectContaining({ audience: "researcher", organizationId: "org-1", reportId: report().uuid }));
     expect(transitionServerReportState).toHaveBeenCalledWith(report().uuid, "REJECTED_INVALID", {
       rejectionCode: "OUT_OF_SCOPE",
       rejectionReasonCiphertext: "-----BEGIN PGP MESSAGE-----enc",
     });
+  });
+
+  it("stops saying what was recorded once the report has moved on", async () => {
+    const at = (state: string) => <ReportTriagePanel report={{ ...report(), state } as ReturnType<typeof report>} reports={[]} organizationId="org-1" isOwner={false} onTransitioned={vi.fn()} />;
+    const { rerender } = renderWithMantine(at("NEW"));
+    fireEvent.click(screen.getByRole("button", { name: /Start triage|Start reading/ }));
+    const confirm = screen.queryByRole("button", { name: /^Confirm/ });
+    if (confirm) fireEvent.click(confirm);
+    expect(await screen.findByText("Recorded: Being read.")).toBeTruthy();
+    rerender(at("TRIAGING"));
+    expect(screen.getByText("Recorded: Being read.")).toBeTruthy();
+    rerender(at("ACCEPTED"));
+    expect(screen.queryByText(/^Recorded:/)).toBeNull();
   });
 
   it("accepts risk only with an internal rationale, a future review date and a step-up code", async () => {
@@ -177,7 +190,7 @@ describe("ReportCvssRescore (FR-4.4)", () => {
     fireEvent.change(screen.getByLabelText(/Explanation for the researcher/i), { target: { value: "Exploit needs a race window." } });
     fireEvent.click(screen.getByRole("button", { name: "Save score" }));
     await waitFor(() => expect(onRescored).toHaveBeenCalledWith(expect.objectContaining({ baseScore: 5.9, severity: "MEDIUM" })));
-    expect(fetchSpy.mock.calls[0][0]).toBe(`/api/v1/reports/${r.uuid}/cvss`);
+    expect(fetchSpy.mock.calls[0][0]).toBe(`/api/reports/${r.uuid}/cvss`);
     expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body))).toEqual({
       vector: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
       explanationCiphertext: "-----BEGIN PGP MESSAGE-----exp",

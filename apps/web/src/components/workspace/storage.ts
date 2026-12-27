@@ -1,156 +1,6 @@
-import {
-  ProgramItem,
-  ReportItem,
-  TriageMemberItem,
-  DiscussionMessageItem,
-} from "./types";
-
-import { GithubConnectionState } from "./github/types";
+import type { DiscussionMessageItem, ProgramItem, ReportItem, TriageMemberItem } from "./types";
+import type { GithubConnectionState } from "./github/types";
 import { orgRequest, verifyStepUp } from "@/lib/api-client";
-
-export const STORAGE_KEYS = {
-  PROGRAMS: "bbt_programs",
-  REPORTS: "bbt_reports",
-  TRIAGE_MEMBERS: "bbt_triage_members",
-  DISCUSSIONS: "bbt_discussions",
-  GITHUB_CONNECTION: "bbt_github_connection",
-} as const;
-
-export function getTenantStorageKey(baseKey: string, orgId?: string | null): string {
-  const sanitizedOrg = (orgId || "org-acme-cyber").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
-  return `${baseKey}_${sanitizedOrg}`;
-}
-
-export function loadSavedPrograms(orgId?: string | null): ProgramItem[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
-  try {
-    // Purge legacy non-tenanted global key if present to prevent cross-tenant contamination
-    if (localStorage.getItem("bbt_programs_list")) {
-      localStorage.removeItem("bbt_programs_list");
-    }
-
-    const key = getTenantStorageKey(STORAGE_KEYS.PROGRAMS, orgId);
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // Return empty array on parse error (no mock data fallback)
-  }
-  return [];
-}
-
-export function savePrograms(items: ProgramItem[], orgId?: string | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.PROGRAMS, orgId);
-    localStorage.setItem(key, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadSavedReports(orgId?: string | null): ReportItem[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.REPORTS, orgId);
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // Return empty array on parse error (no mock data fallback)
-  }
-  return [];
-}
-
-export function saveReports(items: ReportItem[], orgId?: string | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.REPORTS, orgId);
-    localStorage.setItem(key, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadSavedMembers(orgId?: string | null): TriageMemberItem[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.TRIAGE_MEMBERS, orgId);
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // Return empty array on parse error (no mock data fallback)
-  }
-  return [];
-}
-
-export function saveMembers(items: TriageMemberItem[], orgId?: string | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.TRIAGE_MEMBERS, orgId);
-    localStorage.setItem(key, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadSavedDiscussions(orgId?: string | null): DiscussionMessageItem[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.DISCUSSIONS, orgId);
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const seen = new Set<string>();
-        const deduped: DiscussionMessageItem[] = [];
-        for (const item of parsed) {
-          if (item && item.id && !seen.has(item.id)) {
-            seen.add(item.id);
-            deduped.push(item);
-          }
-        }
-        return deduped;
-      }
-    }
-  } catch {
-    // Return empty array on parse error (no mock data fallback)
-  }
-  return [];
-}
-
-export function saveDiscussions(items: DiscussionMessageItem[], orgId?: string | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.DISCUSSIONS, orgId);
-    const seen = new Set<string>();
-    const deduped: DiscussionMessageItem[] = [];
-    for (const item of items) {
-      if (item && item.id && !seen.has(item.id)) {
-        seen.add(item.id);
-        deduped.push(item);
-      }
-    }
-    localStorage.setItem(key, JSON.stringify(deduped));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
 
 /** Maps an organization program from GET /api/v1/programs (FR-2.4 scope comes from the server only). */
 export function mapServerProgram(d: Record<string, unknown>): ProgramItem {
@@ -166,7 +16,11 @@ export function mapServerProgram(d: Record<string, unknown>): ProgramItem {
     activeReportsCount: Number(d.activeReportsCount) || 0,
     defendersCount: Number(d.defendersCount) || 0,
     rfc9116Url: `/api/v1/programs/${slug}/security.txt`,
-    createdAt: d.createdAt ? new Date(String(d.createdAt)).toLocaleDateString() : "",
+    contactEmail: (d.contactEmail as string) || null,
+    repository: (d.repository as string) || null,
+    bannerVersion: (d.bannerVersion as string) || null,
+    paused: typeof d.submissionsPausedAt === "string",
+    createdAt: d.createdAt ? String(d.createdAt) : "",
   };
 }
 
@@ -201,111 +55,59 @@ export async function fetchServerDefenders(orgId?: string | null, orgSlug?: stri
   return fetchTenantList<TriageMemberItem>("/api/v1/defenders", orgId, orgSlug);
 }
 
-export async function fetchServerReports(orgId?: string | null, orgSlug?: string | null): Promise<ReportItem[] | null> {
-  return fetchTenantList<ReportItem>("/api/v1/reports", orgId, orgSlug);
-}
+const REPORT_PAGE = 200;
+/** The queue sorts by deadline, so it needs every open report. Past this many, search asks the server instead. */
+export const REPORT_LIMIT = 2_000;
 
-export async function createReportOnServer(reportData: {
-  organizationId?: string | null;
-  orgSlug?: string | null;
-  programSlug?: string;
-  title: string;
-  summary: string;
-  severity: string;
-  cvss: number;
-  targetAsset?: string;
-  reporter?: string;
-}): Promise<ReportItem | null> {
+export interface ReportList { items: ReportItem[]; total: number }
+
+async function reportPage(params: Record<string, string>, orgId: string): Promise<{ items: ReportItem[]; nextCursor: string | null; total: number } | null> {
   try {
-    const res = await fetch("/api/v1/reports", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(reportData.organizationId ? { "x-organization-id": reportData.organizationId } : {}) },
-      credentials: "include",
-      body: JSON.stringify(reportData),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.success && data?.report) {
-        return data.report;
-      }
-    }
+    const res = await fetch(`/api/v1/reports?${new URLSearchParams({ orgId, ...params })}`, { credentials: "include", headers: { "x-organization-id": orgId } });
+    if (!res.ok) return null;
+    const page = (await res.json()) as { items?: unknown; nextCursor?: unknown; total?: unknown };
+    if (!Array.isArray(page.items)) return null;
+    return { items: page.items as ReportItem[], nextCursor: typeof page.nextCursor === "string" ? page.nextCursor : null, total: Number(page.total) || page.items.length };
   } catch {
-    // Fallback if offline
-  }
-  return null;
-}
-
-export function loadGithubConnection(orgId?: string | null): GithubConnectionState | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.GITHUB_CONNECTION, orgId);
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      return JSON.parse(raw);
-    }
-  } catch {
-    // Ignore parse error
-  }
-  return null;
-}
-
-export function saveGithubConnection(conn: GithubConnectionState | null, orgId?: string | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    const key = getTenantStorageKey(STORAGE_KEYS.GITHUB_CONNECTION, orgId);
-    if (!conn) {
-      localStorage.removeItem(key);
-    } else {
-      // Never persist raw GitHub Personal Access Tokens into localStorage
-      const { token: _redactedToken, ...safeConn } = conn;
-      localStorage.setItem(key, JSON.stringify({ ...safeConn, token: "" }));
-    }
-  } catch {
-    // Ignore storage quota errors
+    return null;
   }
 }
 
-export function syncServerTenantState(
-  orgId: string | null | undefined,
-  orgSlug: string | null | undefined,
-  callbacks: {
-    onPrograms?: (programs: ProgramItem[]) => void;
-    onDefenders?: (defenders: TriageMemberItem[]) => void;
-    onReports?: (reports: ReportItem[]) => void;
-    onGithubConfig?: (config: GithubConnectionState | null) => void;
-  }
-): void {
-  fetchServerPrograms(orgId, orgSlug).then((progs) => {
-    if (progs && callbacks.onPrograms) callbacks.onPrograms(progs);
-  });
-  fetchServerDefenders(orgId, orgSlug).then((defs) => {
-    if (defs && callbacks.onDefenders) callbacks.onDefenders(defs);
-  });
-  fetchServerReports(orgId, orgSlug).then((reps) => {
-    if (reps && callbacks.onReports) callbacks.onReports(reps);
-  });
-  if (callbacks.onGithubConfig && orgId && orgId !== "org-acme-cyber") {
-    fetchServerGithubConfig(orgId).then((cfg) => {
-      if (cfg && callbacks.onGithubConfig) callbacks.onGithubConfig(cfg);
-    });
-  }
+/** Every report of the workspace, page by page. A page that fails fails the whole list: half a queue would mislead. */
+export async function fetchServerReports(orgId?: string | null): Promise<ReportList | null> {
+  if (!orgId) return null;
+  const items = new Map<string, ReportItem>();
+  let cursor: string | null = null;
+  let total = 0;
+  do {
+    const page = await reportPage({ limit: String(REPORT_PAGE), ...(cursor ? { cursor } : {}) }, orgId);
+    if (!page) return null;
+    for (const r of page.items) items.set(r.uuid ?? r.id, r);
+    total = page.total;
+    cursor = page.nextCursor;
+  } while (cursor && items.size < REPORT_LIMIT);
+  return { items: [...items.values()], total };
 }
 
+/** Finds reports by number, asset or id on the server. Titles are sealed, so it cannot search those. */
+export async function searchServerReports(orgId: string, q: string): Promise<ReportItem[]> {
+  return (await reportPage({ limit: "20", q }, orgId))?.items ?? [];
+}
+
+/** null means the messages could not be loaded, which is not the same as having none. */
 export async function fetchServerDiscussions(
   reportId: string
-): Promise<DiscussionMessageItem[]> {
+): Promise<DiscussionMessageItem[] | null> {
   try {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, { credentials: "include" });
     if (res.ok) {
       const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data;
-      }
+      if (Array.isArray(data)) return data;
     }
   } catch {
-    // Offline fallback
+    // Reported as null below.
   }
-  return [];
+  return null;
 }
 
 export async function fetchDiscussionEncryptionTargets(reportId: string, organizationId: string): Promise<{
@@ -327,7 +129,7 @@ export async function fetchDiscussionEncryptionTargets(reportId: string, organiz
 
 export async function postServerDiscussion(
   reportId: string,
-  msg: Partial<DiscussionMessageItem> & { recipientSetVersion?: number }
+  msg: Pick<DiscussionMessageItem, "content" | "lane"> & { recipientSetVersion: number }
 ): Promise<DiscussionMessageItem> {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/discussions`, {
       method: "POST",
@@ -341,19 +143,20 @@ export async function postServerDiscussion(
         return data.message;
       }
     }
-    throw new Error(`Discussion message was not saved (${res.status}).`);
+    const reason = ((await res.json().catch(() => null)) as { message?: unknown } | null)?.message;
+    if (reason === "STALE_RECIPIENT_SET_VERSION") throw new Error("The people on this program changed while you were writing. Send it again.");
+    throw new Error(typeof reason === "string" && reason ? reason : `The message was not saved (${res.status}).`);
 }
 
-export async function fetchServerRemediation(reportId: string): Promise<Record<string, unknown> | null> {
+/** null means the report has no fix; undefined means the server could not be asked. */
+export async function fetchServerRemediation(reportId: string): Promise<Record<string, unknown> | null | undefined> {
   try {
     const res = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}/remediation`, { credentials: "include" });
-    if (res.ok) {
-      return (await res.json()) as Record<string, unknown>;
-    }
+    if (res.ok) return (await res.json().catch(() => null)) as Record<string, unknown> | null;
   } catch {
-    // Offline fallback
+    // Reported as undefined below.
   }
-  return null;
+  return undefined;
 }
 
 export async function postServerRemediation(
@@ -443,7 +246,7 @@ export async function offboardServerDefender(params: {
 export async function fetchServerGithubConfig(
   orgId?: string | null
 ): Promise<GithubConnectionState | null> {
-  if (!orgId || orgId === "org-acme-cyber") return null;
+  if (!orgId) return null;
   try {
     const res = await fetch(`/api/v1/organizations/${encodeURIComponent(orgId)}/github`, { credentials: "include", headers: { "x-organization-id": orgId } });
     if (res.ok) {
