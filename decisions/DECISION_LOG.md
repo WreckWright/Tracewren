@@ -3,7 +3,7 @@
 **Project**: BugBountyTrack — Vulnerability Disclosure Platform with Remediation Tracking  
 **Classification**: Fifth-Semester Project Proposal (Evaluated Prototype) & Commercial Launch Baseline  
 **Current Phase**: SDLC Phase 2/3 Transition — SRS Revision 2.8 (`5f46e62`) Frozen as Implementation Baseline (`PENDING_LIVE_INTERVIEWS` tracked)  
-**Last Updated**: 2026-12-20  
+**Last Updated**: 2026-12-29  
 **Governing Standard**: IEEE Std 830-1998 / ISO/IEC/IEEE 29148:2018 & Architecture Decision Record (ADR) Governance
 
 ---
@@ -120,7 +120,8 @@
   - **Remediation lifecycle (FR-6.1)**: remediation writes are state-bound and audited (`REMEDIATION_PROPOSED/UPDATED/DEPLOYED`). VERIFIED/FAILED come only from retest closures and SUPERSEDED only from a new proposal or cancellation. The server stamps `deployed_at`; the browser no longer submits a timestamp.
   - **Removed, not in the SRS**: OAuth buttons (no OAuth routes exist); invented bounty amounts, environment/version placeholders and a fixed activity feed in the workspace. The activity tab reads the report's audit events (`GET /api/v1/audit/events?reportId=`).
   - **Re-wrap (FR-3.8)**: re-wrap must replace every ciphertext the report holds (including rejection reason, risk rationale and retest evidence notes) or nothing is written.
-  - **Still open, not decided here**: the browser flow that performs a re-wrap after offboarding (the endpoint and helper exist; no UI calls them), the manual `POST v1/reports/:id/capacity-pause` toggle, the hunter discussion path outside the pause wrapper, physical `disk_full` (53100) mapping, and the "no CVSS uses Low band" assumption from DEC-028.
+  - **Closed since (2026-12-29)**: re-wrapping has a screen in Settings, the manual pause route was removed (DEC-030), the researcher discussion path uses the pause wrapper, and `disk_full` is mapped (DEC-051). The Low band assumption is still open.
+  - **Open at the time, not decided here**: the browser flow that performs a re-wrap after offboarding (the endpoint and helper exist; no UI calls them), the manual `POST v1/reports/:id/capacity-pause` toggle, the hunter discussion path outside the pause wrapper, physical `disk_full` (53100) mapping, and the "no CVSS uses Low band" assumption from DEC-028.
 
 - **DEC-030 [CONFIRMED-PENDING-AUDIT] UI closure slice (worktree #26, 2026-12-21): route and data changes**
   - **Context**: Handoff #122 and the gap list after report 09: lifecycle UI, settings, password reset, researcher accounts, security gaps, notifications. Each item still needs cross-CLI audit and Taha's approval.
@@ -190,6 +191,26 @@
     - Banners of invitation-only programs are read only by the team and admitted researchers. Setting and removing are in the audit log. Nobody checks what a picture shows.
     - `/safe-harbor` holds the standard terms: the disclose.io safe harbor text, word for word (CC0 1.0, commit 0a19d51 of disclose/dioterms). Until now programs without rules of their own said "Standard safe harbor terms applied." and no such text existed. The page now links it for them, including programs made before. A first version was adapted by an AI, which audit #192 blocked under the rule that AI must not write legal text (BYP-007). Taha chose the original text on 2026-12-27. A test compares the page with the unchanged file. It has not been reviewed by a lawyer.
     - The ranking counts the published thanks of one program. It is not points, levels or badges, so DEF-004 stays deferred. Only the chosen name is public, so equal names count as one person, and the ranking covers the 200 newest thanks the API returns. Pictures are made from the name; there is no upload for researchers yet.
+- **DEC-050 [PENDING-AUDIT] Drafts of the Privacy Policy and Terms of Use (SRS FR-1.7, BYP-007, 2026-12-27)**
+    - Taha asked for drafts on 2026-12-27, which is an exception to the rule that AI must not write legal text. It covers drafts only. The published text must still be approved by Taha or a lawyer.
+    - The drafts are shown only while nothing is published, under a notice that they are not in effect, were written with the help of AI and were not checked by a lawyer. They live in the web app, not in `apps/api/legal`, so nobody is asked to accept them and no acceptance is stored.
+    - The privacy draft says what the code does today, including what is missing: no automatic end date for data and no delete button. Each draft ends with what the owner still has to decide.
+    - The footer links to both pages at all times. BYP-007 stays open until an approved text is published.
+
+- **DEC-051 [PENDING-AUDIT] Unused routes are gone, and GitHub and storage failures answer as the SRS says (SRS FR-4.4, FR-6.2c, FR-6.4, FR-8.4, 2026-12-29)**
+    - From an audit that Taha passed on. Removed, because nothing called them: the website routes `/api/github/*`, `GET /api/reports`, `GET /api/reports/:id` and `POST /api/cvss/bounty-estimate`. Reports are read through `/api/v1/reports`, which always checks the organization.
+    - Rescoring is now `POST /api/v1/reports/:id/cvss`, as DEC-030 already said. The old address `/api/reports/:id/cvss` still works, with the same checks, for pages that are open during an update.
+    - The commit list and the commit check share one set of errors: 503 `GITHUB_RATE_LIMIT_OR_OUTAGE` with `Retry-After`, 422 `GITHUB_AUTH_OR_PERMISSION_ERROR`, 422 `COMMIT_NOT_FOUND_OR_NOT_ANCESTOR`. The list used 429, 409 and 502 before. A limit or a refused token during the branch comparison is no longer reported as "not on the branch".
+    - The wait is GitHub's own, or the reset time of a used-up limit, or 60 seconds. It is never more than an hour.
+    - Choosing a program's repository keeps its own status codes, because FR-6.4 covers linking a fix.
+    - A full database disk (SQLSTATE 53100) answers 503 `DATABASE_PHYSICAL_STORAGE_EXHAUSTED` and writes `PHYSICAL_DB_STORAGE_CRITICAL` to the log. Nothing forwards that line to a person yet.
+- **DEC-052 [PENDING-AUDIT] The database refuses links into another organization (SRS FR-1.1, 2026-12-29)**
+    - Taha chose to build the composite foreign keys, if they matter. They do: a test showed that the app's own database role could give a report the program of another organization, or mark it as a duplicate of another organization's report. Row-level security checks the row that is written, not the row it points to.
+    - Migration `20261229000000_same_organization_links` replaces 14 keys, so that each link between programs, reports, submission sessions and their tables includes `organization_id`. If existing data has a wrong link, the migration stops, names the table and changes nothing.
+    - Tables without an `organization_id` of their own (for example attachments and messages) follow their report, as before. Their links to each other are still checked by id only.
+    - The live checks fail if a later table gets a link without the organization.
+- **DEC-053 [CONFIRMED] The report labels stay as they are built (deviation from SRS FR-3.4, 2026-12-29)**
+    - Confirmed by Taha: no change. The database uses `REMOTE_CODE_EXECUTION`, `PRIVILEGE_ESCALATION`, `DATA_EXFILTRATION`, `CONFIGURATION_INTEGRITY` and `UNSPECIFIED_SECURITY_DEFECT` where the SRS has `INFORMATION_DISCLOSURE`, `CROSS_SITE_SCRIPTING`, `ACCESS_CONTROL_ISSUE`, `CRYPTOGRAPHIC_CONFIGURATION` and `OTHER`. The purpose is the same: a coarse label that gives nothing away. The SRS text is not amended.
 
 ---
 
