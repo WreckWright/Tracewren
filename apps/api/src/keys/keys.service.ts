@@ -342,6 +342,40 @@ export class KeysService {
   }
 
   /**
+   * The keyring of the program a report belongs to, public or not (G-30). The caller has already proven access to
+   * the report, so a reply can be sealed even after its program became invitation-only.
+   */
+  async getReportKeyringArmor(organizationId: string, reportId: string): Promise<string> {
+    const report = await this.runWithTenant(organizationId, (tx) => tx.report.findFirst({ where: { id: reportId, organizationId }, select: { programId: true } }));
+    if (!report) throw new NotFoundException('That report does not exist.');
+    return this.getInvitedProgramKeyringArmor(organizationId, report.programId);
+  }
+
+  /** The same keyring for an invitation-only program; the caller has already checked the invitation (FR-1.5b). */
+  async getInvitedProgramKeyringArmor(organizationId: string, programId: string): Promise<string> {
+    const program = await this.runWithTenant(organizationId, (tx) =>
+      tx.program.findFirst({
+        where: { id: programId, organizationId },
+        select: {
+          slug: true,
+          recipientSetVersion: true,
+          recoveryPublicKey: true,
+          defenders: {
+            where: { isActive: true },
+            select: { user: { select: { keys: { where: { isActive: true }, select: { publicKeyArmor: true } } } } },
+          },
+        },
+      }),
+    );
+    if (!program?.recoveryPublicKey?.includes('-----BEGIN PGP PUBLIC KEY BLOCK-----')) {
+      throw new NotFoundException('This program has not published its encryption keys yet.');
+    }
+    const team = program.defenders.flatMap((d) => d.user.keys).map((k) => k.publicKeyArmor.trim());
+    const blocks = [program.recoveryPublicKey.trim(), ...team];
+    return `# BugBountyTracker Program Keyring: ${program.slug} (recipient_set_version=${program.recipientSetVersion})\n\n${blocks.join('\n\n')}\n`;
+  }
+
+  /**
    * Returns a REPORT_RECIPIENT-gated, Class-C-stripped report view (SRS FR-1.2b).
    * - ORG_READONLY and non-CLASS_C recipients never receive Class C fields (riskRationaleCiphertext,
    *   REVIEWER_INTERNAL messages, or CVSS internalNotesCiphertext).

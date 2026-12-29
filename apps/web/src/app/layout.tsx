@@ -1,6 +1,7 @@
 import "@mantine/core/styles.css";
+import "../styles/tokens.css";
 import "./globals.css";
-import "./globals-workspace.css";
+import "../styles/ui.css";
 
 import type { ReactNode } from "react";
 import { headers } from "next/headers";
@@ -10,69 +11,36 @@ import {
   createTheme,
   mantineHtmlProps,
 } from "@mantine/core";
-import project from "../../../../project.json";
+import { RouteTrace } from "@/components/site/RouteTrace";
+import { BRAND } from "@/lib/brand";
+import { geist, geistMono } from "./fonts";
 
-const forestPalette = [
-  "#EDF5F3",
-  "#D4E8E3",
-  "#A1CEC5",
-  "#90AB86",
-  "#6CB5AC",
-  "#4A9D93",
-  "#2D7A76",
-  "#18605D",
-  "#124947",
-  "#0B3230",
-] as const;
-
-// Mantine's default gray with index 6 darkened from #868e96 (3.32:1) to #5f666d (5.82:1 on white),
-// because gray[6] drives dimmed text and gray outline/subtle controls in light mode (WCAG 1.4.3).
-const grayPalette = [
-  "#f8f9fa",
-  "#f1f3f5",
-  "#e9ecef",
-  "#dee2e6",
-  "#ced4da",
-  "#adb5bd",
-  "#5f666d",
-  "#495057",
-  "#343a40",
-  "#212529",
-] as const;
-
-// Mantine defaults with index 6 darkened for the same reason: orange #fd7e14 -> #c2410c (5.18:1),
-// blue #228be6 -> #1971c2 (5.02:1).
-const orangePalette = ["#fff4e6", "#ffe8cc", "#ffd8a8", "#ffc078", "#ffa94d", "#ff922b", "#c2410c", "#f76707", "#e8590c", "#d9480f"] as const;
-const bluePalette = ["#e7f5ff", "#d0ebff", "#a5d8ff", "#74c0fc", "#4dabf7", "#339af0", "#1971c2", "#1c7ed6", "#1971c2", "#1864ab"] as const;
+// Mantine needs ten steps per colour. The values used on screen are the tokens; these cover what Mantine derives itself.
+const navyPalette = ["#F5F7FA", "#EDF1F5", "#CFD9E5", "#B7C3D2", "#8490A0", "#78869A", "#596779", "#53657B", "#24364F", "#17263D"] as const;
+const redPalette = ["#FAEEEE", "#F3D9D9", "#F19C9C", "#E08080", "#C65050", "#B33A3A", "#B33A3A", "#B33A3A", "#982F2F", "#7E2626"] as const;
+const amberPalette = ["#FAF3E7", "#F2E2C6", "#E2B467", "#D09A45", "#B97E28", "#A96B18", "#8A5611", "#8A5611", "#8A5611", "#6B420C"] as const;
+const greenPalette = ["#EAF4EF", "#D2E7DD", "#7CC9A3", "#54AE82", "#35946A", "#237A57", "#237A57", "#237A57", "#1C6246", "#154A35"] as const;
+const bluePalette = ["#EBF1F7", "#D3E0ED", "#94BDE5", "#6E9BC6", "#4A7CAB", "#315F8C", "#315F8C", "#315F8C", "#274C70", "#1D3954"] as const;
 
 const theme = createTheme({
-  primaryColor: "forest",
-  colors: {
-    forest: forestPalette,
-    teal: forestPalette,
-    gray: grayPalette,
-    orange: orangePalette,
-    blue: bluePalette,
+  primaryColor: "navy",
+  primaryShade: { light: 9, dark: 7 },
+  colors: { navy: navyPalette, gray: navyPalette, teal: navyPalette, red: redPalette, orange: amberPalette, yellow: amberPalette, green: greenPalette, blue: bluePalette },
+  fontFamily: "var(--font-sans)",
+  fontFamilyMonospace: "var(--font-mono)",
+  headings: { fontFamily: "var(--font-sans)", fontWeight: "600" },
+  defaultRadius: 8,
+  respectReducedMotion: true,
+  components: {
+    Modal: { defaultProps: { closeButtonProps: { "aria-label": "Close" } } },
+    Drawer: { defaultProps: { radius: 0, transitionProps: { duration: 380, exitDuration: 240, timingFunction: "var(--ease-out)" }, closeButtonProps: { "aria-label": "Close" } } },
   },
-  fontSizes: {
-    xs: "0.84375rem", // 13.5px
-    sm: "0.9375rem",  // 15px
-    md: "1rem",       // 16px
-    lg: "1.125rem",   // 18px
-    xl: "1.3125rem",  // 21px
-  },
-  lineHeights: {
-    xs: "1.45",
-    sm: "1.5",
-    md: "1.55",
-    lg: "1.45",
-    xl: "1.35",
-  },
+  fontSizes: { xs: "0.8125rem", sm: "0.875rem", md: "0.9375rem", lg: "1rem", xl: "1.125rem" },
 });
 
 export const metadata = {
-  title: `${project.displayName} — ${project.tagline}`,
-  description: project.portalTitle,
+  title: { default: `${BRAND}: private vulnerability disclosure, with verified fixes`, template: `%s | ${BRAND}` },
+  description: "Private vulnerability disclosure and coordination. Reports are encrypted in the researcher's browser, and nothing closes as fixed until it is tested again.",
 };
 
 export default async function RootLayout({
@@ -83,13 +51,14 @@ export default async function RootLayout({
   // Reading the request headers renders every route per request, which nonce-based CSP requires (NFR-05).
   const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
-    <html lang="en" {...mantineHtmlProps}>
+    <html lang="en" data-scroll-behavior="smooth" {...mantineHtmlProps} className={`${geist.variable} ${geistMono.variable}`}>
       <head>
-        <ColorSchemeScript defaultColorScheme="auto" nonce={nonce} />
+        <ColorSchemeScript defaultColorScheme="light" nonce={nonce} />
       </head>
 
       <body suppressHydrationWarning>
-        <MantineProvider theme={theme} defaultColorScheme="auto">
+        <MantineProvider theme={theme} defaultColorScheme="light">
+          <RouteTrace />
           {children}
         </MantineProvider>
       </body>

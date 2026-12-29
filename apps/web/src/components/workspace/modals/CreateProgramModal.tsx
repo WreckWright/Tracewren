@@ -1,8 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { Alert, Button, Group, Modal, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
-import { createProgramApi } from "../workspace-actions";
+import Link from "next/link";
+import { Modal, Select, Stack, Textarea, TextInput } from "@mantine/core";
+import { Note } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/Button";
+import { REPO_RE, RepositoryField, useRepositories } from "../github/RepositoryField";
+import { BannerField, type BannerChoice } from "./BannerField";
+import { createProgramApi, saveBannerApi } from "../workspace-actions";
 import { StepUpCodeInput } from "../StepUpCodeInput";
 import type { ProgramItem } from "../types";
 
@@ -11,7 +16,7 @@ export interface CreateProgramModalProps {
   onClose: () => void;
   organizationId: string;
   /** Called with the program exactly as the server stored it. */
-  onCreated: (program: ProgramItem) => void;
+  onCreated: (program: ProgramItem, /** Why the banner is missing, if it is. */ bannerProblem?: string) => void;
 }
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{1,58}[a-z0-9])$/;
@@ -31,12 +36,18 @@ export function CreateProgramModal({ opened, onClose, organizationId, onCreated 
   const [inScope, setInScope] = useState("");
   const [outOfScope, setOutOfScope] = useState("");
   const [policy, setPolicy] = useState("");
+  const [typedRepo, setTypedRepo] = useState<string | null>(null);
+  const [banner, setBanner] = useState<BannerChoice>(undefined);
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const repositories = useRepositories(organizationId, opened);
+  // Starts at the repository from Settings until somebody chooses another one.
+  const repository = typedRepo ?? repositories.defaultRepository ?? "";
+
   const reset = () => {
-    setName(""); setSlug(""); setVisibility("PUBLIC"); setInScope(""); setOutOfScope(""); setPolicy(""); setCode(""); setError(null);
+    setName(""); setSlug(""); setVisibility("PUBLIC"); setInScope(""); setOutOfScope(""); setPolicy(""); setTypedRepo(null); setBanner(undefined); setCode(""); setError(null);
   };
   const close = () => {
     if (submitting) return;
@@ -55,6 +66,10 @@ export function CreateProgramModal({ opened, onClose, organizationId, onCreated 
       setError("List at least one in-scope asset so researchers know what they may test.");
       return;
     }
+    if (repositories.connected !== false && !REPO_RE.test(repository.trim())) {
+      setError("Choose the repository its fixes come from.");
+      return;
+    }
     setSubmitting(true);
     try {
       const program = await createProgramApi({
@@ -64,10 +79,13 @@ export function CreateProgramModal({ opened, onClose, organizationId, onCreated 
         inScope: lines(inScope),
         outOfScope: lines(outOfScope),
         safeHarborPolicy: policy.trim(),
+        ...(repositories.connected !== false ? { repository: repository.trim() } : {}),
         organizationId,
         totpCode: code,
       });
-      onCreated(program);
+      // The program exists from here on, so a banner that fails must not look like a program that failed.
+      const bannerProblem = banner ? await saveBannerApi(organizationId, program.id, banner).then(() => undefined, (err: unknown) => (err instanceof Error ? err.message : "The banner was not saved.")) : undefined;
+      onCreated(program, bannerProblem);
       reset();
       onClose();
     } catch (err) {
@@ -81,13 +99,12 @@ export function CreateProgramModal({ opened, onClose, organizationId, onCreated 
     <Modal
       opened={opened}
       onClose={close}
-      title={<Text fw={700}>Create a disclosure program</Text>}
+      title="New program"
       centered
       size="lg"
-      styles={{ content: { backgroundColor: "var(--surface-card)" } }}
     >
       <form onSubmit={submit}>
-        <Stack gap="md">
+        <Stack gap={18}>
           <TextInput label="Program name" placeholder="Mobile apps and API" required value={name} disabled={submitting}
             onChange={(e) => setName(e.currentTarget.value)} />
           <TextInput
@@ -99,29 +116,31 @@ export function CreateProgramModal({ opened, onClose, organizationId, onCreated 
             disabled={submitting}
             onChange={(e) => setSlug(e.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
           />
+          <BannerField name={name} value={banner} onChange={setBanner} disabled={submitting} />
+          <RepositoryField repositories={repositories} value={repository} onChange={setTypedRepo} disabled={submitting} />
           <Select
             label="Visibility"
             data={[
-              { label: "Public: listed with a security.txt manifest", value: "PUBLIC" },
+              { label: "Public: anyone can find it", value: "PUBLIC" },
               { label: "Invite only: not listed publicly", value: "INVITE_ONLY" },
             ]}
             value={visibility}
             disabled={submitting}
             onChange={(v) => setVisibility(v === "INVITE_ONLY" ? "INVITE_ONLY" : "PUBLIC")}
           />
-          <Textarea label="In scope (one asset per line)" placeholder={"api.example.com\nhttps://app.example.com"} required minRows={3}
+          <Textarea label="In scope (one asset per line)" placeholder={"api.example.com\nhttps://app.example.com"} required autosize minRows={3}
             value={inScope} disabled={submitting} onChange={(e) => setInScope(e.currentTarget.value)} />
-          <Textarea label="Out of scope (one per line)" placeholder={"Third-party services\nDenial of service testing"} minRows={2}
+          <Textarea label="Out of scope (one per line)" placeholder={"Third-party services\nDenial of service testing"} autosize minRows={2}
             value={outOfScope} disabled={submitting} onChange={(e) => setOutOfScope(e.currentTarget.value)} />
-          <Textarea label="Safe harbor and rules (optional)" description="Shown on the public program page. Leave empty for the standard terms."
-            minRows={2} value={policy} disabled={submitting} onChange={(e) => setPolicy(e.currentTarget.value)} />
+          <Textarea label="Safe harbor and rules (optional)" description={<>Shown on the public program page. Leave empty for the <Link href="/safe-harbor" target="_blank">standard terms</Link>.</>}
+            autosize minRows={2} value={policy} disabled={submitting} onChange={(e) => setPolicy(e.currentTarget.value)} />
           <StepUpCodeInput value={code} onChange={setCode} disabled={submitting}
-            description="Creating a program is an owner action and needs a fresh authenticator code." />
-          {error && <Alert color="red" variant="light">{error}</Alert>}
-          <Group justify="flex-end" mt="sm">
-            <Button variant="subtle" color="gray" onClick={close} disabled={submitting}>Cancel</Button>
-            <Button type="submit" color="teal" loading={submitting}>Create program</Button>
-          </Group>
+            description="You become its first defender, so you can read its reports. Add teammates under People." />
+          {error && <Note kind="bad" title="The program was not created">{error}</Note>}
+          <div className="u-row">
+            <Button kind="plain" onClick={close} disabled={submitting}>Cancel</Button>
+            <Button type="submit" disabled={submitting || repositories.loading}>Create program</Button>
+          </div>
         </Stack>
       </form>
     </Modal>

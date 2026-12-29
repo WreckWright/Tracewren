@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { fetchPublicPrograms, fetchPublicProgramBySlug } from './public-programs.helper.js';
+import { fetchPublicPrograms, publicTargets, fetchPublicProgramBySlug } from './public-programs.helper.js';
 
 const row = {
   program_id: 'p-1',
@@ -14,6 +14,8 @@ const row = {
   org_slug: 'acme',
   org_domain: 'acme.com',
   org_domain_verified: true,
+  contact_email: 'security@acme.com',
+  submissions_paused: false,
 };
 
 describe('public-programs.helper (FR-1.5a / FR-2.4)', () => {
@@ -31,18 +33,21 @@ describe('public-programs.helper (FR-1.5a / FR-2.4)', () => {
       outOfScope: [],
       createdAt: row.created_at,
       organization: { id: 'org-1', name: 'Acme', slug: 'acme', domain: 'acme.com', domainVerified: true },
+      contactEmail: 'security@acme.com',
+      submissionsPaused: false,
+      targets: publicTargets(),
     });
     expect(JSON.stringify(p)).not.toMatch(/recovery|count/i);
   });
 
   it('looks up one slug (normalized) and returns null when absent or blank', async () => {
-    const queryRaw = vi.fn().mockResolvedValueOnce([row]).mockResolvedValueOnce([]);
+    const queryRaw = vi.fn().mockResolvedValueOnce([row]).mockResolvedValueOnce([{ sha256: 'ab'.repeat(32) }]).mockResolvedValueOnce([]);
     const prisma = { $queryRaw: queryRaw } as never;
-    expect((await fetchPublicProgramBySlug(prisma, '  Public-Web '))?.slug).toBe('public-web');
+    expect(await fetchPublicProgramBySlug(prisma, '  Public-Web ')).toMatchObject({ slug: 'public-web', banner: '/api/v1/public/programs/public-web/banner?v=abababababababab' });
     expect(queryRaw.mock.calls[0].slice(1)).toEqual(['public-web']);
     expect(await fetchPublicProgramBySlug(prisma, 'missing')).toBeNull();
     expect(await fetchPublicProgramBySlug(prisma, '   ')).toBeNull();
-    expect(queryRaw).toHaveBeenCalledTimes(2);
+    expect(queryRaw).toHaveBeenCalledTimes(3);
   });
 
   it('fails closed: a database error propagates instead of returning an empty directory', async () => {

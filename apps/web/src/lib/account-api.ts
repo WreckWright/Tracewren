@@ -24,6 +24,7 @@ export async function confirmPasswordReset(token: string, newPassword: string): 
 
 export interface RegisteredResearcher {
   user: { id: string; email: string; fullName: string | null };
+  publicKeyArmored: string;
   privateKeyArmored: string;
   fingerprint: string;
 }
@@ -38,6 +39,7 @@ export async function registerResearcher(params: {
   password: string;
   fullName: string;
   keyPassphrase: string;
+  consent?: { acceptedTermsVersion?: string; acceptedPrivacyVersion?: string };
 }): Promise<RegisteredResearcher> {
   // The public key is shown to the programs the researcher reports to, so its user ID carries no personal data.
   const kp = await generateOpenPgpV6Keypair({ name: "BugBountyTracker researcher", email: "researcher@anon.invalid", passphrase: params.keyPassphrase });
@@ -49,8 +51,9 @@ export async function registerResearcher(params: {
       fullName: params.fullName.trim() || undefined,
       publicKeyArmor: kp.publicKeyArmored,
       fingerprint: kp.fingerprint,
+      ...params.consent,
     },
     "The account could not be created",
   )) as { user: RegisteredResearcher["user"] };
-  return { user: out.user, privateKeyArmored: kp.privateKeyArmored, fingerprint: kp.fingerprint };
+  return { user: out.user, publicKeyArmored: kp.publicKeyArmored, privateKeyArmored: kp.privateKeyArmored, fingerprint: kp.fingerprint };
 }

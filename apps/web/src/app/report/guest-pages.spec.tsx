@@ -1,3 +1,4 @@
+import { createGuestRecoveryPackage, decryptGuestCredentialsArmored, unlockPrivateKeyArmored } from "@/lib/openpgp-v6";
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -9,6 +10,8 @@ import { saveEncryptedKey, listEncryptedKeys } from "@/lib/key-vault";
 const pushMock = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: pushMock }),
+  usePathname: () => "/report/track/11111111-1111-4111-8111-111111111111",
+  useSearchParams: () => new URLSearchParams(),
   useParams: () => ({ id: "11111111-1111-4111-8111-111111111111" }),
 }));
 
@@ -31,14 +34,19 @@ vi.mock("@/lib/openpgp-v6", () => ({
   }),
   decryptArmoredOpenPgpText: vi.fn(async ({ armoredMessage }: { armoredMessage: string }) => {
     if (armoredMessage.includes("ENC_TITLE")) return "Reflected XSS in Search";
+    if (armoredMessage.includes("ENC_TEAM")) return "The fix is live, please test.";
+    if (armoredMessage.includes("ENC_WHY")) return "It needs one click from the victim.";
     if (armoredMessage.includes("ENC_BODY")) return "PoC: <script>alert(1)</script> **verified**";
     return "Decrypted comment";
   }),
+  unlockPrivateKeyArmored: vi.fn(async () => ({ unlockedArmored: "UNLOCKED", fingerprint: "c".repeat(64) })),
+  signatureHeader: (armor: string) => btoa(armor),
   decryptGuestCredentialsArmored: vi.fn(async () => ({
     report_id: "11111111-1111-4111-8111-111111111111",
     guest_actor_id: "22222222-2222-4222-8222-222222222222",
     access_token: "rotated-bearer-token-999",
   })),
+  createGuestRecoveryPackage: vi.fn(async (p: any) => ({ sealed: p.accessToken })),
   computeUtf8Sha256Hex: vi.fn(async () => "a".repeat(64)),
   encryptForRecipients: vi.fn(async () => ({
     armored: "-----BEGIN PGP MESSAGE-----\nCIPHERTEXT\n-----END PGP MESSAGE-----",
@@ -81,13 +89,13 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
 
     renderWithMantine(<GuestReportRestorePage />);
 
-    fireEvent.change(screen.getByLabelText(/paste \.bbt-recovery\.json/i), {
+    fireEvent.change(screen.getByLabelText("Contents of .bbt-recovery.json"), {
       target: { value: JSON.stringify(pkg) },
     });
-    fireEvent.change(screen.getByLabelText(/Recovery Passphrase/i), {
+    fireEvent.change(screen.getByLabelText(/^Recovery passphrase/), {
       target: { value: "RecoveryPassphrase123!" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Decrypt Recovery Package Locally/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Open my report" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("restored-session-card")).toBeTruthy();
@@ -109,7 +117,7 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
     );
 
     // Token is passed strictly via URL fragment for immediate replaceState scrubbing on the tracker
-    fireEvent.click(screen.getByRole("button", { name: /Open Guest Report Tracker/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Open my report" }));
     expect(pushMock).toHaveBeenCalledWith(
       "/report/track/11111111-1111-4111-8111-111111111111#token=guest-bearer-token-xyz",
     );
@@ -149,7 +157,8 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
             guestPublicKey: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nGUEST\n-----END PGP PUBLIC KEY BLOCK-----",
             titleCiphertext: "-----BEGIN PGP MESSAGE-----\nENC_TITLE\n-----END PGP MESSAGE-----",
             encryptedPayload: "-----BEGIN PGP MESSAGE-----\nENC_BODY\n-----END PGP MESSAGE-----",
-            discussions: [],
+            messages: [{ id: "m-1", lane: "RESEARCHER_ORG", senderActorType: "DEFENDER", encryptedBody: "-----BEGIN PGP MESSAGE-----\nENC_TEAM\n-----END PGP MESSAGE-----", createdAt: "2026-12-20T10:00:00Z" }],
+            cvssHistory: [{ id: "s-1", newVector: "v", newScore: "6.1", explanationCiphertext: "-----BEGIN PGP MESSAGE-----\nENC_WHY\n-----END PGP MESSAGE-----", createdAt: "2026-12-20T10:00:00Z" }],
             remediations: [{ id: "33333333-3333-4333-8333-333333333333", attemptNo: 1, status: "DEPLOYED" }],
           }),
         };
@@ -157,7 +166,7 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
       if (url.endsWith("/guest/mutate")) {
         return { ok: true, status: 200, json: async () => ({ success: true }) };
       }
-      if (String(url).includes("/api/v1/programs/test-program/pgp-key.asc")) {
+      if (url.endsWith("/guest/keyring")) {
         return { ok: true, status: 200, text: async () => "program-keyring" };
       }
       if (url.endsWith("/guest-token/rotate")) {
@@ -165,7 +174,7 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
           ok: true,
           status: 200,
           json: async () => ({
-            encrypted_guest_credentials_armored: "-----BEGIN PGP MESSAGE-----\nROTATED\n-----END PGP MESSAGE-----",
+            encryptedGuestCredentialsArmored: "-----BEGIN PGP MESSAGE-----\nROTATED\n-----END PGP MESSAGE-----",
           }),
         };
       }
@@ -185,37 +194,42 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
     expect(window.location.search).toBe(""); // FR-1.6d: bare pathname only
     expect(listEncryptedKeys).toHaveBeenCalledWith("guest:11111111-1111-4111-8111-111111111111");
     await waitFor(() => {
-      expect((screen.getByLabelText(/Guest OpenPGP v6 Private Key/i) as HTMLTextAreaElement).value).toContain(
+      expect((screen.getByLabelText("Private key") as HTMLTextAreaElement).value).toContain(
         "FROM_IDB",
       );
     });
 
     // Unlock and decrypt OpenPGP v6 report in browser (key already loaded from IndexedDB!)
-    fireEvent.change(screen.getByLabelText(/Key Passphrase/i), {
+    fireEvent.change(screen.getByLabelText("Recovery passphrase"), {
       target: { value: "GuestKeyPassword123!" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Decrypt Report & Comments/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
 
     await waitFor(() => {
       expect(screen.getByText("Reflected XSS in Search")).toBeTruthy();
     });
 
+    // G-29: what the team wrote, and why they scored it so, is there for a guest too
+    expect(await screen.findByText("The fix is live, please test.")).toBeTruthy();
+    expect(await screen.findByText("It needs one click from the victim.")).toBeTruthy();
+
     // SafeMarkdown neutralized <script> while keeping **verified**
     expect(container.querySelectorAll("script")).toHaveLength(0);
-    expect(container.querySelector("strong")?.textContent).toBe("verified");
+    expect(Array.from(container.querySelectorAll("strong"), (el) => el.textContent)).toContain("verified");
 
     // Sign and post comment
-    fireEvent.change(screen.getByLabelText(/Post Signed Follow-Up Comment/i), {
+    fireEvent.change(screen.getByLabelText("Write to the team"), {
       target: { value: "Additional stack trace attached." },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Sign & Post Comment/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     await waitFor(() => {
       const mutateCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/guest/mutate"));
       expect(mutateCall).toBeTruthy();
       const headers = mutateCall?.[1]?.headers as Record<string, string>;
       expect(headers["X-Guest-Token"]).toBe("secret-fragment-token");
-      expect(headers["X-Guest-Signature"]).toContain("-----BEGIN PGP SIGNATURE-----");
+      // A real browser refuses header values with line breaks, so the value must survive the Headers class.
+      expect(atob(new Headers(headers).get("X-Guest-Signature")!)).toContain("-----BEGIN PGP SIGNATURE-----");
       const body = JSON.parse(String(mutateCall?.[1]?.body));
       expect(body.encryptedBody).toContain("-----BEGIN PGP MESSAGE-----");
       expect(body.encryptedBody).not.toContain("Additional stack trace attached.");
@@ -223,13 +237,29 @@ describe("Guest Report Restore & Track Pages (FR-1.6a–f, FR-3.2, FR-8.1)", () 
     });
 
     // Rotate token via signature-only endpoint (no X-Guest-Token header sent!)
-    fireEvent.click(screen.getByRole("button", { name: /Rotate Token/i }));
+    // The server replaces the link at once, so a wrong passphrase must stop before that call (G-32).
+    const replace = async (passphrase: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: "Replace my private link" }));
+      fireEvent.change(screen.getByLabelText("Recovery passphrase"), { target: { value: passphrase } });
+      fireEvent.click(screen.getByRole("button", { name: "Replace the link" }));
+    };
+    const rotations = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/guest-token/rotate"));
+    vi.mocked(unlockPrivateKeyArmored).mockRejectedValueOnce(new Error("bad"));
+    await replace("wrong passphrase");
+    expect(await screen.findByText(/Nothing was changed/)).toBeTruthy();
+    expect(rotations()).toHaveLength(0);
+
+    await replace("RecoveryPassphrase123!");
+    // The new link is saved in a new recovery file, because the old file holds the old link.
+    await waitFor(() => expect(decryptGuestCredentialsArmored).toHaveBeenCalledWith(expect.objectContaining({ armoredCredentials: expect.stringContaining("PGP MESSAGE") })));
+    await waitFor(() => expect(createGuestRecoveryPackage).toHaveBeenCalledWith(expect.objectContaining({ accessToken: "rotated-bearer-token-999", passphrase: "RecoveryPassphrase123!" })));
     await waitFor(() => {
       const rotateCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/guest-token/rotate"));
       expect(rotateCall).toBeTruthy();
       const headers = rotateCall?.[1]?.headers as Record<string, string>;
       expect(headers["X-Guest-Token"]).toBeUndefined();
-      expect(headers["X-Guest-Signature"]).toContain("-----BEGIN PGP SIGNATURE-----");
+      // A real browser refuses header values with line breaks, so the value must survive the Headers class.
+      expect(atob(new Headers(headers).get("X-Guest-Signature")!)).toContain("-----BEGIN PGP SIGNATURE-----");
     });
   });
 });

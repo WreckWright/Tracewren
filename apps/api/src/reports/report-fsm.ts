@@ -48,6 +48,9 @@ export const REOPENABLE_TERMINAL_STATES = new Set<ReportState>([
   ReportState.REJECTED_SPAM,
 ]);
 
+/** Nothing more happens in these states unless somebody reopens the report. */
+export const CLOSED_REPORT_STATES = new Set<ReportState>([...REOPENABLE_TERMINAL_STATES, ReportState.WITHDRAWN]);
+
 export interface TransitionValidationContext {
   reportId: string;
   fromState: ReportState;
@@ -191,6 +194,10 @@ export function validateReportTransition(ctx: TransitionValidationContext): { ac
   }
 
   if (ctx.fromState === ReportState.FIX_PROPOSED && ctx.toState === ReportState.ACCEPTED) {
+    // Like a reopen, a cancelled fix needs a reason the team can read later, whoever calls the API.
+    if (!ctx.auditJustificationCiphertext?.trim()) {
+      throw new BadRequestException('Class C auditJustificationCiphertext is required to cancel a proposed fix.');
+    }
     return { action: 'CANCEL_PROPOSED_FIX' };
   }
   if (ctx.fromState === ReportState.RETEST_PENDING && ctx.toState === ReportState.ACCEPTED) {

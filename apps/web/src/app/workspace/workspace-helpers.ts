@@ -1,18 +1,4 @@
-import type {
-  Membership,
-  ViewMode,
-} from "@/components/workspace/types";
-
-const VALID_VIEW_MODES: readonly ViewMode[] = [
-  "dashboard",
-  "workspaces",
-  "programs",
-  "reports",
-  "cvss-calculator",
-  "triage-members",
-  "discussions",
-  "report",
-];
+import type { Membership } from "@/components/workspace/types";
 
 export function generateSlugFromName(name: string): string {
   return name
@@ -44,17 +30,29 @@ export function resolveInitialOrgId(
   return matched ? matched.organizationId : serverMemberships[0].organizationId;
 }
 
-export function parseWorkspaceUrlParams(search: string): {
-  viewMode?: ViewMode;
-  reportId?: string;
-  tab?: string;
-  openMasterKey?: boolean;
-} {
+export type WorkspaceView = "overview" | "reports" | "programs" | "people" | "history" | "cvss";
+/** What a figure on the overview opens the queue with. */
+export type QueueFocus = "severe" | "triage" | "retest" | "late";
+export interface WorkspaceRoute { view: WorkspaceView; report: string | null; tab: string | null; focus?: QueueFocus }
+
+/** Links sent before the redesign (Slack messages, bookmarks) keep working. */
+const OLD_VIEWS: Record<string, WorkspaceView> = { dashboard: "reports", "cvss-calculator": "cvss", report: "reports", discussions: "reports", workspaces: "reports", "triage-members": "people" };
+const VIEWS: readonly string[] = ["overview", "reports", "programs", "people", "history", "cvss"];
+const FOCUS: readonly string[] = ["severe", "triage", "retest", "late"];
+
+export function readRoute(search: string): WorkspaceRoute {
   const p = new URLSearchParams(search);
-  const v = p.get("view") as ViewMode | null;
-  const viewMode = v && VALID_VIEW_MODES.includes(v) ? v : undefined;
-  const reportId = p.get("report") || undefined;
-  const tab = p.get("tab") || undefined;
-  const openMasterKey = p.get("modal") === "master-key";
-  return { viewMode, reportId, tab, openMasterKey };
+  const view = p.get("view") ?? "";
+  const report = p.get("report");
+  const focus = p.get("focus") ?? "";
+  return { view: report ? "reports" : VIEWS.includes(view) ? (view as WorkspaceView) : OLD_VIEWS[view] ?? "reports", report, tab: report ? p.get("tab") : null, focus: !report && FOCUS.includes(focus) ? (focus as QueueFocus) : undefined };
+}
+
+export function routeHref(route: Partial<WorkspaceRoute>): string {
+  const p = new URLSearchParams();
+  if (route.report) p.set("report", route.report);
+  else if (route.view && route.view !== "reports") p.set("view", route.view);
+  if (route.report && route.tab) p.set("tab", route.tab);
+  if (!route.report && route.focus) p.set("focus", route.focus);
+  return p.size ? `/workspace?${p}` : "/workspace";
 }

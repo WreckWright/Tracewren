@@ -110,11 +110,24 @@ describe("ReportTriagePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Confirm: reject as invalid/i }));
 
     await waitFor(() => expect(onTransitioned).toHaveBeenCalledWith({ reportUuid: report().uuid, toState: "REJECTED_INVALID", stateVersion: 4 }));
-    expect(encryptReportNote).toHaveBeenCalledWith(expect.objectContaining({ audience: "researcher", programSlug: "core" }));
+    expect(encryptReportNote).toHaveBeenCalledWith(expect.objectContaining({ audience: "researcher", organizationId: "org-1", reportId: report().uuid }));
     expect(transitionServerReportState).toHaveBeenCalledWith(report().uuid, "REJECTED_INVALID", {
       rejectionCode: "OUT_OF_SCOPE",
       rejectionReasonCiphertext: "-----BEGIN PGP MESSAGE-----enc",
     });
+  });
+
+  it("stops saying what was recorded once the report has moved on", async () => {
+    const at = (state: string) => <ReportTriagePanel report={{ ...report(), state } as ReturnType<typeof report>} reports={[]} organizationId="org-1" isOwner={false} onTransitioned={vi.fn()} />;
+    const { rerender } = renderWithMantine(at("NEW"));
+    fireEvent.click(screen.getByRole("button", { name: /Start triage|Start reading/ }));
+    const confirm = screen.queryByRole("button", { name: /^Confirm/ });
+    if (confirm) fireEvent.click(confirm);
+    expect(await screen.findByText("Recorded: Being read.")).toBeTruthy();
+    rerender(at("TRIAGING"));
+    expect(screen.getByText("Recorded: Being read.")).toBeTruthy();
+    rerender(at("ACCEPTED"));
+    expect(screen.queryByText(/^Recorded:/)).toBeNull();
   });
 
   it("accepts risk only with an internal rationale, a future review date and a step-up code", async () => {

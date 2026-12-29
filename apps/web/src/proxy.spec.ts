@@ -2,9 +2,9 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { proxy, config } from './proxy';
 import { buildContentSecurityPolicy, generateNonce } from './lib/csp';
-import { GET as getSecurityTxt } from './app/.well-known/security.txt/route';
+import nextConfig from '../next.config';
 
-describe('Next.js proxy.ts & .well-known/security.txt route coverage (P0 hardened)', () => {
+describe('Next.js proxy.ts & .well-known/security.txt rewrite (P0 hardened)', () => {
   const validHexSession = 'a'.repeat(64);
   const originalContact = process.env.SECURITY_CONTACT_EMAIL;
 
@@ -12,10 +12,9 @@ describe('Next.js proxy.ts & .well-known/security.txt route coverage (P0 hardene
     process.env.SECURITY_CONTACT_EMAIL = originalContact;
   });
 
-  it('covers proxy.ts public registration bypass, forged cookie rejection, query preservation, /api/github 401, and valid 64-hex passthrough', () => {
+  it('covers proxy.ts public registration bypass, forged cookie rejection, query preservation, and valid 64-hex passthrough', () => {
     const sources = config.matcher.map((m) => m.source);
     expect(sources).toContain('/workspace/:path*');
-    expect(sources).toContain('/api/github/:path*');
 
     const regReq = new NextRequest('http://localhost:3000/workspace/new');
     expect(proxy(regReq).status).toBe(200);
@@ -30,15 +29,15 @@ describe('Next.js proxy.ts & .well-known/security.txt route coverage (P0 hardene
       'http://localhost:3000/auth/login?next=%2Fworkspace%3Fview%3Dreports',
     );
 
+    // Settings hold the keys, so they need a session too
+    expect(sources).toContain('/settings/:path*');
+    expect(proxy(new NextRequest('http://localhost:3000/settings')).status).toBe(307);
+
     // Trivially forged non-64-hex cookie must be rejected
     const forgedCookieReq = new NextRequest('http://localhost:3000/onboarding', {
       headers: { cookie: 'caulvyn_session=forged-token' },
     });
     expect(proxy(forgedCookieReq).status).toBe(307);
-
-    // Unauthenticated /api/github/* returns 401 JSON (not 307)
-    const apiReq = new NextRequest('http://localhost:3000/api/github/repos');
-    expect(proxy(apiReq).status).toBe(401);
 
     // Valid 64-hex CSPRNG session token passes through
     const authReq = new NextRequest('http://localhost:3000/workspace', {
@@ -47,22 +46,13 @@ describe('Next.js proxy.ts & .well-known/security.txt route coverage (P0 hardene
     expect(proxy(authReq).status).toBe(200);
   });
 
-  it('covers .well-known/security.txt GET handler (default & configured email, never trusts query param)', async () => {
-    delete process.env.SECURITY_CONTACT_EMAIL;
-    const defaultRes = await getSecurityTxt();
-    expect(defaultRes.status).toBe(200);
-    expect(defaultRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
-    expect(await defaultRes.text()).toContain('Contact: mailto:security@caulvyn.com');
-
-    process.env.SECURITY_CONTACT_EMAIL = 'sec@acme.example';
-    const configuredRes = await getSecurityTxt();
-    expect(await configuredRes.text()).toContain('Contact: mailto:sec@acme.example');
-
-    process.env.SECURITY_CONTACT_EMAIL = 'bad\nPolicy: https://evil.example';
-    const sanitizedRes = await getSecurityTxt();
-    const txt = await sanitizedRes.text();
-    expect(txt).toContain('Contact: mailto:security@caulvyn.com');
-    expect(txt).not.toContain('evil.example');
+  it('serves the one security.txt that the API builds from its own settings (G-17)', async () => {
+    const rules = (await nextConfig.rewrites!()) as Array<{ source: string; destination: string }>;
+    expect(rules.find((r) => r.source === '/.well-known/security.txt')?.destination).toBe('http://127.0.0.1:3001/.well-known/security.txt');
+    process.env.API_URL = 'https://api.example.test/api';
+    const configured = (await nextConfig.rewrites!()) as Array<{ source: string; destination: string }>;
+    expect(configured.map((r) => r.destination)).toEqual(['https://api.example.test/api/:path*', 'https://api.example.test/.well-known/security.txt']);
+    delete process.env.API_URL;
   });
 
   it('NFR-05: sets the SRS production CSP with a fresh nonce on every page response, and forwards it to rendering', () => {
@@ -81,10 +71,6 @@ describe('Next.js proxy.ts & .well-known/security.txt route coverage (P0 hardene
     // Authenticated workspace pages get the CSP too.
     const ws = proxy(new NextRequest('http://localhost:3000/workspace', { headers: { cookie: `caulvyn_session=${'b'.repeat(64)}` } }));
     expect(ws.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
-
-    // API passthrough is not given a page CSP.
-    const api = proxy(new NextRequest('http://localhost:3000/api/github/repos', { headers: { cookie: `caulvyn_session=${'b'.repeat(64)}` } }));
-    expect(api.headers.get('content-security-policy')).toBeNull();
   });
 
   it('NFR-05: production policy matches TC-SEC-02 exactly; development adds only dev tooling sources', () => {
