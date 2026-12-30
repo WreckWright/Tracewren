@@ -40,7 +40,11 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       return response.status(DATABASE_FULL.statusCode).json(DATABASE_FULL);
     }
 
-    this.logger.error(`Prisma database exception [${(exception as any).code || 'INIT'}]: ${exception.message}`);
+    const code = (exception as { code?: string }).code ?? 'INIT';
+    const line = `Prisma database exception [${code}]: ${exception.message}`;
+    // An error alerts a person (ops-alert.ts). A duplicate entry is a normal answer to the visitor.
+    if (code === 'P2002') this.logger.warn(line);
+    else this.logger.error(line);
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       if (exception.code === 'P2002') {

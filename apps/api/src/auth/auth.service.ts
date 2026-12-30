@@ -18,6 +18,7 @@ import { hydrateUserTenantsForAuth } from './auth-tenant-hydration.helper.js';
 import { applyProgramSetup } from '../programs/program-setup.js';
 import { defaultPolicyFor } from './default-policy.js';
 import { recordConsent, requireConsent } from '../account/legal.js';
+import { clearAuthBucket, consumeAuthBucket } from '../account/rate-buckets.js';
 import { consumeRecoveryCode } from '../account/recovery-codes.js';
 import { loadUserTenantGraph } from './user-tenant-graph.helper.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -638,6 +639,8 @@ export class AuthService {
   /**
    * Completes the multi-step onboarding wizard for an organization,
    * setting onboardingCompletedAt and activating the workspace perimeter.
+   * Works once per organization: afterwards the recovery key and program change only through their own
+   * routes, which ask for a fresh authenticator check (FR-1.3c, FR-3.8), and the domain only with a new DNS proof.
    */
   async completeOnboarding(
     userId: string,
@@ -670,6 +673,10 @@ export class AuthService {
         'Only active organization owners or administrators can complete security onboarding.',
       );
     }
+
+    const alreadyCompleted = () =>
+      new ConflictException('Setup is already finished for this workspace.');
+    if (membership.organization?.onboardingCompletedAt) throw alreadyCompleted();
 
     if (Boolean(dto.totpSecret) !== Boolean(dto.totpCode)) {
       throw new BadRequestException('Both TOTP secret and verification code are required for MFA enrollment.');
@@ -710,6 +717,19 @@ export class AuthService {
     }
     const cleanDomain = dto.domain?.toLowerCase().trim();
     const updatedOrg = await this.prisma.withTenantContext(dto.organizationId, async (tx) => {
+      // The conditional update lets only one of two simultaneous requests through.
+      const claimed = await tx.organization.updateMany({
+        where: { id: dto.organizationId, onboardingCompletedAt: null },
+        data: { onboardingCompletedAt: new Date() },
+      });
+      if (claimed.count !== 1) throw alreadyCompleted();
+      if (cleanDomain) {
+        // The DNS proof belongs to the domain it was made for, so another domain starts unproven.
+        await tx.organization.updateMany({
+          where: { id: dto.organizationId, OR: [{ domain: null }, { domain: { not: cleanDomain } }] },
+          data: { domainVerified: false },
+        });
+      }
       if (cleanRecoveryKey) {
         await tx.program.updateMany({
           where: { organizationId: dto.organizationId },
@@ -719,7 +739,7 @@ export class AuthService {
       await applyProgramSetup(tx, dto.organizationId, dto);
       return tx.organization.update({
         where: { id: dto.organizationId },
-        data: { onboardingCompletedAt: new Date(), ...(cleanDomain ? { domain: cleanDomain } : {}) },
+        data: cleanDomain ? { domain: cleanDomain } : {},
       });
     });
 
@@ -910,6 +930,8 @@ export class AuthService {
     if (!user?.mfaEnabled || !user.totpSecretCipher) {
       throw new ForbiddenException('TOTP MFA must be enrolled before step-up verification.');
     }
+    // Counted for the person, not the session or address, and before the code is checked, so parallel guesses count too.
+    await consumeAuthBucket(this.prisma, 'mfa-step-up:user', userId, 5);
     let secret: string;
     try {
       secret = decryptTotpSecret(user.totpSecretCipher);
@@ -925,6 +947,7 @@ export class AuthService {
     if (updated.count !== 1) {
       throw new UnauthorizedException('Authenticator code has already been used. Wait for the next 30-second code.');
     }
+    await clearAuthBucket(this.prisma, 'mfa-step-up:user', userId);
     const verifiedAt = new Date();
     await this.prisma.session.update({ where: { id: sessionId }, data: { mfaVerifiedAt: verifiedAt } });
     return {

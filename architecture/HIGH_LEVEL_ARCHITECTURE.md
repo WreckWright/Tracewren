@@ -49,7 +49,7 @@ Revision 1.2 described the target design. This section records what the codebase
 | Attachments | Cloudflare R2 presigned PUT/GET | Built (`src/attachments/`), with file areas (DEC-048); a real R2 bucket has not been tested |
 | Mail | Resend API | nodemailer over SMTP, sent from the notification outbox; a real mail server has not been tested |
 | Live updates | Not planned | Server-sent events, `GET /api/v1/live`: hints only, never report content (DEC-040) |
-| Scheduled jobs | Hourly HMAC cron worker | `POST /api/cron/lifecycle-evaluate` (HMAC, 3-phase claim-lease), called by `lifecycle-cron.yml` once its secrets are set; overdue reports are closed in the API, not SQL (DEC-028) |
+| Scheduled jobs | Hourly HMAC cron worker | `POST /api/cron/lifecycle-evaluate` (HMAC, 3-phase claim-lease), started every hour by the `lifecycle` schedule in `vercel.json`, with `lifecycle-cron.yml` as the backup (DEC-054); overdue reports are closed in the API, not SQL (DEC-028) |
 | CI / hosting | Vercel + GitHub Actions | `vercel.json` deploys `web` and `api` as two services (DEC-044). GitHub Actions runs the API and web tests; the live database and browser suites are run by hand |
 
 ### 0.2 As-built topology
@@ -90,7 +90,7 @@ PostgreSQL 16, schema bbt_core
 | Triage, conversation, fix and retest (FR-5.1, 5.2, 6) | Built; commits are checked with GitHub by the server (DEC-046, DEC-047) | `src/programs/`, `src/reports/` |
 | Lifecycle FSM and audit ledger (FR-7.1, 8.5) | Built; signed hash chain | `src/audit/` |
 | Notification inbox (FR-5.6), email and Slack (FR-5.3) | Built; real mail server and Slack pending | `src/notifications/`, `src/email/` |
-| Hourly lifecycle scheduler (FR-5.4, FR-7.5) | Built; not yet run against the hosted API | `src/cron/` |
+| Hourly lifecycle scheduler (FR-5.4, FR-7.5) | Built; the GitHub backup runs against the hosted API since 2026-12-27; the Vercel schedule (DEC-054) starts with the next deployment | `src/cron/` |
 | Storage quotas and capacity pause (FR-8.4) | Built, including the answer for a full database disk (DEC-051) | `src/quota/`, `src/database/` |
 | Closure export (FR-7.7, P2) | JSON export built; PDF not built | `GET /api/v1/audit/reports/:id/closure-export` |
 | Markdown sanitizing (FR-8.1), CSP (NFR-05) | Built: allowlist sanitizer, one nonce per request | `apps/web/src/lib/csp.ts`, `markdown-pipeline.ts` |

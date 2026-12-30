@@ -178,7 +178,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to load programs from DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to load programs from DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to load organization programs.');
     }
   }
@@ -252,7 +252,7 @@ export class AppService {
       return { success: true, program: prog };
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to create program in DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to create program in DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to persist program.');
     }
   }
@@ -331,7 +331,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to load defenders from DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to load defenders from DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to load organization defenders.');
     }
   }
@@ -343,7 +343,7 @@ export class AppService {
       return await this.runWithTenant(orgId, (tx) => listReports(tx, orgId, query));
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to load reports from DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to load reports from DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to load organization reports.');
     }
   }
@@ -485,7 +485,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to create report in DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to create report in DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to persist report.');
     }
   }
@@ -529,7 +529,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to load discussions: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to load discussions: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to load discussions.');
     }
   }
@@ -671,7 +671,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to save discussion in DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to save discussion in DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to persist discussion message.');
     }
   }
@@ -746,7 +746,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to assign defender: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to assign defender: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to assign defender.');
     }
   }
@@ -785,7 +785,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to load remediation: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to load remediation: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to load remediation record.');
     }
   }
@@ -809,7 +809,7 @@ export class AppService {
       });
     } catch (err: unknown) {
       if (err instanceof HttpException || isStorageRefusal(err)) throw err;
-      this.logger.warn(`Failed to save remediation in DB: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Failed to save remediation in DB: ${err instanceof Error ? err.message : String(err)}`);
       throw new InternalServerErrorException('Failed to persist remediation.');
     }
   }

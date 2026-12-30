@@ -285,6 +285,7 @@ describe('Phase D — Guest Intake (BYP-003 / UC-01 / FR-1.6) & Onboarding Recov
       },
       program: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       organization: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({
           id: ORG_ID,
           name: 'Acme',

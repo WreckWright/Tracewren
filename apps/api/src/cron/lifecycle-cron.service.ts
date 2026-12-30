@@ -161,7 +161,7 @@ export class LifecycleCronService {
       }, TX_OPTIONS);
       tenants = rows.map((r) => r.id).filter((id) => UUID_REGEX.test(id));
     } catch (err) {
-      this.logger.warn(`Outbox tenant listing failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Outbox tenant listing failed: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
     for (const organizationId of tenants) {
@@ -172,7 +172,7 @@ export class LifecycleCronService {
         summary.notifications_failed += result.failed;
       } catch (err) {
         summary.notifications_failed += 1;
-        this.logger.warn(`Outbox delivery failed for a tenant: ${err instanceof Error ? err.message : String(err)}`);
+        this.logger.error(`Outbox delivery failed for a tenant: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }
@@ -187,7 +187,7 @@ export class LifecycleCronService {
       }, TX_OPTIONS);
     } catch (err) {
       // Non-fatal: paused reports stay paused (the safe direction) and the next run retries.
-      this.logger.warn(`Capacity pause resume failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Capacity pause resume failed: ${err instanceof Error ? err.message : String(err)}`);
       return 0;
     }
   }
@@ -246,8 +246,8 @@ export class LifecycleCronService {
       } catch (err) {
         failures += 1;
         summary.deadline_tenant_failures += 1;
-        this.logger.warn(
-          `Deadline batch for organization ${organizationId} rolled back: ${err instanceof Error ? err.message : 'unknown error'}`,
+        this.logger.error(
+          `Deadline batch rolled back: organization ${organizationId}, ${err instanceof Error ? err.message : 'unknown error'}`,
         );
       }
     }
@@ -263,7 +263,7 @@ export class LifecycleCronService {
         return rows[0]?.result ?? null;
       }, TX_OPTIONS);
     } catch (err) {
-      this.logger.warn(`R2 finalization rolled back: ${err instanceof Error ? err.message : 'unknown error'}`);
+      this.logger.error(`R2 finalization rolled back: ${err instanceof Error ? err.message : 'unknown error'}`);
       return null;
     }
   }
