@@ -18,7 +18,10 @@ First steps for an alert: open the project in Vercel, then **Logs**, and look at
 
 ## 2. One-time setup
 
-**A. Uptime monitor.** At a service outside Vercel, such as UptimeRobot or Better Stack, check `https://tracewren.vercel.app/api/v1/health` every 5 minutes and expect status 200.
+**A. Uptime monitor.** At a service outside Vercel, such as UptimeRobot or Better Stack, make two monitors:
+
+- `https://tracewren.vercel.app/` every 5 minutes, status 200.
+- `https://tracewren.vercel.app/api/v1/health` every 30 minutes, containing `"status":"ok"`. Each check wakes the database. On the free plan of Neon (100 compute hours a month), a check every 5 minutes would keep it awake all the time and use that up: 0.25 units for 730 hours are about 180. On a paid plan, use 5 minutes (NFR-09).
 
 **B. Alerts.** In Vercel, set `OPS_ALERT_EMAIL`, and `OPS_ALERT_SLACK_WEBHOOK` if you use Slack. Without email settings (`EMAIL_HOST`, `EMAIL_USER`, `EMAIL_PASS`) no alert can be mailed.
 

@@ -17,7 +17,7 @@ BugBountyTrack utilizes a strict trunk-based git workflow with dual long-lived b
 > a pull request with resolved conversations, no force push, no deletion, an up-to-date branch, and these checks:
 > `Code Hygiene & AST Linting`, `API Unit & Integration Test Suite`, `Web Lint & Unit Test Suite`, `Prisma Schema & Migration Verification`.
 >
-> **Add after their first green run on GitHub:** `Live PostgreSQL Test Suite`, `Browser End-to-End Test Suite`, `Production Dependency Audit`, `Build and Scan Docker Image`.
+> **Also required in `WreckWright/Tracewren`** since their first green run on 2026-12-30, still to be added in `Taha-Asad/Tracewren`: `Live PostgreSQL Test Suite`, `Browser End-to-End Test Suite`, `Production Dependency Audit`, `Build and Scan Docker Image`.
 >
 > **Not in force, although planned below:** an approving review (one person maintains the project and cannot approve their own pull request), signed commits, linear history, and rules for `develop`.
 
