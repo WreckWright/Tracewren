@@ -211,6 +211,24 @@
     - The live checks fail if a later table gets a link without the organization.
 - **DEC-053 [CONFIRMED] The report labels stay as they are built (deviation from SRS FR-3.4, 2026-12-29)**
     - Confirmed by Taha: no change. The database uses `REMOTE_CODE_EXECUTION`, `PRIVILEGE_ESCALATION`, `DATA_EXFILTRATION`, `CONFIGURATION_INTEGRITY` and `UNSPECIFIED_SECURITY_DEFECT` where the SRS has `INFORMATION_DISCLOSURE`, `CROSS_SITE_SCRIPTING`, `ACCESS_CONTROL_ISSUE`, `CRYPTOGRAPHIC_CONFIGURATION` and `OTHER`. The purpose is the same: a coarse label that gives nothing away. The SRS text is not amended.
+- **DEC-054 [PENDING-AUDIT] Vercel starts the hourly job; GitHub Actions is the backup (deviation from SRS Section 2.6, 2026-12-30)**
+    - GitHub started the scheduled runs mostly 4 to 11 hours apart. The SRS chose GitHub because Vercel Hobby allowed one run a day; Vercel Schedules now allows an hourly run on Hobby, within 15 minutes of the hour.
+    - The schedule `lifecycle` in `vercel.json` calls the private function `apps/web/src/app/jobs/lifecycle/route.ts`. It sends the same HMAC-signed request as before, so the API and its contract did not change. It is in the web app because Vercel builds only one function from a NestJS service.
+    - `lifecycle-cron.yml` stays, at minute 37. Two runs in an hour do no harm: a database lock keeps them apart and the second finds nothing to do.
+- **DEC-055 [PENDING-AUDIT] Production readiness fixes (SRS FR-1.3c, FR-2.5, FR-3.8, 2026-12-30)**
+    - Setup can be completed once. The proof of a domain does not carry over to another domain.
+    - Five wrong step-up codes lock the check for that person, on every session, for the rest of a 15-minute window. A right code clears the count.
+    - CI runs the live PostgreSQL suite, the browser suite and an audit of the production dependencies. An image with a fixable critical or high finding is not pushed.
+    - The container runs as `node`, without npm, and reports unhealthy when either server stops answering.
+- **DEC-056 [PENDING-AUDIT] Alerts, backups and recovery (SRS NFR-09, FR-8.2b, 2026-12-30)**
+    - Every error that the API logs is also mailed to a person, at most once per problem in 15 minutes. The message has the kind of error and its place, never its text, because that can quote a visitor. The website's server reports its errors to the API with the signature of Section 2.6. No outside error service gets data.
+    - The API starts even when the database does not answer, and says 503 until it does. Before, a short database outage stopped it from starting, and no alert could be sent.
+    - Failures that end in a 500, or that the hourly job skips, are now logged as errors instead of warnings.
+    - The free plan of Neon keeps 6 hours of history, which misses the 24-hour target. `db-backup.yml` makes an encrypted copy four times a day, restores it once and stores it in a separate bucket. It is off until the owner has done the setup in `architecture/OPERATIONS_RUNBOOK.md`.
+    - Each run of the live PostgreSQL suite rehearses a recovery and checks every table for rows of another organization, not a fixed list.
+- **DEC-057 [PENDING-AUDIT] Legal drafts for a lawyer (SRS FR-1.7, BYP-007, 2026-12-30)**
+    - Taha asked for drafts that follow international rules, to send to a lawyer. `apps/api/legal/proposed/` has terms, a privacy policy and a data processing agreement. They take the GDPR as the base, because Pakistan has no general data protection act in force, and add the Digital Services Act, the UK, US states and Pakistan.
+    - They are not in effect: DEC-050 requires approval. Open points are in square brackets.
 
 ---
 

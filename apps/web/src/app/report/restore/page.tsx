@@ -9,7 +9,6 @@ import { AuthFrame } from "@/components/auth/AuthFrame";
 import { Note, Pairs } from "@/components/ui/Bits";
 import { BRAND } from "@/lib/brand";
 import { Button } from "@/components/ui/Button";
-import { Icon } from "@/components/ui/Icon";
 import {
   decryptGuestRecoveryPackage,
   GuestRecoveryBundleInner,

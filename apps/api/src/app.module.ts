@@ -25,6 +25,7 @@ import { LiveModule } from './live/live.module.js';
 import { ResearcherModule } from './researcher/researcher.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { ProgramsModule } from './programs/programs.module.js';
+import { OpsController } from './ops/ops.controller.js';
 import { TenantScopeGuard } from './tenant-scope.guard.js';
 
 @Module({
@@ -61,7 +62,7 @@ import { TenantScopeGuard } from './tenant-scope.guard.js';
     InvitationsModule,
     ProgramsModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, OpsController],
   providers: [
     AppService,
     TenantScopeGuard,

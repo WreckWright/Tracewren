@@ -3,11 +3,14 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
+import { OpsLogger } from './ops/ops-alert.js';
+
+const opsLogger = new OpsLogger();
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   // rawBody: the cron HMAC (SRS Section 2.6) is computed over the exact request bytes.
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true, logger: opsLogger });
 
   // Respect single reverse-proxy hop for accurate client IP rate limiting
   app.set?.('trust proxy', 1);
@@ -62,7 +65,8 @@ async function bootstrap() {
 }
 
 // Not awaited: Vercel takes over the server only after this file has finished loading, so waiting here would hang every request.
-bootstrap().catch((err: unknown) => {
+bootstrap().catch(async (err: unknown) => {
   new Logger('Bootstrap').error('API failed to start.', err instanceof Error ? err.stack : String(err));
+  await opsLogger.flush();
   process.exit(1);
 });

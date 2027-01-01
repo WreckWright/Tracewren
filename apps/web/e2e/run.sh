@@ -48,7 +48,7 @@ node e2e/stand-ins.mjs "$STORE_PORT" "$GITHUB_PORT" >"$E2E_WORK/stand-ins.log" 2
 APP="postgresql://bbt_live_app:$APP_PW@127.0.0.1:$DB_PORT/bbt?schema=bbt_core"
 # Shell values win over .env, so no real service is reached.
 (cd "$API" && exec env DATABASE_URL="$APP" DIRECT_DATABASE_URL="$APP" PORT="$API_PORT" NODE_ENV=development APP_URL="$E2E_WEB" FRONTEND_URL="$E2E_WEB" \
-  TOTP_ENCRYPTION_KEY="$(openssl rand -base64 32)" TURNSTILE_SECRET_KEY= SMTP_HOST= LEGAL_DIR="$E2E_WORK/legal" SECURITY_CONTACT_EMAIL=security@example.test \
+  TOTP_ENCRYPTION_KEY="$(openssl rand -base64 32)" TURNSTILE_SECRET_KEY= SMTP_HOST= EMAIL_HOST= EMAIL_USER= EMAIL_PASS= GMAIL_USER= OPS_ALERT_SLACK_WEBHOOK= LEGAL_DIR="$E2E_WORK/legal" SECURITY_CONTACT_EMAIL=security@example.test \
   GITHUB_API_URL="http://127.0.0.1:$GITHUB_PORT" R2_ENDPOINT="$E2E_STORE" R2_BUCKET=e2e R2_ACCESS_KEY_ID=k R2_SECRET_ACCESS_KEY=s \
   node dist/main >"$E2E_WORK/api.log" 2>&1) & PIDS+=($!)
 export API_URL="http://127.0.0.1:$API_PORT/api" NEXT_PUBLIC_TURNSTILE_SITE_KEY=

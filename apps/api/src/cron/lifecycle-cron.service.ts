@@ -29,6 +29,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 interface Phase1Result {
   locked: boolean;
   purged_sessions?: number;
+  purged_user_sessions?: number;
   purged_nonces?: number;
   purged_notifications?: number;
   deadlines?: Array<{ report_id: string; organization_id: string }>;
@@ -43,6 +44,7 @@ export interface LifecycleRunSummary {
   skipped_concurrent_run: boolean;
   batches: number;
   purged_sessions: number;
+  purged_user_sessions: number;
   purged_nonces: number;
   purged_notifications: number;
   deadlines_applied: number;
@@ -80,6 +82,7 @@ export class LifecycleCronService {
       skipped_concurrent_run: false,
       batches: 0,
       purged_sessions: 0,
+      purged_user_sessions: 0,
       purged_nonces: 0,
       purged_notifications: 0,
       deadlines_applied: 0,
@@ -113,6 +116,7 @@ export class LifecycleCronService {
       }
       summary.batches += 1;
       summary.purged_sessions += phase1.purged_sessions ?? 0;
+      summary.purged_user_sessions += phase1.purged_user_sessions ?? 0;
       summary.purged_nonces += phase1.purged_nonces ?? 0;
       summary.purged_notifications += phase1.purged_notifications ?? 0;
 
@@ -161,7 +165,7 @@ export class LifecycleCronService {
       }, TX_OPTIONS);
       tenants = rows.map((r) => r.id).filter((id) => UUID_REGEX.test(id));
     } catch (err) {
-      this.logger.warn(`Outbox tenant listing failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Outbox tenant listing failed: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
     for (const organizationId of tenants) {
@@ -172,7 +176,7 @@ export class LifecycleCronService {
         summary.notifications_failed += result.failed;
       } catch (err) {
         summary.notifications_failed += 1;
-        this.logger.warn(`Outbox delivery failed for a tenant: ${err instanceof Error ? err.message : String(err)}`);
+        this.logger.error(`Outbox delivery failed for a tenant: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }
@@ -187,7 +191,7 @@ export class LifecycleCronService {
       }, TX_OPTIONS);
     } catch (err) {
       // Non-fatal: paused reports stay paused (the safe direction) and the next run retries.
-      this.logger.warn(`Capacity pause resume failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.error(`Capacity pause resume failed: ${err instanceof Error ? err.message : String(err)}`);
       return 0;
     }
   }
@@ -207,10 +211,31 @@ export class LifecycleCronService {
           ${now}::timestamptz, make_interval(hours => ${DELETED_NOTIFICATION_HOURS}::int), ${PURGE_LIMIT}::int
         ) AS result`;
       const purge = inbox?.[0]?.result;
+      // Bounded cleanup of expired user sign-in sessions (bbt_core.sessions).
+      const expiredUserSessions = await tx.$queryRaw<Array<{ deleted: number; has_more: boolean }>>`
+        WITH doomed AS (
+          SELECT id FROM bbt_core.sessions
+          WHERE expires_at < ${now}::timestamptz
+          ORDER BY expires_at ASC
+          LIMIT ${PURGE_LIMIT + 1}::int
+          FOR UPDATE SKIP LOCKED
+        ),
+        removed AS (
+          DELETE FROM bbt_core.sessions
+          WHERE id IN (SELECT id FROM doomed LIMIT ${PURGE_LIMIT}::int)
+          RETURNING 1
+        )
+        SELECT (SELECT COUNT(*)::int FROM removed) AS deleted,
+               ((SELECT COUNT(*) FROM doomed) > ${PURGE_LIMIT}::int) AS has_more`;
+      const userSessionPurge = expiredUserSessions?.[0];
       return {
         ...result,
+        purged_user_sessions: userSessionPurge?.deleted ?? 0,
         purged_notifications: purge?.purged ?? 0,
-        has_more_purge_backlog: result.has_more_purge_backlog === true || purge?.has_more === true,
+        has_more_purge_backlog:
+          result.has_more_purge_backlog === true ||
+          purge?.has_more === true ||
+          userSessionPurge?.has_more === true,
       };
     }, TX_OPTIONS);
   }
@@ -246,8 +271,8 @@ export class LifecycleCronService {
       } catch (err) {
         failures += 1;
         summary.deadline_tenant_failures += 1;
-        this.logger.warn(
-          `Deadline batch for organization ${organizationId} rolled back: ${err instanceof Error ? err.message : 'unknown error'}`,
+        this.logger.error(
+          `Deadline batch rolled back: organization ${organizationId}, ${err instanceof Error ? err.message : 'unknown error'}`,
         );
       }
     }
@@ -263,7 +288,7 @@ export class LifecycleCronService {
         return rows[0]?.result ?? null;
       }, TX_OPTIONS);
     } catch (err) {
-      this.logger.warn(`R2 finalization rolled back: ${err instanceof Error ? err.message : 'unknown error'}`);
+      this.logger.error(`R2 finalization rolled back: ${err instanceof Error ? err.message : 'unknown error'}`);
       return null;
     }
   }

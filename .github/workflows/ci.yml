@@ -10,6 +10,9 @@ on:
       - main
       - develop
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -85,6 +88,70 @@ jobs:
 
       - name: Run Web Tests (Vitest)
         run: npm --prefix apps/web run test
+
+  test-database:
+    name: Live PostgreSQL Test Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22.x Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Workspace Dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        working-directory: apps/api
+        run: npx prisma generate
+
+      - name: Run Migrations, RLS Checks & Live Suites (disposable container)
+        working-directory: apps/api
+        run: bash test/live-pg/run-live-pg.sh
+
+  test-browser:
+    name: Browser End-to-End Test Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22.x Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Workspace Dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        working-directory: apps/api
+        run: npx prisma generate
+
+      - name: Run the Whole Product in a Browser (disposable database)
+        run: npm --prefix apps/web run test:browser
+
+  dependency-audit:
+    name: Production Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22.x Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fail on High or Critical Advisories
+        run: npm audit --omit=dev --audit-level=high
 
   database-schema-validation:
     name: Prisma Schema & Migration Verification

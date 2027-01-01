@@ -385,7 +385,7 @@ export class KeysService {
     reportId: string,
     organizationId: string,
     userId: string,
-    membershipRole?: MembershipRole | string,
+    membershipRole?: string,
   ) {
     return this.runWithTenant(organizationId, async (tx) => {
       const report = await tx.report.findFirst({

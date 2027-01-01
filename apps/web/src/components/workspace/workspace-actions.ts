@@ -63,7 +63,8 @@ export async function createProgramApi(params: {
   totpCode: string;
 }): Promise<ProgramItem> {
   await verifyStepUp(params.totpCode);
-  const { totpCode: _code, ...body } = params;
+  const body = { ...params };
+  delete (body as { totpCode?: string }).totpCode;
   const result = await orgRequest<{ program?: Record<string, unknown> }>(
     params.organizationId,
     "/api/v1/programs",
@@ -103,7 +104,8 @@ export async function sendMemberInviteApi(params: {
   totpCode: string;
 }): Promise<MemberInviteResponse> {
   await verifyStepUp(params.totpCode);
-  const { totpCode: _code, ...body } = params;
+  const body = { ...params };
+  delete (body as { totpCode?: string }).totpCode;
   return orgRequest<MemberInviteResponse>(
     params.organizationId,
     "/api/v1/invitations/send",

@@ -10,5 +10,5 @@ export function deadlinesFor(reports: ReportItem[], now: Date = new Date()): Dea
       return clock ? [{ reportId: r.id, late: clock.overdue, title: `${r.id} ${clock.overdue ? "missed a deadline" : "is due soon"}`, text: clock.text, left: clock.remainingMs }] : [];
     })
     .sort((a, b) => a.left - b.left)
-    .map(({ left: _left, ...line }) => line);
+    .map(({ reportId, late, title, text }) => ({ reportId, late, title, text }));
 }

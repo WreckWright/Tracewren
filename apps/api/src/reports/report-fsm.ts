@@ -56,7 +56,7 @@ export interface TransitionValidationContext {
   fromState: ReportState;
   toState: ReportState;
   actorUserId: string;
-  actorRole?: MembershipRole | string;
+  actorRole?: string;
   reportHunterId?: string | null;
   mfaVerifiedAt?: Date | string | null;
   retestTimeoutDue?: Date | null;

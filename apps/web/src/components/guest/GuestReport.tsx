@@ -88,7 +88,6 @@ function ReplaceLink({ g }: { g: Guest }) {
 
 function Guest() {
   const g = useGuestReport();
-  const key = useKeySession();
   const { report } = g;
 
   if (!g.ready || (g.loading && !report)) return <Loading>Opening your report</Loading>;

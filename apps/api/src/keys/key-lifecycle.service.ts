@@ -52,7 +52,7 @@ export class KeyLifecycleService {
     programId: string,
     defenderId: string,
     actorUserId: string,
-    actorRole?: MembershipRole | string,
+    actorRole?: string,
   ) {
     if (actorRole !== MembershipRole.ORG_OWNER && actorRole !== MembershipRole.ORG_ADMIN) {
       throw new ForbiddenException('Only ORG_OWNER or ORG_ADMIN may offboard a program defender.');
@@ -71,82 +71,93 @@ export class KeyLifecycleService {
         throw new NotFoundException(`Active defender '${defenderId}' not found in program '${programId}'.`);
       }
 
-      await tx.programDefender.update({
-        where: { id: defender.id },
-        data: { isActive: false },
-      });
-
-      const updatedProgram = await tx.program.update({
-        where: { id: programId },
-        data: { recipientSetVersion: { increment: 1 } },
-        select: { id: true, recipientSetVersion: true } satisfies Prisma.ProgramSelect,
-      });
-      // Counted after the update above, which holds the program row: two removals at once cannot both pass.
-      // Without a defender, new reports would be sealed to the offline recovery key alone.
-      if ((await tx.programDefender.count({ where: { programId, organizationId, isActive: true } })) === 0) {
-        throw new ConflictException('This is the only person who can read the reports of this program. Add somebody else first.');
-      }
-
-      const affectedReports = await tx.report.findMany({
-        where: { programId, organizationId },
-        select: {
-          id: true,
-          stateVersion: true,
-          messages: { select: { id: true } },
-          attachments: { select: { id: true } },
-          cvssHistory: { select: { id: true } },
-          remediations: { select: { id: true } },
-        },
-      });
-      const affectedReportIds = affectedReports.map((r) => r.id);
-      const rewrapManifest = affectedReports.map((r) => ({
-        reportId: r.id,
-        stateVersion: r.stateVersion,
-        targetRecipientSetVersion: updatedProgram.recipientSetVersion,
-        inventory: {
-          messageIds: (r.messages ?? []).map((m) => m.id),
-          attachmentIds: (r.attachments ?? []).map((a) => a.id),
-          cvssHistoryIds: (r.cvssHistory ?? []).map((c) => c.id),
-          remediationIds: (r.remediations ?? []).map((rem) => rem.id),
-        },
-      }));
-
-      let removedRecipients = 0;
-      if (affectedReportIds.length > 0) {
-        const deleted = await tx.reportRecipient.deleteMany({
-          where: {
-            reportId: { in: affectedReportIds },
-            userId: defender.userId,
-          },
-        });
-        removedRecipients = deleted.count;
-      }
-
-      await this.auditService.appendEvent(
-        {
-          organizationId,
-          organizationSlug: organizationId,
-          actorType: ActorType.DEFENDER,
-          actorUserId,
-          action: 'DEFENDER_OFFBOARDED',
-          targetEntityType: 'PROGRAM_DEFENDER',
-          targetEntityId: defender.id,
-        },
-        tx as unknown as Prisma.TransactionClient,
-      );
-
-      return {
-        success: true,
-        programId,
-        defenderId: defender.id,
-        offboardedUserId: defender.userId,
-        recipientSetVersion: updatedProgram.recipientSetVersion,
-        removedRecipients,
-        affectedReportIds,
-        rewrapRequired: affectedReportIds.length > 0,
-        rewrapManifest,
-      };
+      return this.removeDefender(tx, { organizationId, programId, defender, actorUserId });
     });
+  }
+
+  /**
+   * Takes one person out of a program inside the caller's tenant transaction. Used when an administrator removes
+   * somebody and when a person deletes their own account, so both keep the same rules.
+   */
+  async removeDefender(
+    tx: PrismaService,
+    { organizationId, programId, defender, actorUserId }: { organizationId: string; programId: string; defender: { id: string; userId: string }; actorUserId: string },
+  ) {
+    await tx.programDefender.update({
+      where: { id: defender.id },
+      data: { isActive: false },
+    });
+
+    const updatedProgram = await tx.program.update({
+      where: { id: programId },
+      data: { recipientSetVersion: { increment: 1 } },
+      select: { id: true, recipientSetVersion: true } satisfies Prisma.ProgramSelect,
+    });
+    // Counted after the update above, which holds the program row: two removals at once cannot both pass.
+    // Without a defender, new reports would be sealed to the offline recovery key alone.
+    if ((await tx.programDefender.count({ where: { programId, organizationId, isActive: true } })) === 0) {
+      throw new ConflictException('This is the only person who can read the reports of this program. Add somebody else first.');
+    }
+
+    const affectedReports = await tx.report.findMany({
+      where: { programId, organizationId },
+      select: {
+        id: true,
+        stateVersion: true,
+        messages: { select: { id: true } },
+        attachments: { select: { id: true } },
+        cvssHistory: { select: { id: true } },
+        remediations: { select: { id: true } },
+      },
+    });
+    const affectedReportIds = affectedReports.map((r) => r.id);
+    const rewrapManifest = affectedReports.map((r) => ({
+      reportId: r.id,
+      stateVersion: r.stateVersion,
+      targetRecipientSetVersion: updatedProgram.recipientSetVersion,
+      inventory: {
+        messageIds: (r.messages ?? []).map((m) => m.id),
+        attachmentIds: (r.attachments ?? []).map((a) => a.id),
+        cvssHistoryIds: (r.cvssHistory ?? []).map((c) => c.id),
+        remediationIds: (r.remediations ?? []).map((rem) => rem.id),
+      },
+    }));
+
+    let removedRecipients = 0;
+    if (affectedReportIds.length > 0) {
+      const deleted = await tx.reportRecipient.deleteMany({
+        where: {
+          reportId: { in: affectedReportIds },
+          userId: defender.userId,
+        },
+      });
+      removedRecipients = deleted.count;
+    }
+
+    await this.auditService.appendEvent(
+      {
+        organizationId,
+        organizationSlug: organizationId,
+        actorType: ActorType.DEFENDER,
+        actorUserId,
+        action: 'DEFENDER_OFFBOARDED',
+        targetEntityType: 'PROGRAM_DEFENDER',
+        targetEntityId: defender.id,
+      },
+      tx as unknown as Prisma.TransactionClient,
+    );
+
+    return {
+      success: true,
+      programId,
+      defenderId: defender.id,
+      offboardedUserId: defender.userId,
+      recipientSetVersion: updatedProgram.recipientSetVersion,
+      removedRecipients,
+      affectedReportIds,
+      rewrapRequired: affectedReportIds.length > 0,
+      rewrapManifest,
+    };
   }
 
   /**
@@ -157,7 +168,7 @@ export class KeyLifecycleService {
     organizationId: string,
     programId: string,
     actorUserId: string,
-    actorRole: MembershipRole | string | undefined,
+    actorRole: string | undefined,
     dto: RotateRecoveryKeyDto,
   ) {
     if (actorRole !== MembershipRole.ORG_OWNER) {
@@ -224,7 +235,7 @@ export class KeyLifecycleService {
     organizationId: string,
     reportId: string,
     actorUserId: string,
-    actorRole: MembershipRole | string | undefined,
+    actorRole: string | undefined,
     dto: RewrapReportDto,
   ) {
     if (

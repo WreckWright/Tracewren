@@ -15,7 +15,7 @@ describe('report routes', () => {
   });
 
   it('reports are read only through v1', () => {
-    expect(handlers(ReportsController).map((h) => Reflect.getMetadata(PATH_METADATA, h)).sort()).toEqual([':id/cvss', ':id/state', 'submission-sessions', 'submit']);
+    expect(handlers(ReportsController).map((h) => Reflect.getMetadata(PATH_METADATA, h) as string).sort((a, b) => a.localeCompare(b))).toEqual([':id/cvss', ':id/state', 'submission-sessions', 'submit']);
   });
 
   it('FR-4.4: v1 scores a report with the caller\'s organization and role', async () => {

@@ -43,7 +43,9 @@ export function useHunterReport(reportId: string) {
     setError(null);
     setNotice(null);
     try {
-      const { payloadSha256: _computedByServer, ...body } = await prepareAction(report, keyring, input);
+      const prepared = await prepareAction(report, keyring, input);
+      const body = { ...prepared };
+      delete (body as { payloadSha256?: string }).payloadSha256;
       const res = await post("actions", { action, stateVersion: report.stateVersion, remediationRecordId: input.remediationRecordId, ...body });
       if (!res.ok) throw new Error(await readApiError(res, "It was not accepted"));
       setNotice(DONE_WORDS[action]);

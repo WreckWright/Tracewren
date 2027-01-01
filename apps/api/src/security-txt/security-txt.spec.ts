@@ -229,7 +229,7 @@ function makeService(opts: {
           securityTxtSignerFingerprint: null,
           securityTxtSignedAt: null,
           securityTxtExpiresAt: null,
-          ...(opts.program ?? {}),
+          ...opts.program,
         };
   const tx = {
     program: {

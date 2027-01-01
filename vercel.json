@@ -5,6 +5,12 @@
     "web": {
       "root": "apps/web",
       "framework": "nextjs",
+      "functions": {
+        "src/app/jobs/lifecycle/route.ts": {
+          "maxDuration": 120,
+          "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+        }
+      },
       "bindings": [
         { "type": "service", "service": "api", "format": "url", "env": "API_URL" }
       ]
@@ -18,6 +24,9 @@
         "src/main.ts": { "maxDuration": 300 }
       }
     }
+  },
+  "schedules": {
+    "lifecycle": { "schedule": "0 * * * *", "service": "web", "function": "jobs/lifecycle" }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": { "service": "api" } },

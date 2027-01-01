@@ -114,7 +114,7 @@ export class AttachmentsService {
     organizationId: string,
     reportId: string,
     actorUserId: string | null,
-    actorRole: MembershipRole | string | undefined,
+    actorRole: string | undefined,
     dto: TeamReserveAttachmentDto,
     researcher?: ResearcherActor,
   ) {
@@ -204,7 +204,7 @@ export class AttachmentsService {
     organizationId: string,
     reportId: string,
     actorUserId: string | null,
-    actorRole: MembershipRole | string | undefined,
+    actorRole: string | undefined,
     dto: CommitAttachmentDto,
     researcher?: ResearcherActor,
   ) {
@@ -336,7 +336,7 @@ export class AttachmentsService {
     organizationId: string,
     reportId: string,
     actorUserId: string | null,
-    actorRole: MembershipRole | string | undefined,
+    actorRole: string | undefined,
     researcher?: ResearcherActor,
   ) {
     return this.runWithTenant(organizationId, async (tx) => {

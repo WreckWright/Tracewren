@@ -1,0 +1,69 @@
+# Encrypted backup of the database and the report files (NFR-09: lose at most 24 hours). Setup and recovery: architecture/OPERATIONS_RUNBOOK.md.
+# Runs four times a day because GitHub can start scheduled runs hours late. Every backup is restored once before it is stored.
+# This log is public: output of the database tools goes to a file, never to the log.
+#
+# Off until the variable R2_BACKUP_BUCKET is set. From then on, anything missing makes the run fail, and GitHub mails the owner.
+#   secrets    BACKUP_DATABASE_URL, R2_BACKUP_ACCESS_KEY_ID, R2_BACKUP_SECRET_ACCESS_KEY
+#   variables  R2_BACKUP_BUCKET, R2_FILES_BUCKET, R2_ACCOUNT_ID, BACKUP_PUBLIC_KEY
+name: db-backup
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: vars.R2_BACKUP_BUCKET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AWS_DEFAULT_REGION: auto
+      AWS_ENDPOINT_URL: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      # R2 does not support the newer default checksums of the AWS tool.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+      FILES_BUCKET: ${{ vars.R2_FILES_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Back up and encrypt the database
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PUBLIC_KEY: ${{ vars.BACKUP_PUBLIC_KEY }}
+          BACKUP_PLAIN_COPY: ${{ runner.temp }}/plain.dump
+        run: |
+          tools/backup/backup.sh "$RUNNER_TEMP/db.dump.gpg" > "$RUNNER_TEMP/backup.log" 2>&1 || {
+            echo "::error::The backup failed. $(grep -oE 'permission denied for [a-z]+ [a-z_]+|password authentication failed|row-level security|parameter null or not set' "$RUNNER_TEMP/backup.log" | sort -u | head -3 | tr '\n' ' ')"
+            exit 1
+          }
+
+      - name: Restore it once on this machine
+        run: |
+          docker run -d --name restore-test -e POSTGRES_PASSWORD=local -p 127.0.0.1:5432:5432 postgres:16-alpine > /dev/null
+          for _ in $(seq 1 60); do docker exec restore-test pg_isready -h 127.0.0.1 -U postgres > /dev/null 2>&1 && break; sleep 1; done
+          RESTORE_DATABASE_URL=postgresql://postgres:local@127.0.0.1:5432/postgres \
+            tools/backup/restore.sh < "$RUNNER_TEMP/plain.dump" > "$RUNNER_TEMP/restore.log" 2>&1 || { echo "::error::The backup could not be restored, so it was not stored."; exit 1; }
+
+      - name: Remove the readable copy
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/plain.dump"
+          docker rm -f restore-test > /dev/null 2>&1 || true
+
+      - name: Store the backup and copy new report files
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+        run: |
+          aws s3 cp "$RUNNER_TEMP/db.dump.gpg" "s3://$BUCKET/db/$(date -u +%Y-%m-%dT%H%MZ).dump.gpg" --only-show-errors
+          # The files are already encrypted in the browser. They are copied inside R2, and nothing is deleted here.
+          aws s3 sync "s3://$FILES_BUCKET" "s3://$BUCKET/files" --copy-props none --only-show-errors

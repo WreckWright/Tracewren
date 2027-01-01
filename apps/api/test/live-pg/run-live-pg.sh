@@ -73,7 +73,7 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "lifecycle scheduler suite (FR-5.4 cron entrypoints + LifecycleCronService as bbt_live_app)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/lifecycle-cron.e2e-spec.ts
-  step "domain verification suite (FR-2.5 / BYP-004: real DNS for the published challenge, AuthService as bbt_live_app)"
+  step "domain verification suite (FR-2.5 / BYP-004: a real DNS query to a local server, AuthService as bbt_live_app)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/domain-verification.e2e-spec.ts
   step "core loop suite (triage -> fix -> failed retest -> second fix -> VERIFIED_INTERNAL over HTTP as bbt_live_app)"
@@ -94,7 +94,13 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "researcher gap suite (private programs, own-report actions, researcher and guest files, retest, public credit)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/gap-researcher.e2e-spec.ts
+  step "account data suite (new terms, export, account deletion with the real audit log and offboarding rules)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/account-data.e2e-spec.ts
 fi
+
+step "recovery rehearsal: encrypted backup, restore on a second server, same rows, tenants still separated"
+SOURCE_URL="$SUPER_URL" REHEARSE_PORT="$((PORT + 55))" bash ../../tools/backup/rehearse.sh
 
 step "Audit #151 F1: verify non-superuser Neon future SECURITY DEFINER grant -> transfer -> revoke pattern"
 NEON_PW="$(openssl rand -hex 16)"

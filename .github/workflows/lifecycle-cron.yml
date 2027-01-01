@@ -1,4 +1,6 @@
-# Hourly lifecycle scheduler trigger (SRS FR-5.4 / Section 2.6; DEC-028).
+# Backup trigger of the hourly lifecycle job (SRS FR-5.4 / Section 2.6; DEC-028, DEC-054).
+# The main trigger is the "lifecycle" schedule in vercel.json. GitHub often starts scheduled runs hours late;
+# a second run in the same hour finds nothing to do, and two at once are kept apart by a database lock.
 # Signs POST /api/cron/lifecycle-evaluate with X-Cron-Timestamp + X-Cron-Signature
 # (HMAC-SHA256 over "<timestamp>.<raw body>") and, while the API reports has_more_backlog,
 # chains up to 10 follow-up runs through workflow_dispatch.
@@ -10,7 +12,7 @@ name: lifecycle-cron
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: '37 * * * *' # not on the hour, when GitHub is busiest
   workflow_dispatch:
     inputs:
       chain:

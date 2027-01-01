@@ -2,7 +2,6 @@ import { addSessionGraphContexts } from '../../../test/setup/session-graph-mock.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { createHash } from 'node:crypto';
 import { SessionAuthGuard } from './session-auth.guard.js';
 
 describe('SessionAuthGuard', () => {

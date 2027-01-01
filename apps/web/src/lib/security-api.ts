@@ -2,6 +2,16 @@ import { readApiError, verifyStepUp } from "./api-client";
 
 export interface RecoveryCodeStatus { total: number; remaining: number }
 export interface SignedInDevice { id: string; userAgent: string | null; ipAddress: string | null; createdAt: string; expiresAt: string; current: boolean }
+export interface PendingConsentStatus { required: boolean; pending: { terms: string | null; privacy: string | null } }
+export interface AccountExportPayload {
+  schema: string;
+  exportedAt: string;
+  account: { id: string; email: string; fullName: string | null; mfaEnabled: boolean; createdAt: string; updatedAt: string };
+  consents: Array<{ document: string; version: string; textSha256: string; acceptedAt: string }>;
+  keys: Array<{ fingerprint: string; keyType: string; publicKeyArmor: string; isActive: boolean; createdAt: string; revokedAt: string | null }>;
+  sessions: Array<{ id: string; userAgent: string | null; ipAddress: string | null; createdAt: string; expiresAt: string }>;
+  memberships: Array<{ organizationId: string; role: string; status: string; createdAt: string }>;
+}
 
 async function call<T>(method: string, path: string, fallback: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/auth/${path}`, { method, credentials: "include", ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
@@ -26,6 +36,13 @@ export const replaceAuthenticator = async (p: { password: string; recoveryCode: 
 export const listDevices = () => call<SignedInDevice[]>("GET", "sessions", "Your devices could not be listed");
 export const endDevice = (id: string) => call<unknown>("DELETE", `sessions/${encodeURIComponent(id)}`, "That device was not signed out");
 export const endOtherDevices = () => call<{ ended: number }>("DELETE", "sessions/others", "The other devices were not signed out");
+
+export const getConsentStatus = () => call<PendingConsentStatus>("GET", "consent", "Your legal consent status could not be checked");
+export const acceptCurrentConsent = (body: { acceptedTermsVersion?: string; acceptedPrivacyVersion?: string }) =>
+  call<{ accepted: Array<{ document: string; version: string }> }>("POST", "consent", "Your acceptance could not be recorded", body);
+export const exportAccountData = () => call<AccountExportPayload>("GET", "account/export", "Your account data could not be exported");
+export const deleteAccount = (body: { password: string; totpCode?: string; confirmation: "DELETE" }) =>
+  call<{ deleted: true; mode: "hard_deleted" | "anonymized" }>("POST", "account/delete", "Your account could not be deleted", body);
 
 const BROWSERS: Array<[RegExp, string]> = [[/Edg\//, "Edge"], [/OPR\//, "Opera"], [/Firefox\//, "Firefox"], [/Chrome\//, "Chrome"], [/Safari\//, "Safari"]];
 const SYSTEMS: Array<[RegExp, string]> = [[/iPhone|iPad/, "iPhone or iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/Mac OS X/, "Mac"], [/Linux|X11/, "Linux"]];

@@ -14,4 +14,8 @@ The drafts are in `apps/web/src/content/legal-drafts.ts` and were written with t
 Do not copy a draft here before the owner of the service or their lawyer has approved it: a file in this folder is in
 effect, and every new user must accept it.
 
+`proposed/` holds drafts for a lawyer: terms, privacy policy and data processing agreement. The server does not read them. They
+still have open points in [SQUARE BRACKETS]. When a lawyer has approved them and no bracket is left, set the version in the first
+line to that date and move `terms.md` and `privacy.md` here. The data processing agreement has no page yet.
+
 Set `LEGAL_DIR` to read the files from another folder.

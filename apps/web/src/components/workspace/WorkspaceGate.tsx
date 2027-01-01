@@ -6,6 +6,7 @@ import { SitePage } from "@/components/site/SitePage";
 import { StatePanel } from "@/components/ui/Bits";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import type { WorkspaceView } from "@/app/workspace/workspace-helpers";
+import { ConsentGate } from "./ConsentGate";
 import { KeySessionProvider } from "./key-session";
 import { CreateWorkspaceModal } from "./modals/CreateWorkspaceModal";
 import { WorkspaceShell } from "./shell/WorkspaceShell";
@@ -41,21 +42,25 @@ export function WorkspaceGate({ here, report, onGo, alone, children }: Workspace
     return <SitePage footer={false}><StatePanel as="h1" art={<Figure name="offline" width={260} />} title="Your workspace could not be opened." actions={<Button onClick={retry}>Try again</Button>}>{session.message}</StatePanel></SitePage>;
   }
   if (session.status === "loading") return <SitePage footer={false}><Loading>Opening your workspace</Loading></SitePage>;
-  if (!org && alone) return <SitePage>{alone(session.user, onMfa)}</SitePage>;
+  if (!org && alone) return <ConsentGate exempt={inSettings} userId={session.user.id} onSignOut={() => void signOut()}><SitePage>{alone(session.user, onMfa)}</SitePage></ConsentGate>;
   if (!org) {
     return (
-      <SitePage footer={false}>
-        <StatePanel as="h1" art={<Figure name="access" width={260} />} title="You are not in a workspace yet." actions={<><Button onClick={() => setCreating(true)}>Start a program</Button><ButtonLink kind="quiet" href="/hunter/reports">See reports I sent</ButtonLink></>}>Ask a workspace owner to add you, or start your own.</StatePanel>
-        <CreateWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
-      </SitePage>
+      <ConsentGate exempt={inSettings} userId={session.user.id} onSignOut={() => void signOut()}>
+        <SitePage footer={false}>
+          <StatePanel as="h1" art={<Figure name="access" width={260} />} title="You are not in a workspace yet." actions={<><Button onClick={() => setCreating(true)}>Start a program</Button><ButtonLink kind="quiet" href="/hunter/reports">See reports I sent</ButtonLink></>}>Ask a workspace owner to add you, or start your own.</StatePanel>
+          <CreateWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
+        </SitePage>
+      </ConsentGate>
     );
   }
   return (
-    <KeySessionProvider>
-      <WorkspaceShell here={here} report={report} user={session.user} memberships={session.memberships} org={org} data={data} onSwitch={(id) => { switchOrg(id); onGo(here === "settings" ? "/settings" : "/workspace"); }} onNewWorkspace={() => setCreating(true)} onSignOut={() => void signOut()} onGo={onGo}>
-        {children({ org, user: session.user, data, onMfa })}
-      </WorkspaceShell>
-      <CreateWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
-    </KeySessionProvider>
+    <ConsentGate exempt={inSettings} userId={session.user.id} onSignOut={() => void signOut()}>
+      <KeySessionProvider>
+        <WorkspaceShell here={here} report={report} user={session.user} memberships={session.memberships} org={org} data={data} onSwitch={(id) => { switchOrg(id); onGo(here === "settings" ? "/settings" : "/workspace"); }} onNewWorkspace={() => setCreating(true)} onSignOut={() => void signOut()} onGo={onGo}>
+          {children({ org, user: session.user, data, onMfa })}
+        </WorkspaceShell>
+        <CreateWorkspaceModal opened={creating} onClose={() => setCreating(false)} />
+      </KeySessionProvider>
+    </ConsentGate>
   );
 }
