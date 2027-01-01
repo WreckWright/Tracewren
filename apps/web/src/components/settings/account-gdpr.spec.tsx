@@ -56,13 +56,13 @@ describe("ConsentGate and AccountDataSettings", () => {
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock");
     const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     const fetchSpy = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({ schema: "tracewren-account-export-v1", account: { email: "a@b.test" } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ schema: "wreckwren-account-export-v1", account: { email: "a@b.test" } }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ deleted: true, mode: "hard_deleted" }), { status: 200 }));
 
     renderWithMantine(<AccountDataSettings email="a@b.test" mfaEnabled={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Download JSON export" }));
-    expect(await screen.findByText(/tracewren-account-export\.json/)).toBeInTheDocument();
+    expect(await screen.findByText(/wreckwren-account-export\.json/)).toBeInTheDocument();
     expect(createUrl).toHaveBeenCalled();
     expect(revokeUrl).toHaveBeenCalled();
 

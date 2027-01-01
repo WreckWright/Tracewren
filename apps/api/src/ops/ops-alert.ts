@@ -78,7 +78,7 @@ export class OpsLogger extends ConsoleLogger {
     this.lastSent.set(key, now);
     if (!(await this.firstAnywhere(key))) return;
     const lines = [`Where: ${context}`, `What: ${what}`, `When: ${new Date(now).toISOString()}`, ...where, '', 'Details are in the server log. The same problem is not reported again for 15 minutes.', 'What to do: architecture/OPERATIONS_RUNBOOK.md'];
-    await send(target, `[Tracewren] ${what}`, lines.join('\n'));
+    await send(target, `[Wreckwren] ${what}`, lines.join('\n'));
   }
 
   /** On Vercel many copies run at once. Their shared cache is asked, not the database: that may be what is broken. */

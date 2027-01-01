@@ -229,6 +229,10 @@
 - **DEC-057 [PENDING-AUDIT] Legal drafts for a lawyer (SRS FR-1.7, BYP-007, 2026-12-30)**
     - Taha asked for drafts that follow international rules, to send to a lawyer. `apps/api/legal/proposed/` has terms, a privacy policy and a data processing agreement. They take the GDPR as the base, because Pakistan has no general data protection act in force, and add the Digital Services Act, the UK, US states and Pakistan.
     - They are not in effect: DEC-050 requires approval. Open points are in square brackets.
+- **DEC-058 [CONFIRMED-PENDING-AUDIT] The product is named Wreckwren (2027-01-01)**
+    - Decided by Taha: the domain of the earlier name Tracewren (DEC-043) belongs to somebody else. The new name joins Wreckwright, the studio, and Tracewren. `wreckwren.com`, `.dev` and `.app` were not registered on that day. No trademark search was made.
+    - Changed: the website, emails, Slack messages, the default program rules, the legal drafts and the current documents. Emails and Slack still said BugBountyTracker.
+    - Unchanged: the address `tracewren.vercel.app` until the new domain works, the repository names, the design and the wren logo, earlier decisions, and technical names (cookies, storage keys, key-file names, OpenPGP user IDs, the keyring header, GitHub User-Agent).
 
 ---
 

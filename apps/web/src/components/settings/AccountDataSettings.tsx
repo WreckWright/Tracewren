@@ -30,7 +30,7 @@ export function AccountDataSettings({ email, mfaEnabled }: { email: string; mfaE
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "tracewren-account-export.json";
+      a.download = "wreckwren-account-export.json";
       a.click();
       URL.revokeObjectURL(url);
       setExportDone(true);
@@ -73,7 +73,7 @@ export function AccountDataSettings({ email, mfaEnabled }: { email: string; mfaE
             {exporting ? "Preparing export..." : "Download JSON export"}
           </Button>
         </div>
-        {exportDone && <Note kind="ok" title="Export downloaded">Your export (tracewren-account-export.json) has been saved to your device.</Note>}
+        {exportDone && <Note kind="ok" title="Export downloaded">Your export (wreckwren-account-export.json) has been saved to your device.</Note>}
         {exportError && <Note kind="bad" title="Export failed">{exportError}</Note>}
       </Stack>
 

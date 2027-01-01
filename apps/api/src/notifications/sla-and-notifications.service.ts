@@ -213,7 +213,7 @@ export class SlaAndNotificationsService {
             {
               from: process.env.EMAIL_FROM || 'noreply@bugbountytracker.local',
               to: item.recipientEmail,
-              subject: `[BugBountyTracker] ${item.eventType}`,
+              subject: `[Wreckwren] ${item.eventType}`,
               text: item.payloadJson,
             },
             perEmailDeadline,

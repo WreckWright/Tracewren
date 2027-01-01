@@ -59,7 +59,7 @@ export function formatSlackText(payloadJson: string, frontendUrl: string): strin
   const what = EVENT_TEXT[p.eventType ?? ''] ?? (p.eventType ?? 'Update').replace(/_/g, ' ').toLowerCase();
   const move = p.fromState && p.toState && p.fromState !== p.toState ? `: ${p.fromState} to ${p.toState}` : p.toState ? `: ${p.toState}` : '';
   const link = `${frontendUrl.replace(/\/$/, '')}/workspace?report=${encodeURIComponent(p.reportId ?? '')}`;
-  return `${what} on ${p.displayId ?? 'a report'}${label}${move}. Open it in BugBountyTracker: ${link}`;
+  return `${what} on ${p.displayId ?? 'a report'}${label}${move}. Open it in Wreckwren: ${link}`;
 }
 
 /** Posts to the webhook without following redirects, with a short timeout; a non-2xx answer is an error. */

@@ -35,7 +35,7 @@
 
 ## 0. As-Built Implementation Snapshot (Revision 1.4, 2026-12-29)
 
-Revision 1.2 described the target design. This section records what the codebase implements today, so the document can be checked against the running prototype. Sections 1–4 keep the target design; where the build differs, an **As built** note says so. The web app is named **Tracewren** since DEC-043; this document keeps the project name BugBountyTrack.
+Revision 1.2 described the target design. This section records what the codebase implements today, so the document can be checked against the running prototype. Sections 1–4 keep the target design; where the build differs, an **As built** note says so. The web app is named **Wreckwren** since DEC-058 (Tracewren before that); this document keeps the project name BugBountyTrack.
 
 ### 0.1 Stack: target vs. as built
 

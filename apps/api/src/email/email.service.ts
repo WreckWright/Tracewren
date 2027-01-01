@@ -184,10 +184,10 @@ export class EmailService {
     const effectiveActionUrl = directAccepted ? workspaceDirectUrl : onboardingUrl;
 
     const emailSubject = directAccepted
-      ? `You were added to ${dto.programName} on BugBountyTracker`
+      ? `You were added to ${dto.programName} on Wreckwren`
       : isResearcher
-        ? `You are invited to the ${dto.programName} program on BugBountyTracker`
-        : `You are invited to join ${dto.programName} on BugBountyTracker`;
+        ? `You are invited to the ${dto.programName} program on Wreckwren`
+        : `You are invited to join ${dto.programName} on Wreckwren`;
 
     // 3. Persist ProgramInvitation record inside tenant RLS context (fail closed on DB errors — BYP-018)
     if (orgId && programId && this.prisma.programInvitation) {

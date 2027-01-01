@@ -133,7 +133,7 @@ export class SecurityService {
     ]);
     if (!user) throw new NotFoundException('Account not found.');
     return {
-      schema: 'tracewren-account-export-v1',
+      schema: 'wreckwren-account-export-v1',
       exportedAt: new Date().toISOString(),
       account: {
         id: user.id,

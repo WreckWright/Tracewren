@@ -1,6 +1,6 @@
 # Operations Runbook
 
-What to do when Tracewren breaks, and the one-time setup that this depends on. Targets (NFR-09): lose at most 24 hours of data, be back within 4 hours.
+What to do when Wreckwren breaks, and the one-time setup that this depends on. Targets (NFR-09): lose at most 24 hours of data, be back within 4 hours.
 
 ## 1. How you find out
 
@@ -29,17 +29,17 @@ First steps for an alert: open the project in Vercel, then **Logs**, and look at
 
 1. Make the key pair on your own computer. Keep the private key and its passphrase in two safe places that are not GitHub, Vercel or Cloudflare. **Without it no backup can be opened.**
    ```bash
-   gpg --quick-gen-key "Tracewren backup" ed25519 cert,sign never
-   gpg --quick-add-key "$(gpg --list-keys --with-colons 'Tracewren backup' | awk -F: '/^fpr/{print $10; exit}')" cv25519 encr never
-   gpg --armor --export 'Tracewren backup' > backup-public.asc
-   gpg --armor --export-secret-keys 'Tracewren backup' > backup-private.asc   # move this one to safe places
+   gpg --quick-gen-key "Wreckwren backup" ed25519 cert,sign never
+   gpg --quick-add-key "$(gpg --list-keys --with-colons 'Wreckwren backup' | awk -F: '/^fpr/{print $10; exit}')" cv25519 encr never
+   gpg --armor --export 'Wreckwren backup' > backup-public.asc
+   gpg --armor --export-secret-keys 'Wreckwren backup' > backup-private.asc   # move this one to safe places
    ```
 2. Make the read-only login: `tools/backup/backup-role.sql` (the command is in the file).
 3. Make the bucket. Copies cannot be deleted for 30 days and disappear after 35.
    ```bash
-   npx wrangler r2 bucket create tracewren-backup
-   npx wrangler r2 bucket lock add tracewren-backup keep-30 "" --retention-days 30
-   npx wrangler r2 bucket lifecycle add tracewren-backup expire-35 --expire-days 35
+   npx wrangler r2 bucket create wreckwren-backup
+   npx wrangler r2 bucket lock add wreckwren-backup keep-30 "" --retention-days 30
+   npx wrangler r2 bucket lifecycle add wreckwren-backup expire-35 --expire-days 35
    ```
 4. In Cloudflare, make an R2 API token with **Object Read & Write** for the files bucket and the backup bucket only.
 5. Fill in GitHub, in `Taha-Asad/Tracewren` only. Each secret is asked for, so it does not end up in the shell history.
@@ -51,7 +51,7 @@ First steps for an alert: open the project in Vercel, then **Logs**, and look at
    gh variable set BACKUP_PUBLIC_KEY -R $R < backup-public.asc
    gh variable set R2_ACCOUNT_ID -R $R
    gh variable set R2_FILES_BUCKET -R $R
-   gh variable set R2_BACKUP_BUCKET -R $R --body tracewren-backup   # last: this switches the backup on
+   gh variable set R2_BACKUP_BUCKET -R $R --body wreckwren-backup   # last: this switches the backup on
    gh workflow run db-backup.yml -R $R
    ```
 
@@ -63,7 +63,7 @@ GitHub switches scheduled workflows off after 60 days without a commit. It sends
 
 **Everything else:** restore the newest copy into a new database, never over the old one.
 
-1. In Cloudflare, download the newest file in `tracewren-backup/db/`.
+1. In Cloudflare, download the newest file in `wreckwren-backup/db/`.
 2. In Neon, make a new project with PostgreSQL 16 and copy the owner's **direct** connection.
 3. Restore. The script stops if the database is not empty, and checks the rules, the links and the audit log.
    ```bash

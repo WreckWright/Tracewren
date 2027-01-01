@@ -1,6 +1,6 @@
 version: DRAFT-2026-12-30
 
-This agreement is part of the Terms of Use between Tracewren (the **processor**) and the organization that runs a workspace (the **controller**). It applies when Tracewren processes personal data for the controller, and it follows Article 28 of the GDPR and of the UK GDPR. Words that the GDPR defines have the same meaning here. For personal data, this agreement comes before the Terms of Use.
+This agreement is part of the Terms of Use between Wreckwren (the **processor**) and the organization that runs a workspace (the **controller**). It applies when Wreckwren processes personal data for the controller, and it follows Article 28 of the GDPR and of the UK GDPR. Words that the GDPR defines have the same meaning here. For personal data, this agreement comes before the Terms of Use.
 
 ## 1. Subject and duration
 

@@ -1,4 +1,4 @@
-# Tracewren interface design
+# Wreckwren interface design
 
 Source of truth for how the web app looks and behaves. Colours, type, spacing and radii live in
 `src/styles/tokens.css`; shared pieces in `src/styles/ui.css` and `src/components/ui`. Components never
@@ -6,7 +6,7 @@ hold a colour of their own.
 
 ## Direction
 
-A case file, not a dashboard. Tracewren handles evidence, so the interface reads like a well-kept record:
+A case file, not a dashboard. Wreckwren handles evidence, so the interface reads like a well-kept record:
 navy structure, white working surfaces, thin rules instead of floating cards, and one recurring device, the
 **trace**: a line that ends in an open ring, taken from the wing of the wren in the logo. It marks how far a
 report has come, links audit entries, and joins the parts of every diagram. A filled node has happened, a ring

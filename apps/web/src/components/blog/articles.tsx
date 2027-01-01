@@ -51,7 +51,7 @@ export const ARTICLES: Article[] = [
       { h: "What the score is good for" },
       { list: ["Agreeing on facts. Two people who disagree about the score usually disagree about one of the eight answers, and that is quick to find.", "Setting a first deadline, before anybody has had time to look closely.", "Comparing reports that came from different people."] },
       { h: "Use it as the start" },
-      "Score the hole, then ask what sits behind it, who can reach it, and whether anybody is already using it. If that changes the order of your work, change the order and write down why. On Tracewren the researcher sees the score and the reason, because a number without a reason invites an argument.",
+      "Score the hole, then ask what sits behind it, who can reach it, and whether anybody is already using it. If that changes the order of your work, change the order and write down why. On Wreckwren the researcher sees the score and the reason, because a number without a reason invites an argument.",
     ],
     sources: ["cvss"],
     art: <><At x={160} y={120}><Sights r={78} /></At><At x={160} y={120} s={0.7}><Beetle /></At><At x={350} y={124}><Clock r={64} /></At></>,

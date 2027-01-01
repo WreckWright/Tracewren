@@ -1,12 +1,12 @@
 version: DRAFT-2026-12-30
 
-These terms are a contract between you and **Taha Asadullah**, [POSTAL ADDRESS], Lahore, Pakistan ("Tracewren", "we"). They apply when you create an account, open a workspace or send a report.
+These terms are a contract between you and **Taha Asadullah**, [POSTAL ADDRESS], Lahore, Pakistan ("Wreckwren", "we"). They apply when you create an account, open a workspace or send a report.
 
-## 1. What Tracewren does
+## 1. What Wreckwren does
 
-Tracewren is an online tool in which companies receive reports about security problems, and researchers send them. We provide the tool. We are not a party to what a company and a researcher agree, we do not check reports, and we do not run the programs unless a page says so.
+Wreckwren is an online tool in which companies receive reports about security problems, and researchers send them. We provide the tool. We are not a party to what a company and a researcher agree, we do not check reports, and we do not run the programs unless a page says so.
 
-If you use Tracewren for a company or another organization, you confirm that you may accept these terms for it. "You" then also means that organization.
+If you use Wreckwren for a company or another organization, you confirm that you may accept these terms for it. "You" then also means that organization.
 
 ## 2. Your account
 
@@ -37,13 +37,13 @@ If you use Tracewren for a company or another organization, you confirm that you
 
 ## 5. What is not allowed
 
-You may not use Tracewren:
+You may not use Wreckwren:
 
 - to break the law or the rights of others
 - to upload or offer content that is illegal, or to send malware except as encrypted proof in a report where the program allows it
 - to pretend to be another person or company, or to claim a domain that is not yours
 - to harass, threaten or extort
-- to attack or overload Tracewren, or to get around its limits, except within the rules of our own published program
+- to attack or overload Wreckwren, or to get around its limits, except within the rules of our own published program
 - if sanctions or export laws that apply to you or to us forbid it
 
 ## 6. Reporting illegal content, and what we do
@@ -69,13 +69,13 @@ If you disagree with a decision, write to us within six months. A person looks a
 
 Your reports, files and program texts stay yours. You allow us to store, copy, transmit and display them, worldwide and free of charge, only as far as the service needs it and only as long as you keep them here. You confirm that you may give us this permission.
 
-Tracewren's own software, design and name stay ours or belong to those who licensed them to us. Open-source parts keep their own licences.
+Wreckwren's own software, design and name stay ours or belong to those who licensed them to us. Open-source parts keep their own licences.
 
-If you send us an idea for Tracewren, we may use it without payment.
+If you send us an idea for Wreckwren, we may use it without payment.
 
 ## 8. Price
 
-Tracewren is free at present. We will not charge you unless you have agreed to a price first.
+Wreckwren is free at present. We will not charge you unless you have agreed to a price first.
 
 ## 9. Availability and changes to the service
 
@@ -105,7 +105,7 @@ Apart from that, and as far as the law allows:
 
 ## 12. Claims by others
 
-If you use Tracewren for a company, and somebody makes a claim against us because you broke these terms or the law, you pay the reasonable costs that this causes. We tell you about the claim quickly and let you take part in the defence. This does not apply to consumers, or as far as the claim is our fault.
+If you use Wreckwren for a company, and somebody makes a claim against us because you broke these terms or the law, you pay the reasonable costs that this causes. We tell you about the claim quickly and let you take part in the defence. This does not apply to consumers, or as far as the claim is our fault.
 
 ## 13. Law and disputes
 
