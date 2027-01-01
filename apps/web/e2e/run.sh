@@ -57,7 +57,7 @@ npx next build >"$E2E_WORK/web-build.log" 2>&1 || { tail -30 "$E2E_WORK/web-buil
 answers "http://127.0.0.1:$API_PORT/api/v1/public/legal"
 answers "$E2E_WEB/"
 
-for part in 1-setup 2-report 3-fix 4-rest; do
+for part in 1-setup 2-report 3-fix 4-rest 5-account; do
   step "$part"
   # One machine plays every person, so it would meet the per-address limits that people do not.
   docker exec "$E2E_DB_CONTAINER" psql -q -U postgres -d bbt -c "delete from bbt_core.rate_limit_buckets"

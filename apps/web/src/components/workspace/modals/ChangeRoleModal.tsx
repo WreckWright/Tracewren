@@ -8,6 +8,7 @@ import { PROGRAM_ROLES } from "../roles";
 import { StepUpCodeInput } from "../StepUpCodeInput";
 import type { ProgramRole, TriageMemberItem } from "../types";
 import { changeRoleApi } from "../workspace-actions";
+import { HandOverForm } from "./HandOverForm";
 
 function Form({ member, organizationId, isOwner, onClose, onChanged }: { member: TriageMemberItem; organizationId: string; isOwner: boolean; onClose: () => void; onChanged: () => Promise<void> }) {
   const admin = member.role === "ORG_ADMIN";
@@ -16,6 +17,7 @@ function Form({ member, organizationId, isOwner, onClose, onChanged }: { member:
   const [orgRole, setOrgRole] = useState<"ORG_ADMIN" | "ORG_DEFENDER">(was.org);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [handingOver, setHandingOver] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const save = async (event: React.SyntheticEvent) => {
@@ -34,6 +36,8 @@ function Form({ member, organizationId, isOwner, onClose, onChanged }: { member:
     }
   };
 
+  // Everything the page shows depends on who the owner is, so it is loaded again.
+  if (handingOver) return <HandOverForm member={member} organizationId={organizationId} onBack={() => setHandingOver(false)} onDone={() => window.location.reload()} />;
   return (
     <form onSubmit={save} noValidate>
       <Stack gap={18}>
@@ -42,6 +46,7 @@ function Form({ member, organizationId, isOwner, onClose, onChanged }: { member:
         <StepUpCodeInput value={code} onChange={setCode} disabled={busy} />
         {error && <Note kind="bad" title="Nothing was changed">{error}</Note>}
         <div className="u-row"><Button kind="plain" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy}>Save role</Button></div>
+        {isOwner && member.role !== "ORG_OWNER" && <div><Button kind="plain" onClick={() => setHandingOver(true)} disabled={busy}>Make {member.name} the owner instead</Button></div>}
       </Stack>
     </form>
   );

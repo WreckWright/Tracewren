@@ -1,10 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, NotFoundException, Param, ParseUUIDPipe, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Public } from '../auth/decorators/public.decorator.js';
 import { RequireStepUpMfa } from '../auth/decorators/step-up-mfa.decorator.js';
-import { SessionAuthGuard } from '../auth/guards/session-auth.guard.js';
-import { AcceptConsentDto, DeleteAccountDto, ReplaceAuthenticatorDto } from './dto/security.dto.js';
+import { SessionAuthGuard, extractSessionToken } from '../auth/guards/session-auth.guard.js';
+import { AccountExportService } from './account-export.service.js';
+import { AcceptConsentDto, DeleteAccountDto, ExportMessagesDto, ExportPageDto, ReplaceAuthenticatorDto } from './dto/security.dto.js';
 import { LEGAL_DOCUMENTS, readLegalDocument, type LegalSlug } from './legal.js';
 import { SecurityService } from './security.service.js';
 
@@ -13,7 +15,10 @@ const sessionIdOf = (req: Request) => (req as unknown as { session: { id: string
 @Controller('auth')
 @UseGuards(SessionAuthGuard)
 export class SecurityController {
-  constructor(private readonly security: SecurityService) {}
+  constructor(
+    private readonly security: SecurityService,
+    private readonly exports: AccountExportService,
+  ) {}
 
   @Get('sessions')
   sessions(@CurrentUser('id') userId: string, @Req() req: Request) {
@@ -62,6 +67,26 @@ export class SecurityController {
   @Get('account/export')
   exportAccount(@CurrentUser('id') userId: string) {
     return this.security.exportAccountData(userId);
+  }
+
+  @Get('account/export/reports')
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
+  exportReports(@CurrentUser('id') userId: string, @Req() req: Request, @Query() query: ExportPageDto) {
+    const token = extractSessionToken(req);
+    if (!token) throw new UnauthorizedException('An active session is required.');
+    return this.exports.reports(userId, token, query.after);
+  }
+
+  @Get('account/export/messages')
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
+  exportMessages(@CurrentUser('id') userId: string, @Query() query: ExportMessagesDto) {
+    return this.exports.messages(userId, query.organizationId, query.after);
+  }
+
+  /** Workspaces that stop this person from leaving, or that close when they do. */
+  @Get('account/owned-workspaces')
+  ownedWorkspaces(@CurrentUser('id') userId: string) {
+    return this.security.ownedWorkspaces(userId);
   }
 
   @Post('account/delete')

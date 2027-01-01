@@ -1,43 +1,39 @@
 "use client";
 
 import { useState } from "react";
-import { PasswordInput, Stack, TextInput } from "@mantine/core";
+import { Checkbox, PasswordInput, Stack, TextInput } from "@mantine/core";
 import { Note } from "@/components/ui/Bits";
-import { Button } from "@/components/ui/Button";
+import { AccountExport } from "./AccountExport";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { clearCachedAuthUser } from "@/lib/auth-session-cache";
-import { deleteAccount, exportAccountData } from "@/lib/security-api";
+import { deleteAccount, listOwnedWorkspaces, type OwnedWorkspace } from "@/lib/security-api";
 
 /** GDPR Art. 15 / 17 / 20: self-service account data export and account deletion. */
-export function AccountDataSettings({ email, mfaEnabled }: { email: string; mfaEnabled: boolean }) {
-  const [exporting, setExporting] = useState(false);
-  const [exportDone, setExportDone] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
-
+export function AccountDataSettings({ userId, email, mfaEnabled }: { userId: string; email: string; mfaEnabled: boolean }) {
   const [confirming, setConfirming] = useState(false);
+  const [owned, setOwned] = useState<OwnedWorkspace[]>([]);
+  const [agreed, setAgreed] = useState(false);
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const onExport = async () => {
-    setExporting(true);
-    setExportError(null);
-    setExportDone(false);
+  const blocked = owned.filter((w) => w.next !== "CLOSES");
+  const closing = owned.filter((w) => w.next === "CLOSES");
+
+  // What their workspaces need is shown before they type anything, not as a refusal afterwards.
+  const onStart = async () => {
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      const data = await exportAccountData();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "wreckwren-account-export.json";
-      a.click();
-      URL.revokeObjectURL(url);
-      setExportDone(true);
+      setOwned(await listOwnedWorkspaces());
+      setAgreed(false);
+      setConfirming(true);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : "Your account data could not be exported.");
+      setDeleteError(err instanceof Error ? err.message : "Your workspaces could not be checked.");
     } finally {
-      setExporting(false);
+      setDeleting(false);
     }
   };
 
@@ -49,6 +45,7 @@ export function AccountDataSettings({ email, mfaEnabled }: { email: string; mfaE
         password,
         ...(mfaEnabled ? { totpCode: totpCode.trim() } : {}),
         confirmation: "DELETE",
+        ...(closing.length ? { closeWorkspaces: closing.map((w) => w.organizationId) } : {}),
       });
       clearCachedAuthUser();
       window.location.replace("/auth/login");
@@ -59,35 +56,39 @@ export function AccountDataSettings({ email, mfaEnabled }: { email: string; mfaE
     }
   };
 
-  const canDelete = Boolean(password && confirmation === "DELETE" && (!mfaEnabled || /^\d{6}$/.test(totpCode.trim())));
+  const canDelete = Boolean(password && confirmation === "DELETE" && (closing.length === 0 || agreed) && (!mfaEnabled || /^\d{6}$/.test(totpCode.trim())));
 
   return (
     <Stack gap="lg">
-      <Stack gap="xs">
-        <h3 style={{ margin: 0, fontSize: "var(--type-h3)" }}>Export your account data</h3>
-        <p style={{ margin: 0, color: "var(--ink-2)" }}>
-          Download a JSON copy of your profile ({email}), legal consents, public keys, active sessions, and workspace memberships. Encrypted report bodies remain sealed to your browser key.
-        </p>
-        <div>
-          <Button kind="quiet" disabled={exporting} onClick={() => void onExport()}>
-            {exporting ? "Preparing export..." : "Download JSON export"}
-          </Button>
-        </div>
-        {exportDone && <Note kind="ok" title="Export downloaded">Your export (wreckwren-account-export.json) has been saved to your device.</Note>}
-        {exportError && <Note kind="bad" title="Export failed">{exportError}</Note>}
-      </Stack>
+      <AccountExport email={email} userId={userId} />
 
       <Stack gap="xs" style={{ borderTop: "1px solid var(--line)", paddingTop: "var(--space-5)" }}>
         <h3 style={{ margin: 0, fontSize: "var(--type-h3)" }}>Delete your account</h3>
         <p style={{ margin: 0, color: "var(--ink-2)" }}>
-          This signs out every device, revokes your keys, and erases your personal details. You cannot do this while you are the only owner of a workspace, or the only person who can read a program&apos;s reports. If you appear in an audit log, an empty account without your name or email stays, because the log cannot be changed. Reports you sent, and a public thank-you with the name you chose, stay with the team.
+          This signs out every device, revokes your keys, and erases your personal details. If you own a workspace with other people in it, hand it over first. If you are the only person there, it closes with your account. You cannot leave while you are the only person in a team who can read a program&apos;s reports. If you appear in an audit log, an empty account without your name or email stays, because the log cannot be changed. Reports you sent, and a public thank-you with the name you chose, stay with the team.
         </p>
         {!confirming ? (
           <div>
-            <Button kind="danger" onClick={() => setConfirming(true)}>Delete my account</Button>
+            <Button kind="danger" disabled={deleting} onClick={() => void onStart()}>Delete my account</Button>
+            {deleteError && <Note kind="bad" title="Could not start">{deleteError}</Note>}
           </div>
+        ) : blocked.length > 0 ? (
+          <Stack gap="sm">
+            {blocked.map((w) => w.next === "HAND_OVER" ? (
+              <Note key={w.organizationId} kind="wait" title={`Hand over ${w.name} first.`} action={<ButtonLink kind="quiet" href="/workspace?view=people">Open the team</ButtonLink>}>Other people work there and you are its only owner. On the Team page, choose Role next to one of them, then make them the owner.</Note>
+            ) : (
+              <Note key={w.organizationId} kind="wait" title={`${w.name} has ${w.openReports} open ${w.openReports === 1 ? "report" : "reports"}.`} action={<ButtonLink kind="quiet" href="/workspace">Open the reports</ButtonLink>}>You are the only person there. Close {w.openReports === 1 ? "it" : "them"} first, so no researcher is left without an answer.</Note>
+            ))}
+            <div><Button kind="quiet" onClick={() => setConfirming(false)}>Keep my account</Button></div>
+          </Stack>
         ) : (
           <Stack gap="sm" style={{ maxWidth: 400 }}>
+            {closing.length > 0 && (
+              <>
+                <Note kind="wait" title={`${closing.map((w) => w.name).join(", ")} will close.`}>Nobody else works there. Its programs leave the public list and take no more reports. Closed reports and the audit log stay stored, and nobody can open the workspace again.</Note>
+                <Checkbox label={closing.length === 1 ? `Close ${closing[0].name} for good` : "Close these workspaces for good"} checked={agreed} onChange={(e) => setAgreed(e.currentTarget.checked)} />
+              </>
+            )}
             <PasswordInput
               label="Current password"
               value={password}

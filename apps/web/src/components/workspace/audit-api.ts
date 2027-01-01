@@ -45,6 +45,8 @@ const ACTIONS: Record<string, string> = {
   REPORT_KEY_REWRAPPED: "Re-sealed for the current team",
   DEFENDER_OFFBOARDED: "Someone was removed from a program",
   MEMBER_ACCOUNT_DELETED: "A member deleted their account",
+  OWNERSHIP_TRANSFERRED: "The workspace has a new owner",
+  WORKSPACE_CLOSED: "Workspace closed",
   PROGRAM_INVITATION_DISPATCHED: "Someone was invited to a program",
   RECOVERY_KEY_ROTATED: "Recovery key replaced",
   USER_KEY_REVOKED: "A personal key was revoked",

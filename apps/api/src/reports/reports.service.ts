@@ -262,6 +262,9 @@ export class ReportsService {
         throw new ConflictException('SUBMISSION_SESSION_NOT_OPEN: Submission session is no longer open.');
       }
 
+      // The insert below takes this lock anyway, to count the storage. Taken before the program is read, so a report
+      // cannot slip into a workspace that is closing.
+      await tx.$queryRaw`SELECT id FROM bbt_core.organizations WHERE id = ${dto.organizationId}::uuid FOR UPDATE`;
       const foundProgram = await tx.program.findFirst({
         where: programWhereFor(dto.programId, dto.organizationId, resolvedHunterId),
         include: {

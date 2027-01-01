@@ -45,7 +45,9 @@ function makePrisma() {
       count: vi.fn().mockResolvedValue(0),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
+    report: { count: vi.fn().mockResolvedValue(0) },
     programDefender: {
+      count: vi.fn().mockResolvedValue(0),
       findMany: vi.fn().mockResolvedValue([{ id: 'seat-1', userId: '11111111-1111-4111-8111-111111111111', programId: 'program-1' }]),
     },
   };
@@ -139,7 +141,7 @@ describe('SecurityService — Consent Gate, Data Export & Account Deletion', () 
 
     const service = makeService(prisma);
     const exported = await service.exportAccountData(USER_ID);
-    expect(exported.schema).toBe('wreckwren-account-export-v1');
+    expect(exported.schema).toBe('wreckwren-account-export-v2');
     expect(exported.account.email).toBe('alice@example.com');
     expect('passwordHash' in exported.account).toBe(false);
     expect('totpSecretCipher' in exported.account).toBe(false);
@@ -172,9 +174,8 @@ describe('SecurityService — Consent Gate, Data Export & Account Deletion', () 
       totpSecretCipher: null,
     });
     prisma.userMembership.findMany.mockResolvedValue([
-      { organizationId: ORG_ID, role: 'ORG_OWNER', status: 'ACTIVE' },
+      { organizationId: ORG_ID, userId: USER_ID, role: 'ORG_OWNER', status: 'ACTIVE' },
     ]);
-    prisma.userMembership.count.mockResolvedValue(0);
 
     const service = makeService(prisma);
     await expect(service.deleteAccount(USER_ID, { password: 'CorrectHorse123!', confirmation: 'DELETE' })).rejects.toThrow(ConflictException);

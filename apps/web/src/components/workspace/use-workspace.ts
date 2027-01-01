@@ -9,6 +9,16 @@ import type { Membership, ProgramItem, ReportItem, TriageMemberItem, UserProfile
 
 export type Session = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; user: UserProfile; memberships: Membership[] };
 
+/** Ends the session and goes to the sign-in page, also when the server does not answer. */
+export async function signOut(): Promise<void> {
+  clearCachedAuthUser();
+  try {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+  } finally {
+    window.location.href = "/auth/login";
+  }
+}
+
 /** Who is signed in and which workspace is open. Signed-out visitors go to the sign-in page. */
 export function useSession() {
   const [session, setSession] = useState<Session>({ status: "loading" });
@@ -43,14 +53,6 @@ export function useSession() {
     setOrgId(id);
     if (userId) window.localStorage.setItem(`bbt_active_org_${userId}`, id);
   }, [userId]);
-  const signOut = useCallback(async () => {
-    clearCachedAuthUser();
-    try {
-      await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-    } finally {
-      window.location.href = "/auth/login";
-    }
-  }, []);
   const retry = useCallback(() => { setSession({ status: "loading" }); setAttempt((n) => n + 1); }, []);
   const onMfa = useCallback(() => setSession((s) => s.status === "ready" ? { ...s, user: { ...s.user, mfaEnabled: true } } : s), []);
   const org = session.status === "ready" ? session.memberships.find((m) => m.organizationId === orgId) ?? null : null;

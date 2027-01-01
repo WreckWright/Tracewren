@@ -125,6 +125,7 @@ describe('Phase D — Guest Intake (BYP-003 / UC-01 / FR-1.6) & Onboarding Recov
 
     const makePrisma = (overrides: any = {}) => {
       const p: any = {
+        $queryRaw: vi.fn().mockResolvedValue([]),
         session: { findUnique: vi.fn().mockResolvedValue(null) },
         userMembership: { findFirst: vi.fn().mockResolvedValue(null) },
         submissionSession: {

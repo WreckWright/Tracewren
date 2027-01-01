@@ -56,10 +56,12 @@ describe("ConsentGate and AccountDataSettings", () => {
     const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock");
     const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     const fetchSpy = vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response(JSON.stringify({ schema: "wreckwren-account-export-v1", account: { email: "a@b.test" } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ schema: "wreckwren-account-export-v1", account: { email: "a@b.test" }, memberships: [] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ items: [], next: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify([]), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ deleted: true, mode: "hard_deleted" }), { status: 200 }));
 
-    renderWithMantine(<AccountDataSettings email="a@b.test" mfaEnabled={false} />);
+    renderWithMantine(<AccountDataSettings userId="u-1" email="a@b.test" mfaEnabled={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Download JSON export" }));
     expect(await screen.findByText(/wreckwren-account-export\.json/)).toBeInTheDocument();
@@ -67,7 +69,7 @@ describe("ConsentGate and AccountDataSettings", () => {
     expect(revokeUrl).toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
-    const confirmBtn = screen.getByRole("button", { name: "Confirm account deletion" });
+    const confirmBtn = await screen.findByRole("button", { name: "Confirm account deletion" });
     expect(confirmBtn).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "SecretPass123!" } });
@@ -81,5 +83,32 @@ describe("ConsentGate and AccountDataSettings", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
+  });
+
+  const serveOwned = (owned: unknown[]) =>
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      new Response(JSON.stringify(String(input).endsWith("owned-workspaces") ? owned : { deleted: true, mode: "anonymized" }), { status: 200 }));
+
+  it("says what each workspace needs, and offers no deletion, while the person cannot leave", async () => {
+    serveOwned([{ organizationId: "o-1", name: "Acme", next: "HAND_OVER", openReports: 0 }, { organizationId: "o-2", name: "Solo", next: "DECIDE_REPORTS", openReports: 1 }]);
+    renderWithMantine(<AccountDataSettings userId="u-1" email="a@b.test" mfaEnabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    expect(await screen.findByText("Hand over Acme first.")).toBeInTheDocument();
+    expect(screen.getByText("Solo has 1 open report.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm account deletion" })).not.toBeInTheDocument();
+  });
+
+  it("closes a workspace only after its own confirmation, and names it in the request", async () => {
+    const fetchSpy = serveOwned([{ organizationId: "o-2", name: "Solo", next: "CLOSES", openReports: 0 }]);
+    renderWithMantine(<AccountDataSettings userId="u-1" email="a@b.test" mfaEnabled={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    const agree = await screen.findByLabelText("Close Solo for good");
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "pw" } });
+    fireEvent.change(screen.getByLabelText("Type DELETE to confirm"), { target: { value: "DELETE" } });
+    const confirm = screen.getByRole("button", { name: "Confirm account deletion" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(agree);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith("/api/auth/account/delete", expect.objectContaining({ body: JSON.stringify({ password: "pw", confirmation: "DELETE", closeWorkspaces: ["o-2"] }) })));
   });
 });

@@ -159,6 +159,12 @@ export async function updateProgramApi(params: { organizationId: string; program
   await orgRequest(params.organizationId, `/api/v1/programs/${encodeURIComponent(params.programId)}`, { method: "PATCH", body: params.change }, "The program was not changed");
 }
 
+/** Makes a teammate the owner after a fresh TOTP step-up. The caller becomes an administrator. */
+export async function handOverApi(params: { organizationId: string; defenderId: string; totpCode: string }): Promise<void> {
+  await verifyStepUp(params.totpCode);
+  await orgRequest(params.organizationId, `/api/v1/defenders/${encodeURIComponent(params.defenderId)}/make-owner`, { method: "POST" }, "The workspace was not handed over");
+}
+
 /** G-12 / FR-1.3c (3): changes a member's role after a fresh TOTP step-up. */
 export async function changeRoleApi(params: { organizationId: string; defenderId: string; change: { programRole?: ProgramRole; organizationRole?: "ORG_ADMIN" | "ORG_DEFENDER" }; totpCode: string }): Promise<void> {
   await verifyStepUp(params.totpCode);

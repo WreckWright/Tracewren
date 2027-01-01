@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import { ActorType, type MembershipRole, type MembershipStatus, type Prisma } from '@prisma/client';
+import { ActorType, type Prisma } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { AuditService } from '../audit/audit.service.js';
 import { decryptTotpSecret, encryptTotpSecret } from '../auth/totp-encryption.js';
@@ -10,6 +10,7 @@ import type { AcceptConsentDto, DeleteAccountDto, ReplaceAuthenticatorDto } from
 import { findPendingConsents, recordConsent, requireConsent, type PendingConsentStatus } from './legal.js';
 import { consumeAuthBucket } from './rate-buckets.js';
 import { consumeRecoveryCode, issueRecoveryCodes } from './recovery-codes.js';
+import { closeWorkspace, ownerExit, type OwnerExit } from './workspace-exit.js';
 
 /** A person's own sign-in security: devices, recovery codes and a lost authenticator (gaps G-04, G-13). */
 @Injectable()
@@ -101,7 +102,7 @@ export class SecurityService {
     return { accepted: documents.map((d) => ({ document: d.document, version: d.version })) };
   }
 
-  /** GDPR Art. 15 / 20: exports the signed-in user's own account data (excluding secrets and hashes). */
+  /** GDPR Art. 15 / 20: the signed-in user's own account data, without secrets and hashes. AccountExportService adds reports and messages. */
   async exportAccountData(userId: string) {
     await consumeAuthBucket(this.prisma, 'account-export:user', userId, 5);
     const [user, consents, keys, sessions, memberships] = await Promise.all([
@@ -133,7 +134,7 @@ export class SecurityService {
     ]);
     if (!user) throw new NotFoundException('Account not found.');
     return {
-      schema: 'wreckwren-account-export-v1',
+      schema: 'wreckwren-account-export-v2',
       exportedAt: new Date().toISOString(),
       account: {
         id: user.id,
@@ -148,6 +149,24 @@ export class SecurityService {
       sessions: sessions.map((s) => ({ ...s, createdAt: s.createdAt.toISOString(), expiresAt: s.expiresAt.toISOString() })),
       memberships: memberships.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
     };
+  }
+
+  /** Workspaces this person owns alone, and what each one needs before they can leave. Shown before they confirm. */
+  async ownedWorkspaces(userId: string): Promise<Array<{ organizationId: string; name: string; next: OwnerExit; openReports: number }>> {
+    const owned = await this.prisma.withUserContext(userId, (tx) =>
+      tx.userMembership.findMany({ where: { userId, role: 'ORG_OWNER', status: 'ACTIVE' }, orderBy: { organizationId: 'asc' }, select: { organizationId: true } }),
+    );
+    const found = [];
+    for (const { organizationId } of owned) {
+      const exit = await this.prisma.withTenantContext(organizationId, async (tx) => {
+        const blocked = await ownerExit(tx, organizationId, userId);
+        if (!blocked) return null;
+        const org = await tx.organization.findUnique({ where: { id: organizationId }, select: { name: true } });
+        return { organizationId, name: org?.name ?? 'Workspace', ...blocked };
+      });
+      if (exit) found.push(exit);
+    }
+    return found;
   }
 
   /**
@@ -187,8 +206,8 @@ export class SecurityService {
     const email = `deleted-${userId}@deleted.invalid`;
     const wasMember = await this.prisma.withUserContext(userId, async (tx) => {
       // Ordered, so two deletions that share workspaces cannot wait for each other.
-      const memberships = await tx.userMembership.findMany({ where: { userId }, orderBy: { organizationId: 'asc' }, select: { organizationId: true, role: true, status: true } });
-      for (const m of memberships) await this.leaveWorkspace(tx, userId, { oldEmail: user.email, newEmail: email }, m);
+      const memberships = await tx.userMembership.findMany({ where: { userId }, orderBy: { organizationId: 'asc' }, select: { organizationId: true } });
+      for (const m of memberships) await this.leaveWorkspace(tx, userId, { oldEmail: user.email, newEmail: email }, m.organizationId, dto.closeWorkspaces ?? []);
 
       await tx.session.deleteMany({ where: { userId } });
       await tx.passwordResetToken.deleteMany({ where: { userId } });
@@ -215,17 +234,23 @@ export class SecurityService {
     tx: Prisma.TransactionClient,
     userId: string,
     { oldEmail, newEmail }: { oldEmail: string; newEmail: string },
-    { organizationId, role, status }: { organizationId: string; role: MembershipRole; status: MembershipStatus },
+    organizationId: string,
+    mayClose: string[],
   ): Promise<void> {
     await tx.$executeRaw`SELECT pg_catalog.set_config('app.current_tenant_id', ${organizationId}, true)`;
-    if (role === 'ORG_OWNER' && status === 'ACTIVE') {
-      // The lock makes two owners who leave at the same moment take turns, so the second one is refused.
-      await tx.$queryRaw`SELECT id FROM bbt_core.organizations WHERE id = ${organizationId}::uuid FOR UPDATE`;
-      const others = await tx.userMembership.count({ where: { organizationId, role: 'ORG_OWNER', status: 'ACTIVE', userId: { not: userId } } });
-      if (others === 0) {
-        throw new ConflictException('You are the only owner of a workspace, so your account cannot be deleted here. Contact us and we will close both.');
-      }
+    // Two owners who leave together, or a handover at the same moment, take turns here. The role is read after the lock.
+    await tx.$queryRaw`SELECT id FROM bbt_core.organizations WHERE id = ${organizationId}::uuid FOR UPDATE`;
+    const exit = await ownerExit(tx, organizationId, userId);
+    if (exit?.next === 'HAND_OVER') {
+      throw new ConflictException('Other people work in a workspace that only you own. Make one of them the owner first, on the Team page.');
     }
+    if (exit?.next === 'DECIDE_REPORTS') {
+      throw new ConflictException('A workspace that only you own still has open reports. Close them first, so no researcher is left without an answer.');
+    }
+    if (exit && !mayClose.includes(organizationId)) {
+      throw new ConflictException('You are the only person in a workspace, and it closes with your account. Confirm that first.');
+    }
+    if (exit) await closeWorkspace(tx, { keyLifecycle: this.keyLifecycle, audit: this.audit }, { organizationId, userId });
     const seats = await tx.programDefender.findMany({ where: { organizationId, userId, isActive: true }, orderBy: { programId: 'asc' }, select: { id: true, userId: true, programId: true } });
     for (const seat of seats) {
       await this.keyLifecycle.removeDefender(tx as unknown as PrismaService, { organizationId, programId: seat.programId, defender: seat, actorUserId: userId });

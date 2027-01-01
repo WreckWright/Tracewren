@@ -41,7 +41,16 @@ export const getConsentStatus = () => call<PendingConsentStatus>("GET", "consent
 export const acceptCurrentConsent = (body: { acceptedTermsVersion?: string; acceptedPrivacyVersion?: string }) =>
   call<{ accepted: Array<{ document: string; version: string }> }>("POST", "consent", "Your acceptance could not be recorded", body);
 export const exportAccountData = () => call<AccountExportPayload>("GET", "account/export", "Your account data could not be exported");
-export const deleteAccount = (body: { password: string; totpCode?: string; confirmation: "DELETE" }) =>
+export interface ExportPage { items: unknown[]; next: string | null }
+const page = (after: string | null) => (after ? `&after=${encodeURIComponent(after)}` : "");
+export const exportReportsPage = (after: string | null) => call<ExportPage>("GET", `account/export/reports?${page(after).slice(1)}`, "Your reports could not be exported");
+export const exportMessagesPage = (organizationId: string, after: string | null) =>
+  call<ExportPage>("GET", `account/export/messages?organizationId=${encodeURIComponent(organizationId)}${page(after)}`, "Your messages could not be exported");
+
+/** A workspace this person owns alone, and what it needs before they can leave. */
+export interface OwnedWorkspace { organizationId: string; name: string; next: "HAND_OVER" | "DECIDE_REPORTS" | "CLOSES"; openReports: number }
+export const listOwnedWorkspaces = () => call<OwnedWorkspace[]>("GET", "account/owned-workspaces", "Your workspaces could not be checked");
+export const deleteAccount = (body: { password: string; totpCode?: string; confirmation: "DELETE"; closeWorkspaces?: string[] }) =>
   call<{ deleted: true; mode: "hard_deleted" | "anonymized" }>("POST", "account/delete", "Your account could not be deleted", body);
 
 const BROWSERS: Array<[RegExp, string]> = [[/Edg\//, "Edge"], [/OPR\//, "Opera"], [/Firefox\//, "Firefox"], [/Chrome\//, "Chrome"], [/Safari\//, "Safari"]];

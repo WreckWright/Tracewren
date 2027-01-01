@@ -233,6 +233,12 @@
     - Decided by Taha: the domain of the earlier name Tracewren (DEC-043) belongs to somebody else. The new name joins Wreckwright, the studio, and Tracewren. `wreckwren.com`, `.dev` and `.app` were not registered on that day. No trademark search was made.
     - Changed: the website, emails, Slack messages, the default program rules, the legal drafts and the current documents. Emails and Slack still said BugBountyTracker.
     - Unchanged: the address `tracewren.vercel.app` until the new domain works, the repository names, the design and the wren logo, earlier decisions, and technical names (cookies, storage keys, key-file names, OpenPGP user IDs, the keyring header, GitHub User-Agent).
+- **DEC-059 [CONFIRMED-PENDING-AUDIT] Handing over, closing a workspace, complete exports and new terms for researchers (2027-01-01)**
+    - Asked for by Taha. An owner can make a teammate the owner with a fresh authenticator code, and becomes an administrator. The new owner must use two-step sign-in, because owner actions ask for a code. Both changes hold the organization row, so a workspace never ends up without an owner.
+    - An owner with a team has to hand over before deleting their account. An owner who is alone closes the workspace with it. They have to confirm each workspace by name, and no report may be open, so no researcher is left without an answer.
+    - Closing takes the programs out of the public directory, stops new reports, removes security.txt, open invitations and the GitHub and Slack access, and frees the domain. Reports and the audit log stay, because researchers keep their reports and the log cannot be changed.
+    - The account export now has the reports a person sent while signed in, with what a researcher may see of them, and the messages they wrote in workspaces they still belong to. The server sends them sealed. The browser opens them only if the person asks for that and unlocks their key. Files are listed, not included.
+    - Researchers are asked for new terms on their own pages, not only in a workspace.
 
 ---
 

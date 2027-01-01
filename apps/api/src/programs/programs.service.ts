@@ -74,7 +74,7 @@ export class ProgramsService {
 
   /**
    * Changes what a member may do (G-12). Only the owner decides who is an administrator; ownership itself is
-   * never given or taken here, and nobody changes their own organization role.
+   * only passed on by handOver, and nobody changes their own organization role.
    */
   async changeRole(caller: Caller, defenderId: string, dto: ChangeRoleDto) {
     this.assertAdmin(caller);
@@ -99,6 +99,30 @@ export class ProgramsService {
         await this.record(tx, caller, 'MEMBER_PROGRAM_ROLE_CHANGED', 'PROGRAM_DEFENDER', defender.id);
       }
       return { success: true, programRole: dto.programRole ?? defender.role, organizationRole: dto.organizationRole ?? membership.role };
+    });
+  }
+
+  /**
+   * Makes a teammate the owner; the caller stays as an administrator. Both change together, and the organization row
+   * is locked, so a workspace never has no owner. Owner actions ask for an authenticator code, so the new owner must have one.
+   */
+  async handOver(caller: Caller, defenderId: string) {
+    return this.prisma.withTenantContext(caller.organizationId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM bbt_core.organizations WHERE id = ${caller.organizationId}::uuid FOR UPDATE`;
+      const keyOf = (userId: string) => ({ organizationId_userId: { organizationId: caller.organizationId, userId } });
+      // Read after the lock: of two handovers at once, the second no longer comes from the owner.
+      const from = await tx.userMembership.findUnique({ where: keyOf(caller.userId) });
+      if (from?.status !== 'ACTIVE' || from.role !== MembershipRole.ORG_OWNER) throw new ForbiddenException('Only the owner can hand over the workspace.');
+      const defender = await tx.programDefender.findFirst({ where: { id: defenderId, organizationId: caller.organizationId, isActive: true }, select: { userId: true, user: { select: { mfaEnabled: true } } } });
+      const to = defender && (await tx.userMembership.findUnique({ where: keyOf(defender.userId) }));
+      if (!defender || to?.status !== 'ACTIVE') throw new NotFoundException('That member is not active.');
+      if (to.role === MembershipRole.ORG_OWNER) throw new ConflictException('That member already owns this workspace.');
+      if (!defender.user.mfaEnabled) throw new ConflictException('They have to turn on two-step sign-in first. An owner needs it.');
+
+      await tx.userMembership.update({ where: keyOf(defender.userId), data: { role: MembershipRole.ORG_OWNER } });
+      await tx.userMembership.update({ where: keyOf(caller.userId), data: { role: MembershipRole.ORG_ADMIN } });
+      await this.record(tx, { ...caller, role: from.role }, 'OWNERSHIP_TRANSFERRED', 'USER', defender.userId);
+      return { success: true, ownerUserId: defender.userId };
     });
   }
 

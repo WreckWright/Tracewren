@@ -1,4 +1,4 @@
-import { Equals, IsNumberString, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { ArrayMaxSize, Equals, IsArray, IsNumberString, IsOptional, IsString, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 
 export class ReplaceAuthenticatorDto {
   @IsString()
@@ -42,4 +42,22 @@ export class DeleteAccountDto {
   @IsString()
   @Equals('DELETE', { message: 'Type DELETE to confirm account deletion.' })
   confirmation!: string;
+
+  /** Workspaces that close because nobody else works there. Each one has to be named. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID(undefined, { each: true })
+  closeWorkspaces?: string[];
+}
+
+export class ExportPageDto {
+  @IsOptional()
+  @IsUUID()
+  after?: string;
+}
+
+export class ExportMessagesDto extends ExportPageDto {
+  @IsUUID()
+  organizationId!: string;
 }

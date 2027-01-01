@@ -45,6 +45,18 @@ export class ProgramsController {
     return this.programs.changeRole(this.caller(req, org, userId), id, dto);
   }
 
+  @Post('defenders/:id/make-owner')
+  @HttpCode(200)
+  @RequireStepUpMfa()
+  handOver(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentOrganization() org: { id: string; slug: string },
+    @CurrentUser('id') userId: string,
+    @Req() req: Request,
+  ) {
+    return this.programs.handOver(this.caller(req, org, userId), id);
+  }
+
   @Get('organizations/:id/github/repositories')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   repositories(@CurrentOrganization() org: { id: string; slug: string }, @CurrentUser('id') userId: string, @Req() req: Request) {
