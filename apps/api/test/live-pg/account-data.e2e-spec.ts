@@ -11,6 +11,7 @@ import request from 'supertest';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { encryptTotpSecret } from '../../src/auth/totp-encryption.js';
 import { bootLiveApp, sessionFor, v6Pair } from '../setup/live-app.js';
 
 const PASSWORD = 'Account-data-passphrase-2027';
@@ -20,7 +21,10 @@ describe('Consent, export and account deletion (live)', () => {
   const legalDir = mkdtempSync(join(tmpdir(), 'bbt-legal-data-'));
   const call = (token: string, method: 'get' | 'post', path: string, body?: object) =>
     request(base)[method](`/api/auth/${path}`).set('Authorization', `Bearer ${token}`).send(body);
-  const remove = async (id: string) => call(await sessionFor(db, id), 'post', 'account/delete', { password: PASSWORD, confirmation: 'DELETE' });
+  const remove = async (id: string, closeWorkspaces?: string[]) => call(await sessionFor(db, id), 'post', 'account/delete', { password: PASSWORD, confirmation: 'DELETE', closeWorkspaces });
+  const handOver = async (token: string, org: string, seat: string) =>
+    request(base).post(`/api/v1/defenders/${seat}/make-owner`).set('Authorization', `Bearer ${token}`).set('x-organization-id', org);
+  const roles = async (org: string) => Object.fromEntries((await db.userMembership.findMany({ where: { organizationId: org } })).map((m) => [m.userId, `${m.role} ${m.status}`]));
 
   async function person(name: string): Promise<string> {
     const id = randomUUID();
@@ -28,7 +32,7 @@ describe('Consent, export and account deletion (live)', () => {
     return id;
   }
   /** A workspace with one program; everyone listed can read its reports. */
-  async function workspace(people: Array<[string, 'ORG_OWNER' | 'ORG_DEFENDER', boolean]>) {
+  async function workspace(people: Array<[string, 'ORG_OWNER' | 'ORG_ADMIN' | 'ORG_DEFENDER', boolean]>) {
     const org = randomUUID(), program = randomUUID(), report = randomUUID();
     await db.organization.create({ data: { id: org, name: 'Data', slug: `data-${org}`, onboardingCompletedAt: new Date() } });
     await db.program.create({ data: { id: program, organizationId: org, name: 'D', slug: `data-${program}`, recoveryPublicKey: armor, policyMarkdown: 'p' } });
@@ -114,10 +118,138 @@ describe('Consent, export and account deletion (live)', () => {
     }
   });
 
+  it('exports every report a researcher sent, page by page, with only what a researcher may see', async () => {
+    const [owner, me, other] = [await person('owner'), await person('sender'), await person('other')];
+    const { org, program, report } = await workspace([[owner, 'ORG_OWNER', true]]);
+    const second = await workspace([[owner, 'ORG_OWNER', true]]);
+    await db.report.update({ where: { id: report }, data: { hunterId: other } });
+    await db.report.update({ where: { id: second.report }, data: { hunterId: me } });
+    const mine = [second.report, ...Array.from({ length: 11 }, () => randomUUID())];
+    await db.report.createMany({
+      data: mine.slice(1).map((id) => ({ id, organizationId: org, programId: program, displayId: `E-${id}`, hunterId: me, operationalLabel: 'INJECTION_VULNERABILITY' as const, assetScope: 'data.test', titleCiphertext: `title-${id}`, encryptedPayload: 'c', payloadBodySha256: 'a'.repeat(64) })),
+    });
+    const message = (lane: 'RESEARCHER_ORG' | 'REVIEWER_INTERNAL', senderUserId: string, encryptedBody: string) => ({ reportId: mine[1], senderActorType: 'DEFENDER' as const, senderUserId, lane, encryptedBody, bodySha256: 'b'.repeat(64) });
+    await db.discussionMessage.createMany({ data: [message('RESEARCHER_ORG', owner, 'for-the-researcher'), message('REVIEWER_INTERNAL', owner, 'team-secret')] });
+    const file = (area: string) => ({ reportId: mine[1], area, r2ObjectKey: randomUUID(), originalFilenameCiphertext: `name-${area}`, fileBytes: 5n, ciphertextSha256: 'c'.repeat(64), encryptedFileKeyPacket: 'k' });
+    await db.attachment.createMany({ data: [file('RESEARCHER'), file('TEAM_ONLY')] });
+
+    const token = await sessionFor(db, me);
+    const seen: Array<{ id: string }> = [];
+    let text = '', after: string | null = null, pages = 0;
+    do {
+      const res: request.Response = await call(token, 'get', `account/export/reports${after ? `?after=${after}` : ''}`);
+      expect(res.status, res.text).toBe(200);
+      seen.push(...res.body.items);
+      text += res.text;
+      after = res.body.next;
+      pages += 1;
+    } while (after);
+    expect(pages).toBe(3);
+    expect(seen.map((r) => r.id).sort((a, b) => a.localeCompare(b))).toEqual([...mine].sort((a, b) => a.localeCompare(b)));
+    expect(text).toContain('for-the-researcher');
+    expect(text).toContain('name-RESEARCHER');
+    expect(text).not.toMatch(/team-secret|name-TEAM_ONLY/);
+    expect((await call(token, 'get', 'account/export/reports?after=nonsense')).status).toBe(400);
+    expect((await call(await sessionFor(db, owner), 'get', 'account/export/reports')).body).toEqual({ items: [], next: null });
+  });
+
+  it('exports the messages a member wrote, not those of others, and only from their own workspaces', async () => {
+    const [owner, me] = [await person('owner'), await person('writer')];
+    const { org, report } = await workspace([[owner, 'ORG_OWNER', true], [me, 'ORG_DEFENDER', true]]);
+    const foreign = await workspace([[owner, 'ORG_OWNER', true]]);
+    const message = (senderUserId: string, encryptedBody: string) => ({ reportId: report, senderActorType: 'DEFENDER' as const, senderUserId, lane: 'REVIEWER_INTERNAL' as const, encryptedBody, bodySha256: 'b'.repeat(64) });
+    await db.discussionMessage.createMany({ data: [...Array.from({ length: 12 }, (_, i) => message(me, `mine-${i}`)), message(owner, 'theirs')] });
+    const token = await sessionFor(db, me);
+    const one = (await call(token, 'get', `account/export/messages?organizationId=${org}`)).body;
+    const two = (await call(token, 'get', `account/export/messages?organizationId=${org}&after=${one.next}`)).body;
+    const bodies = [...one.items, ...two.items].map((m: { encryptedBody: string }) => m.encryptedBody);
+    expect([new Set(bodies).size, bodies.length, two.next]).toEqual([12, 12, null]);
+    expect(bodies).not.toContain('theirs');
+    expect((await call(token, 'get', `account/export/messages?organizationId=${foreign.org}`)).status).toBe(403);
+    expect((await call(token, 'get', 'account/export/messages')).status).toBe(400);
+  });
+
+  it('the owner hands the workspace over, then leaves it', async () => {
+    const [owner, next] = [await person('owner'), await person('next')];
+    const { org } = await workspace([[owner, 'ORG_OWNER', true], [next, 'ORG_DEFENDER', true]]);
+    const seatOf = async (userId: string) => (await db.programDefender.findFirstOrThrow({ where: { organizationId: org, userId } })).id;
+    const token = await sessionFor(db, owner), seat = await seatOf(next);
+    expect((await call(token, 'get', 'account/owned-workspaces')).body).toEqual([{ organizationId: org, name: 'Data', next: 'HAND_OVER', openReports: 1 }]);
+    // Naming it does not close a workspace where other people work.
+    expect((await remove(owner, [org])).status).toBe(409);
+
+    expect((await handOver(await sessionFor(db, owner, false), org, seat)).status).toBe(403); // no fresh authenticator code
+    expect((await handOver(await sessionFor(db, next), org, seat)).status).toBe(403);
+    expect((await handOver(token, org, seat)).body.message).toMatch(/two-step sign-in/);
+    await db.user.update({ where: { id: next }, data: { mfaEnabled: true, totpSecretCipher: encryptTotpSecret('JBSWY3DPEHPK3PXP') } });
+    expect((await handOver(token, org, await seatOf(owner))).status).toBe(409);
+    expect(await roles(org)).toEqual({ [owner]: 'ORG_OWNER ACTIVE', [next]: 'ORG_DEFENDER ACTIVE' });
+
+    const res = await handOver(token, org, seat);
+    expect(res.status, res.text).toBe(200);
+    expect(await roles(org)).toEqual({ [owner]: 'ORG_ADMIN ACTIVE', [next]: 'ORG_OWNER ACTIVE' });
+    expect(await db.auditEvent.findFirstOrThrow({ where: { organizationId: org, action: 'OWNERSHIP_TRANSFERRED' } })).toMatchObject({ actorUserId: owner });
+    expect((await handOver(token, org, await seatOf(owner))).status).toBe(403);
+    expect((await remove(owner)).status).toBe(200);
+    expect(await roles(org)).toEqual({ [owner]: 'ORG_ADMIN INACTIVE', [next]: 'ORG_OWNER ACTIVE' });
+  });
+
+  it('two handovers at once leave one owner; a handover never goes to somebody who is leaving', async () => {
+    const [owner, b, c] = [await person('owner'), await person('b'), await person('c')];
+    const { org } = await workspace([[owner, 'ORG_OWNER', true], [b, 'ORG_DEFENDER', true], [c, 'ORG_DEFENDER', true]]);
+    await db.user.updateMany({ where: { id: { in: [b, c] } }, data: { mfaEnabled: true } });
+    const seat = async (userId: string) => (await db.programDefender.findFirstOrThrow({ where: { organizationId: org, userId } })).id;
+    const token = await sessionFor(db, owner), [sb, sc] = [await seat(b), await seat(c)];
+    expect((await Promise.all([handOver(token, org, sb), handOver(token, org, sc)])).map((r) => r.status).sort((x, y) => x - y)).toEqual([200, 403]);
+    const owners = () => db.userMembership.findMany({ where: { organizationId: org, role: 'ORG_OWNER', status: 'ACTIVE' } });
+    const [now] = await owners();
+    expect(await owners()).toHaveLength(1);
+
+    await db.user.updateMany({ where: { id: { in: [b, c] } }, data: { mfaEnabled: false } }); // so that account deletion asks for the password only
+    const leaver = now.userId === b ? c : b;
+    await db.user.update({ where: { id: leaver }, data: { mfaEnabled: false } });
+    const nowToken = await sessionFor(db, now.userId), leaverSeat = now.userId === b ? sc : sb;
+    await Promise.all([remove(leaver), db.user.update({ where: { id: leaver }, data: { mfaEnabled: true } }).then(() => handOver(nowToken, org, leaverSeat))]);
+    expect(await owners()).toHaveLength(1);
+  });
+
+  it('the last person closes the workspace with their account, but only on purpose and with nothing open', async () => {
+    const [owner, left] = [await person('owner'), await person('left')];
+    const { org, program, report } = await workspace([[owner, 'ORG_OWNER', true], [left, 'ORG_ADMIN', false]]);
+    await db.organization.update({ where: { id: org }, data: { domain: `${org}.test`, domainVerified: true, slackWebhookCipher: 'hook' } });
+    await db.organizationGithubConfig.create({ data: { organizationId: org, tokenCipher: 'pat' } });
+    await db.programInvitation.create({ data: { organizationId: org, programId: program, tokenHash: randomUUID(), inviteeEmail: 'late@data.test', expiresAt: new Date(Date.now() + 3_600_000) } });
+    const owned = async () => (await call(await sessionFor(db, owner), 'get', 'account/owned-workspaces')).body[0].next;
+    const stored = async () => ({ org: await db.organization.findUniqueOrThrow({ where: { id: org } }), program: await db.program.findUniqueOrThrow({ where: { id: program } }), roles: await roles(org) });
+    const before = await stored();
+
+    expect(await owned()).toBe('DECIDE_REPORTS');
+    expect((await remove(owner, [org])).status).toBe(409);
+    await db.report.update({ where: { id: report }, data: { state: 'REJECTED_INVALID' } });
+    expect(await owned()).toBe('CLOSES');
+    expect((await remove(owner)).status).toBe(409);
+    expect((await remove(owner, [randomUUID()])).status).toBe(409);
+    expect(await stored()).toEqual(before);
+
+    const res = await remove(owner, [org]);
+    expect(res.status, res.text).toBe(200);
+    const after = await stored();
+    expect(after.org).toMatchObject({ domain: null, domainVerified: false, slackWebhookCipher: null });
+    expect(after.program).toMatchObject({ visibility: 'INVITE_ONLY' });
+    expect(after.program.submissionsPausedAt).not.toBeNull();
+    expect(after.roles).toEqual({ [owner]: 'ORG_OWNER INACTIVE', [left]: 'ORG_ADMIN INACTIVE' });
+    expect(await db.organizationGithubConfig.count({ where: { organizationId: org } })).toBe(0);
+    expect(await db.programInvitation.count({ where: { organizationId: org } })).toBe(0);
+    expect(await db.report.count({ where: { id: report } })).toBe(1);
+    expect((await request(base).get(`/api/v1/public/programs/${after.program.slug}`)).status).toBe(404);
+    const log = await db.auditEvent.findMany({ where: { organizationId: org }, orderBy: { tenantSeqNo: 'asc' } });
+    expect(log.map((e) => e.action)).toEqual(['DEFENDER_OFFBOARDED', 'WORKSPACE_CLOSED', 'MEMBER_ACCOUNT_DELETED']);
+  });
+
   it('two owners who delete at the same moment leave one owner', async () => {
     const owners = [await person('a'), await person('b')];
     const { org } = await workspace([[owners[0], 'ORG_OWNER', false], [owners[1], 'ORG_OWNER', false]]);
-    const done = await Promise.all(owners.map(remove));
+    const done = await Promise.all(owners.map((id) => remove(id)));
     expect(done.map((r) => r.status).sort((a, b) => a - b)).toEqual([200, 409]);
     expect(await db.userMembership.count({ where: { organizationId: org, role: 'ORG_OWNER', status: 'ACTIVE' } })).toBe(1);
   });

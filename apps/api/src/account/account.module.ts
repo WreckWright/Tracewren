@@ -5,6 +5,7 @@ import { AuditModule } from '../audit/audit.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { KeysModule } from '../keys/keys.module.js';
 import { AccountController } from './account.controller.js';
+import { AccountExportService } from './account-export.service.js';
 import { AccountService } from './account.service.js';
 import { LegalController, SecurityController } from './security.controller.js';
 import { SecurityService } from './security.service.js';
@@ -13,6 +14,6 @@ import { SecurityService } from './security.service.js';
 @Module({
   imports: [PrismaModule, EmailModule, AuthModule, AuditModule, KeysModule],
   controllers: [AccountController, SecurityController, LegalController],
-  providers: [AccountService, SecurityService],
+  providers: [AccountService, AccountExportService, SecurityService],
 })
 export class AccountModule {}

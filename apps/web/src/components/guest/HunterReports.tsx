@@ -4,12 +4,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Figure } from "@/components/figures/Figure";
 import { InboxDrawer } from "@/components/inbox/InboxDrawer";
-import { SitePage } from "@/components/site/SitePage";
 import { Note, Severity, severityOf, StatePanel } from "@/components/ui/Bits";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { MiniTrack } from "@/components/ui/Track";
-import { KeySessionProvider, useKeySession, useSealed } from "@/components/workspace/key-session";
+import { useKeySession, useSealed } from "@/components/workspace/key-session";
 import { UnlockDialog } from "@/components/workspace/shell/UnlockDialog";
 import { readApiError } from "@/lib/api-client";
 import { useLive } from "@/lib/live";
@@ -17,6 +16,7 @@ import { isArmoredPgpMessage } from "@/lib/openpgp-v6";
 import type { PublicProgram } from "@/lib/public-programs";
 import { problemKind, shortDate, stateWords, trackOf } from "@/lib/report-words";
 import { useInbox } from "@/lib/use-inbox";
+import { ResearcherPage } from "./ResearcherPage";
 import styles from "./guest.module.css";
 import { Loading } from "@/components/ui/Loading";
 
@@ -140,5 +140,5 @@ function List() {
 
 /** Every report a signed-in researcher sent, and the private programs that invited them. */
 export function HunterReports() {
-  return <SitePage footer={false}><KeySessionProvider><List /></KeySessionProvider></SitePage>;
+  return <ResearcherPage><List /></ResearcherPage>;
 }

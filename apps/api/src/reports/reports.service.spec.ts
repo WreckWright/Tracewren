@@ -35,6 +35,7 @@ describe('ReportsService (End-to-End Vertical Slice)', () => {
 
   beforeEach(() => {
     mockPrisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       withTenantContext: vi.fn(async (_orgId: string, fn: any) => fn(mockPrisma)),
       submissionSession: {
         findFirst: vi.fn().mockResolvedValue({

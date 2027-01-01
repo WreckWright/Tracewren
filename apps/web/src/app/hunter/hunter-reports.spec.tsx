@@ -46,6 +46,23 @@ const keyInBrowser = () => vi.mocked(listEncryptedKeys).mockResolvedValue([{ fin
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("new terms on a researcher's pages", () => {
+  it("asks on the list and on a report, and opens the page after acceptance", async () => {
+    const routes = { "GET /api/auth/consent": () => json({ required: true, pending: { terms: "2", privacy: null } }), "POST /api/auth/consent": () => json({ accepted: [] }), "GET /api/v1/hunter/reports": () => json([row]), "GET /api/v1/hunter/reports/rep-1": () => json(report()) };
+    serve(routes);
+    const list = renderWithMantine(<HunterReportsPage />);
+    expect(await screen.findByText("We have updated our terms.")).toBeTruthy();
+    expect(screen.queryByText("New report")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Accept and continue" }));
+    expect(await screen.findByTestId("hunter-report-rep-1")).toBeTruthy();
+    list.unmount();
+    setMockParams({ id: "rep-1" });
+    renderWithMantine(<HunterReportPage />);
+    expect(await screen.findByText("We have updated our terms.")).toBeTruthy();
+  });
+});
+
 describe("researcher's list (/hunter/reports, FR-1.3)", () => {
   it("asks a visitor to sign in and brings them back", async () => {
     serve({ "GET /api/v1/hunter/reports": () => json({}, 401) });

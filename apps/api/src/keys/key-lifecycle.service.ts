@@ -81,7 +81,7 @@ export class KeyLifecycleService {
    */
   async removeDefender(
     tx: PrismaService,
-    { organizationId, programId, defender, actorUserId }: { organizationId: string; programId: string; defender: { id: string; userId: string }; actorUserId: string },
+    { organizationId, programId, defender, actorUserId, closing = false }: { organizationId: string; programId: string; defender: { id: string; userId: string }; actorUserId: string; /** The whole workspace closes, so nobody has to stay. */ closing?: boolean },
   ) {
     await tx.programDefender.update({
       where: { id: defender.id },
@@ -95,7 +95,7 @@ export class KeyLifecycleService {
     });
     // Counted after the update above, which holds the program row: two removals at once cannot both pass.
     // Without a defender, new reports would be sealed to the offline recovery key alone.
-    if ((await tx.programDefender.count({ where: { programId, organizationId, isActive: true } })) === 0) {
+    if (!closing && (await tx.programDefender.count({ where: { programId, organizationId, isActive: true } })) === 0) {
       throw new ConflictException('This is the only person who can read the reports of this program. Add somebody else first.');
     }
 

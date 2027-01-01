@@ -47,6 +47,7 @@ describe('Reports controller, service & DTO full line coverage', () => {
 
   it('covers ReportsService unscored submit, missing organizationId, and missing report', async () => {
     const prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       withTenantContext: vi.fn(async (_orgId: string, fn: any) => fn(prisma)),
       submissionSession: {
         findFirst: vi.fn().mockResolvedValue({ id: 'ss-1', status: SubmissionSessionStatus.OPEN, expiresAt: new Date(Date.now() + 60_000) }),

@@ -5,9 +5,9 @@ import { useEffect, useState } from "react";
 import { Figure } from "@/components/figures/Figure";
 import { StatePanel } from "@/components/ui/Bits";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { KeySessionProvider } from "@/components/workspace/key-session";
 import { UnlockForm } from "@/components/workspace/shell/UnlockDialog";
 import { ReportCase } from "./ReportCase";
+import { ResearcherPage } from "./ResearcherPage";
 import { useHunterReport } from "./use-hunter-report";
 import styles from "./guest.module.css";
 import { Loading } from "@/components/ui/Loading";
@@ -41,9 +41,9 @@ function Hunter({ id }: { id: string }) {
 export function HunterReport() {
   const id = useParams<{ id: string }>()?.id ?? "";
   return (
-    <KeySessionProvider>
+    <ResearcherPage>
       <div className={styles.back}><ButtonLink kind="plain" icon="back" href="/hunter/reports">Your reports</ButtonLink></div>
       <Hunter key={id} id={id} />
-    </KeySessionProvider>
+    </ResearcherPage>
   );
 }
