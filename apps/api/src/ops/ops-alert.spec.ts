@@ -32,7 +32,7 @@ describe('operations alerts', () => {
     expect(sendMail).toHaveBeenCalledTimes(1);
     const mail = sendMail.mock.calls[0][0];
     expect(mail.to).toBe('owner@example.test');
-    expect(mail.subject).toBe('[Tracewren] Prisma database exception [P2010]');
+    expect(mail.subject).toBe('[Wreckwren] Prisma database exception [P2010]');
     expect(JSON.stringify(mail)).not.toMatch(/secret finding|anna/);
     logger.error('Another failure', 'Other');
     await settle();

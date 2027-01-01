@@ -139,7 +139,7 @@ describe('SecurityService — Consent Gate, Data Export & Account Deletion', () 
 
     const service = makeService(prisma);
     const exported = await service.exportAccountData(USER_ID);
-    expect(exported.schema).toBe('tracewren-account-export-v1');
+    expect(exported.schema).toBe('wreckwren-account-export-v1');
     expect(exported.account.email).toBe('alice@example.com');
     expect('passwordHash' in exported.account).toBe(false);
     expect('totpSecretCipher' in exported.account).toBe(false);

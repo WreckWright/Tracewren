@@ -1,10 +1,10 @@
 version: DRAFT-2026-12-30
 
-This policy explains what personal data Tracewren uses, why, who receives it, how long it is kept, and what your rights are.
+This policy explains what personal data Wreckwren uses, why, who receives it, how long it is kept, and what your rights are.
 
 ## 1. Who is responsible
 
-The controller is **Taha Asadullah**, Lahore, Pakistan ("Tracewren", "we").
+The controller is **Taha Asadullah**, Lahore, Pakistan ("Wreckwren", "we").
 
 - Postal address: [POSTAL ADDRESS]
 - Email for privacy questions and requests: [PRIVACY EMAIL]
@@ -127,7 +127,7 @@ You can complain to a data protection authority, in particular where you live, w
 
 ## 11. Age
 
-Tracewren is for people who are 18 or older. If we learn that a younger person has an account, we close it and delete the data.
+Wreckwren is for people who are 18 or older. If we learn that a younger person has an account, we close it and delete the data.
 
 ## 12. Changes
 

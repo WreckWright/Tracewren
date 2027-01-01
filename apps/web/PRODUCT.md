@@ -15,7 +15,7 @@ Two audiences, served equally on public surfaces (confirmed 2026-12-18):
 
 ## Product Purpose
 
-Tracewren is a **private bug bounty platform** (confirmed 2026-12-20): a two-sided platform in the HackerOne / Bugcrowd category, made private, end-to-end encrypted and affordable for small teams. Under the hood it is a multi-tenant vulnerability disclosure platform. It gives a team a `security.txt` beacon and public program page, an intake where reports are encrypted in the researcher's browser before they leave it, and a fix tracker that will not close a report without stated proof. Success: a report goes from private submission to a verified, deployed fix with an honest record of how it was verified.
+Wreckwren is a **private bug bounty platform** (confirmed 2026-12-20): a two-sided platform in the HackerOne / Bugcrowd category, made private, end-to-end encrypted and affordable for small teams. Under the hood it is a multi-tenant vulnerability disclosure platform. It gives a team a `security.txt` beacon and public program page, an intake where reports are encrypted in the researcher's browser before they leave it, and a fix tracker that will not close a report without stated proof. Success: a report goes from private submission to a verified, deployed fix with an honest record of how it was verified.
 
 ## Positioning
 
@@ -38,10 +38,10 @@ Tracewren is a **private bug bounty platform** (confirmed 2026-12-20): a two-sid
 
 ## Brand Commitments
 
-- Name: **Tracewren** (DEC-043; `src/lib/brand.ts`). Founder and sole author: Taha Asadullah (Wreckwright).
+- Name: **Wreckwren** (DEC-058, before that Tracewren; `src/lib/brand.ts`). Founder and sole author: Taha Asadullah (Wreckwright).
 - Public surfaces must feel **calm, trustworthy, premium and modern** (confirmed 2026-12-20). Category reference: HackerOne / Bugcrowd. Trust and tone reference: 1Password / Proton. Hero mixes real product UI with a brand visual. Literal metaphors (evidence bags, stamps, forms) were rejected as cold and bureaucratic. Generic SaaS templates (dark hero + product card + card grids) were rejected as AI slop (2026-12-20).
 - Colour, type, layout and components: `DESIGN.md` (navy, light first; confirmed 2026-12-22, DEC-043, replacing frost teal). Pages keep different compositions and a clear professional structure. No people and no decorative pictures.
-- No payout claims: the MVP has no payout rails (BRD section 152). Say rewards are set by each program, never that Tracewren pays researchers.
+- No payout claims: the MVP has no payout rails (BRD section 152). Say rewards are set by each program, never that Wreckwren pays researchers.
 - No pricing, customer logos, testimonials, usage numbers or benchmarks on public surfaces until real (confirmed 2026-12-18). Illustrative report data must be labelled as a sample. The fictional testimonials, defender list and wordmarks of the earlier demo build were removed on 2026-12-22; do not bring them back. One exception since 2026-12-25: the example quotes on the landing page, signed with roles only and labelled as examples in the section itself (`DESIGN.md`).
 - Earlier visual explorations (FigCraft v3–v6, web theme iterations) are not binding; new surfaces derive from the product, not prior designs (confirmed 2026-12-18).
 

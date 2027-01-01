@@ -1,4 +1,4 @@
-# Tracewren
+# Wreckwren
 
 A place to report security problems in private, and to prove that they are fixed. Reports are encrypted in the browser, so the server stores text it cannot read. The project documents use its first name, BugBountyTrack.
 

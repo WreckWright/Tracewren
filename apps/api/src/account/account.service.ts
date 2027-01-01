@@ -48,7 +48,7 @@ export class AccountService {
     const sending = this.email
       .sendTemplatedMail({
         to: email,
-        subject: 'Reset your BugBountyTracker password',
+        subject: 'Reset your Wreckwren password',
         text: `Someone asked to reset the password for this account. If it was you, open this link within 30 minutes:\n\n${link}\n\nIf it was not you, ignore this email; your password stays the same.`,
         templateName: 'password-reset',
         templateData: { subject: 'Reset your password', link },

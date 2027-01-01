@@ -10,5 +10,5 @@ We consider security research conducted under this policy to be authorized. We w
 * Associated web endpoints and APIs.
 
 ## 3. How to Report
-Send reports through this program's page on BugBountyTracker. Your browser encrypts the report before it is sent, so only this team can read it.`;
+Send reports through this program's page on Wreckwren. Your browser encrypts the report before it is sent, so only this team can read it.`;
 }

@@ -36,7 +36,7 @@ describe('team Slack webhook (BR-5.3)', () => {
       JSON.stringify({ eventType: 'REPORT_STATE_CHANGED', reportId: 'r-1', displayId: 'ACME-7', operationalLabel: 'INJECTION_VULNERABILITY', fromState: 'TRIAGING', toState: 'ACCEPTED', titleCiphertext: 'SECRET' }),
       'https://app.example/',
     );
-    expect(text).toBe('Report status changed on ACME-7 [INJECTION_VULNERABILITY]: TRIAGING to ACCEPTED. Open it in BugBountyTracker: https://app.example/workspace?report=r-1');
+    expect(text).toBe('Report status changed on ACME-7 [INJECTION_VULNERABILITY]: TRIAGING to ACCEPTED. Open it in Wreckwren: https://app.example/workspace?report=r-1');
     expect(text).not.toContain('SECRET');
   });
 
