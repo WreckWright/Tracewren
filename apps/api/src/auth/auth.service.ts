@@ -408,7 +408,10 @@ export class AuthService {
       throw new UnauthorizedException('Password is required.');
     }
 
-    await this.assertLoginNotRateLimited(normalizedEmail, ipAddress || 'unknown');
+    const accountHash = this.loginBucketHash('account', normalizedEmail);
+    const ipHash = this.loginBucketHash('ip', ipAddress || 'unknown');
+    // Count the attempt atomically BEFORE checking credentials so concurrent bursts cannot slip past the cap.
+    await this.consumeLoginAttempt(accountHash, ipHash);
 
     // 1. Find user by email (avoid joining FORCE RLS tenant tables before tenant context is set)
     const user = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -422,14 +425,12 @@ export class AuthService {
           // Suppress timing verification failure
         }
       }
-      await this.consumeLoginAttempt(normalizedEmail, ipAddress || 'unknown');
       throw new UnauthorizedException('Invalid email or password.');
     }
 
     // 3. Verify Argon2id password hash
     const isPasswordValid = await argon2.verify(user.passwordHash, dto.password!);
     if (!isPasswordValid) {
-      await this.consumeLoginAttempt(normalizedEmail, ipAddress || 'unknown');
       throw new UnauthorizedException('Invalid email or password.');
     }
 
@@ -447,10 +448,11 @@ export class AuthService {
       if (dto.recoveryCode) {
         // A lost phone (G-04): one unused recovery code stands in for the authenticator, once.
         if (!(await consumeRecoveryCode(this.prisma, user.id, dto.recoveryCode))) {
-          await this.consumeLoginAttempt(normalizedEmail, ipAddress || 'unknown');
           throw new UnauthorizedException('That recovery code is not valid or was already used.');
         }
       } else if (!hasTotp || !dto.totpCode) {
+        // Password was valid; do not penalize the legitimate step-1 MFA prompt.
+        await this.refundLoginAttempt(accountHash, ipHash);
         return {
           success: false,
           mfaRequired: true,
@@ -459,7 +461,6 @@ export class AuthService {
       } else {
         const matchedCounter = matchTotpCounter(totpSecret, dto.totpCode);
         if (matchedCounter === null) {
-          await this.consumeLoginAttempt(normalizedEmail, ipAddress || 'unknown');
           throw new UnauthorizedException('Invalid 6-digit TOTP authenticator code.');
         }
         const consumed = await this.prisma.$executeRawUnsafe(
@@ -468,7 +469,6 @@ export class AuthService {
           user.id,
         );
         if (consumed !== 1) {
-          await this.consumeLoginAttempt(normalizedEmail, ipAddress || 'unknown');
           throw new UnauthorizedException('Invalid 6-digit TOTP authenticator code.');
         }
       }
@@ -492,8 +492,9 @@ export class AuthService {
     });
     await this.prisma.$executeRawUnsafe(
       `DELETE FROM bbt_core.auth_login_attempt_buckets WHERE key_hash = $1`,
-      this.loginBucketHash('account', normalizedEmail),
+      accountHash,
     );
+    await this.refundLoginAttempt(ipHash);
 
     // user_memberships is FORCE RLS (own rows via app.current_user_id); read it in user context.
     const activeMemberships = await this.prisma.withUserContext(user.id, (tx) =>
@@ -525,57 +526,39 @@ export class AuthService {
     return createHash('sha256').update(`login:${scope}:${value}`).digest('hex');
   }
 
-  private async assertLoginNotRateLimited(email: string, ipAddress: string): Promise<void> {
-    const accountHash = this.loginBucketHash('account', email);
-    const ipHash = this.loginBucketHash('ip', ipAddress);
-    const rows = await this.prisma.$queryRawUnsafe<
-      Array<{ key_hash: string; attempt_count: number; retry_after_seconds: number }>
-    >(
-      `SELECT key_hash, attempt_count, GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + interval '15 minutes' - now()))))::int AS retry_after_seconds FROM bbt_core.auth_login_attempt_buckets WHERE key_hash IN ($1, $2) AND window_started_at > now() - interval '15 minutes'`,
-      accountHash,
-      ipHash,
-    );
-    const limits = new Map<string, number>([
-      [accountHash, 5],
-      [ipHash, 20],
-    ]);
-    const exceeded = rows.filter((row) => {
-      const limit = limits.get(row.key_hash);
-      return limit !== undefined && Number(row.attempt_count) >= limit;
-    });
-    if (exceeded.length > 0) {
-      const retryAfterSeconds = Math.max(
-        ...exceeded.map((row) => Number(row.retry_after_seconds ?? 1)),
-      );
-      throw new HttpException(
-        { message: 'Too many login attempts. Please retry later.', retryAfterSeconds },
-        HttpStatus.TOO_MANY_REQUESTS,
+  /** Gives back one counted attempt in each bucket, for an attempt that turned out not to be a wrong guess. */
+  private async refundLoginAttempt(...keyHashes: string[]): Promise<void> {
+    for (const keyHash of keyHashes) {
+      await this.prisma.$executeRawUnsafe(
+        `UPDATE bbt_core.auth_login_attempt_buckets SET attempt_count = GREATEST(0, attempt_count - 1), updated_at = now() WHERE key_hash = $1`,
+        keyHash,
       );
     }
   }
 
-  private async consumeLoginAttempt(email: string, ipAddress: string): Promise<void> {
-    const buckets = [
-      { hash: this.loginBucketHash('account', email), limit: 5 },
-      { hash: this.loginBucketHash('ip', ipAddress), limit: 20 },
-    ];
-    const results: Array<{ attempt_count: number; retry_after_seconds: number }> = [];
-    for (const bucket of buckets) {
-      const rows = await this.prisma.$queryRawUnsafe<Array<{ attempt_count: number; retry_after_seconds: number }>>(
-        `INSERT INTO bbt_core.auth_login_attempt_buckets (key_hash, attempt_count, window_started_at, updated_at) VALUES ($1, 1, now(), now()) ON CONFLICT (key_hash) DO UPDATE SET attempt_count = CASE WHEN bbt_core.auth_login_attempt_buckets.window_started_at <= now() - interval '15 minutes' THEN 1 ELSE bbt_core.auth_login_attempt_buckets.attempt_count + 1 END, window_started_at = CASE WHEN bbt_core.auth_login_attempt_buckets.window_started_at <= now() - interval '15 minutes' THEN now() ELSE bbt_core.auth_login_attempt_buckets.window_started_at END, updated_at = now() RETURNING attempt_count, GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + interval '15 minutes' - now()))))::int AS retry_after_seconds`,
-        bucket.hash,
-      );
-      results.push({
-        attempt_count: Number(rows[0]?.attempt_count ?? 0),
-        retry_after_seconds: Number(rows[0]?.retry_after_seconds ?? 1),
-      });
+  /**
+   * Counts the attempt before any credential is read. The address comes first: once it is blocked it must not
+   * reach the account buckets, or one blocked address could lock any number of accounts.
+   */
+  private async consumeLoginAttempt(accountHash: string, ipHash: string): Promise<void> {
+    await this.countLoginAttempt(ipHash, 20);
+    try {
+      await this.countLoginAttempt(accountHash, 5);
+    } catch (error) {
+      // Retrying a locked account is not a guess, so it must not use up a shared address's allowance.
+      await this.refundLoginAttempt(ipHash);
+      throw error;
     }
+  }
 
-    const exceeded = results.filter((result, index) => result.attempt_count > buckets[index].limit);
-    if (exceeded.length > 0) {
-      const retryAfterSeconds = Math.max(...exceeded.map((result) => result.retry_after_seconds));
+  private async countLoginAttempt(keyHash: string, limit: number): Promise<void> {
+    const rows = await this.prisma.$queryRawUnsafe<Array<{ attempt_count: number; retry_after_seconds: number }>>(
+      `INSERT INTO bbt_core.auth_login_attempt_buckets (key_hash, attempt_count, window_started_at, updated_at) VALUES ($1, 1, now(), now()) ON CONFLICT (key_hash) DO UPDATE SET attempt_count = CASE WHEN bbt_core.auth_login_attempt_buckets.window_started_at <= now() - interval '15 minutes' THEN 1 ELSE bbt_core.auth_login_attempt_buckets.attempt_count + 1 END, window_started_at = CASE WHEN bbt_core.auth_login_attempt_buckets.window_started_at <= now() - interval '15 minutes' THEN now() ELSE bbt_core.auth_login_attempt_buckets.window_started_at END, updated_at = now() RETURNING attempt_count, GREATEST(1, CEIL(EXTRACT(EPOCH FROM (window_started_at + interval '15 minutes' - now()))))::int AS retry_after_seconds`,
+      keyHash,
+    );
+    if (Number(rows[0]?.attempt_count ?? 0) > limit) {
       throw new HttpException(
-        { message: 'Too many login attempts. Please retry later.', retryAfterSeconds },
+        { message: 'Too many login attempts. Please retry later.', retryAfterSeconds: Number(rows[0]?.retry_after_seconds ?? 1) },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }

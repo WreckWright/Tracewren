@@ -36,12 +36,12 @@ export interface ConsentInput {
 }
 
 /** Every published document must be accepted in its current version. Unpublished ones are not mentioned at all. */
-export function requireConsent(input: ConsentInput): LegalDocument[] {
+export function requireConsent(input: ConsentInput, slugs: readonly LegalSlug[] = ['terms', 'privacy']): LegalDocument[] {
   const wanted: Array<[LegalSlug, string | undefined]> = [
     ['terms', input.acceptedTermsVersion],
     ['privacy', input.acceptedPrivacyVersion],
   ];
-  return wanted.flatMap(([slug, accepted]) => {
+  return wanted.filter(([slug]) => slugs.includes(slug)).flatMap(([slug, accepted]) => {
     const current = readLegalDocument(slug);
     if (!current) return [];
     if (accepted !== current.version) {
@@ -58,5 +58,40 @@ export async function recordConsent(tx: Prisma.TransactionClient, userId: string
   if (documents.length === 0) return;
   await tx.userConsent.createMany({
     data: documents.map((d) => ({ userId, document: d.document, version: d.version, textSha256: d.sha256 })),
+    skipDuplicates: true, // a second click on Accept
   });
+}
+
+export interface PendingConsentStatus {
+  required: boolean;
+  pending: { terms: string | null; privacy: string | null };
+}
+
+/**
+ * Checks whether the user still needs to accept a newly published version of Terms or Privacy.
+ * When a document is not published (null), nothing is required. The version decides: one acceptance per version is
+ * stored, and apps/api/legal/README.md asks for a new version whenever the text changes.
+ */
+export async function findPendingConsents(
+  prisma: { userConsent: { findMany: (args: { where: { userId: string }; select: { document: true; version: true } }) => Promise<Array<{ document: string; version: string }>> } },
+  userId: string,
+): Promise<PendingConsentStatus> {
+  const currentTerms = readLegalDocument('terms');
+  const currentPrivacy = readLegalDocument('privacy');
+  if (!currentTerms && !currentPrivacy) {
+    return { required: false, pending: { terms: null, privacy: null } };
+  }
+  const existing = await prisma.userConsent.findMany({
+    where: { userId },
+    select: { document: true, version: true },
+  });
+  const hasAccepted = (doc: LegalDocument | null) =>
+    !doc || existing.some((row) => row.document === doc.document && row.version === doc.version);
+
+  const pendingTerms = hasAccepted(currentTerms) ? null : currentTerms!.version;
+  const pendingPrivacy = hasAccepted(currentPrivacy) ? null : currentPrivacy!.version;
+  return {
+    required: Boolean(pendingTerms || pendingPrivacy),
+    pending: { terms: pendingTerms, privacy: pendingPrivacy },
+  };
 }

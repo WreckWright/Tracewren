@@ -454,7 +454,7 @@ export class ReportsService {
     }
 
     this.logger.log(
-      `Report submitted [${outcome.createdReport.id}] (${isGuest ? 'GUEST' : 'HUNTER'}) with score [${outcome.createdReport.cvssScore ?? 'UNSCORED'}] for org [${outcome.program.organization.slug}].`,
+      `Report submitted [${outcome.createdReport.id}] (${isGuest ? 'GUEST' : 'HUNTER'}) with score [${outcome.createdReport.cvssScore ? String(outcome.createdReport.cvssScore) : 'UNSCORED'}] for org [${outcome.program.organization.slug}].`,
     );
 
     return outcome.response;
@@ -514,7 +514,7 @@ export class ReportsService {
     reportId: string,
     organizationId: string,
     organizationSlug: string,
-    actor: { userId: string; role?: MembershipRole | string; mfaVerifiedAt?: Date | string | null },
+    actor: { userId: string; role?: string; mfaVerifiedAt?: Date | string | null },
     dto: TransitionReportStateDto,
   ) {
     this.requireAudit();

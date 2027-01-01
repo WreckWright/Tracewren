@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { generateTotpCode } from './totp.util.js';
 import { encryptTotpSecret } from './totp-encryption.js';
-import * as argon2 from 'argon2';
 import { createAuthServiceMockPrisma } from '../../test/setup/auth-service-mock.js';
 
 describe('AuthService (onboarding, domain verification, TOTP enrollment)', () => {

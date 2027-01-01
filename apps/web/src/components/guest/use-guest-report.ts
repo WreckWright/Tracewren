@@ -151,7 +151,10 @@ export function useGuestReport() {
     if (!key.unlocked) throw new Error("Unlock the report first. A file is signed with your key.");
     const { publicKeys } = await keyring();
     const send = async (step: "reserve" | "commit", action: GuestMutationAction, sha256: string, body: object) => {
-      const { proof: { payloadSha256: _signed, ...proof }, headers } = await prove(action, sha256, report.stateVersion);
+      const { proof: signed, headers } = await prove(action, sha256, report.stateVersion);
+      // The server works the hash out itself; everything else that was signed must be sent.
+      const proof: Partial<typeof signed> = { ...signed };
+      delete proof.payloadSha256;
       return fetch(`${base}/guest/attachments/${step}`, { method: "POST", headers: { ...headers, "X-Guest-Token": accessToken.trim() }, body: JSON.stringify({ ...body, ...proof }) });
     };
     await sealAndUploadFile({

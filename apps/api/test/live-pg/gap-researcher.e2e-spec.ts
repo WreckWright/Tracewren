@@ -232,7 +232,7 @@ describe('Researcher with an account, and guest files (live)', () => {
 
     // Re-sealing cannot hand them over either: the inventory says which files are the team's.
     const inventory = await as(http().get(`/api/v1/reports/${reportId}/rewrap-inventory`), owner).set('x-organization-id', ORG);
-    expect(inventory.body.attachments.filter((a: any) => ['TEAM_ONLY', 'FIX_PROOF'].includes(a.area)).map((a: any) => a.id).sort()).toEqual([...hidden].sort());
+    expect(inventory.body.attachments.filter((a: any) => ['TEAM_ONLY', 'FIX_PROOF'].includes(a.area)).map((a: any) => String(a.id)).sort((a: string, b: string) => a.localeCompare(b))).toEqual([...hidden].sort((a, b) => a.localeCompare(b)));
 
     // Audit #184 F1: a request that calls the researcher's key a team key is refused, and nothing changes.
     const inv = inventory.body, both = await seal('again', ownerKey, resKey), team = await seal('again', ownerKey);

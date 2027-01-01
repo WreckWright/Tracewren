@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AccountDataSettings } from "@/components/settings/AccountDataSettings";
 import { DeviceSettings } from "@/components/settings/DeviceSettings";
 import { GithubSettings } from "@/components/settings/GithubSettings";
 import { KeysSettings } from "@/components/settings/KeysSettings";
@@ -14,7 +15,7 @@ import { StorageQuotaPanel } from "@/components/workspace/quota/StorageQuotaPane
 import type { Membership, UserProfile } from "@/components/workspace/types";
 
 const GROUPS = [
-  { title: "You", items: [["keys", "Your keys"], ["sign-in", "Two-step sign-in"], ["devices", "Devices"]] },
+  { title: "You", items: [["keys", "Your keys"], ["sign-in", "Two-step sign-in"], ["devices", "Devices"], ["account", "Account & data"]] },
   { title: "This workspace", items: [["recovery", "Recovery key"], ["reseal", "Re-seal reports"], ["storage", "Storage"], ["github", "GitHub"], ["slack", "Slack"]] },
 ] as const;
 /** Section names used in links before the redesign. */
@@ -56,6 +57,7 @@ export function SettingsView({ org, user, hash, onMfa }: { org: Membership | nul
         {here === "keys" && <SettingsSection id="keys" title="Your keys" description="These open the reports sealed to you, and every reply to them. Only the public half is on our server."><KeysSettings userName={user.fullName || user.email} userEmail={user.email} mfaEnabled={user.mfaEnabled} onRewrapNeeded={() => setStale((n) => n + 1)} /></SettingsSection>}
         {here === "sign-in" && <SettingsSection id="sign-in" title="Two-step sign-in" description="Your password and a code from your phone. One without the other opens nothing."><SignInSettings email={user.email} mfaEnabled={user.mfaEnabled} onEnrolled={onMfa} /></SettingsSection>}
         {here === "devices" && <SettingsSection id="devices" title="Devices" description="Every browser where your account is signed in right now."><DeviceSettings /></SettingsSection>}
+        {here === "account" && <SettingsSection id="account" title="Account & data" description="Download a copy of your account data or permanently close your account."><AccountDataSettings email={user.email} mfaEnabled={user.mfaEnabled} /></SettingsSection>}
         {org && here === "recovery" && <SettingsSection id="recovery" title="Recovery key" description="The key you keep offline. It opens every report if all your defenders lose theirs."><RecoveryKeySettings key={id} organizationId={id} organizationName={org.organizationName} isOwner={isOwner} /></SettingsSection>}
         {org && here === "reseal" && <SettingsSection id="reseal" title="Re-seal reports" description="When someone leaves or a key changes, older reports are sealed again for the people who should still read them. It happens on this device."><RewrapSettings key={id} organizationId={id} stale={stale} /></SettingsSection>}
         {org && here === "storage" && <SettingsSection id="storage" title="Storage" description="Space for researcher replies and security actions is kept aside, so a full workspace never blocks them."><StorageQuotaPanel key={id} orgId={id} role={org.role} /></SettingsSection>}

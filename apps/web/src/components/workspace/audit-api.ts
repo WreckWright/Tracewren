@@ -44,6 +44,7 @@ const ACTIONS: Record<string, string> = {
   REOPEN_SPAM_RECOVERY: "Restored from spam",
   REPORT_KEY_REWRAPPED: "Re-sealed for the current team",
   DEFENDER_OFFBOARDED: "Someone was removed from a program",
+  MEMBER_ACCOUNT_DELETED: "A member deleted their account",
   PROGRAM_INVITATION_DISPATCHED: "Someone was invited to a program",
   RECOVERY_KEY_ROTATED: "Recovery key replaced",
   USER_KEY_REVOKED: "A personal key was revoked",

@@ -550,7 +550,7 @@ describe('AppService (complete line coverage)', () => {
         assignedDefender: null,
         createdAt: now,
       });
-      const res4 = await service.createReport({ organizationId: orgId, severity: 'Low' });
+      await service.createReport({ organizationId: orgId, severity: 'Low' });
     });
   });
 
@@ -751,7 +751,7 @@ describe('AppService (complete line coverage)', () => {
       const r = await service.postRemediation('COR-01', { commitSha: sha, repoName: 'evil/repo' }, orgId, userId);
       expect(github).toHaveBeenCalledTimes(2);
       // Whatever a caller names, only the connected repository is asked (DEC-047).
-      expect(github.mock.calls.every(([url]) => String(url).includes('/repos/acme/api/'))).toBe(true);
+      expect(github.mock.calls.every(([url]) => String(url as string).includes('/repos/acme/api/'))).toBe(true);
       github.mockRestore();
       expect(r.success).toBe(true);
       expect(prisma.remediationRecord.updateMany).toHaveBeenCalledWith({

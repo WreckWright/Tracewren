@@ -87,7 +87,7 @@ You can ask us for a copy of the clauses that concern you.
 - **Account:** until you ask us to delete it, or until the service ends.
 - **Sign-ins:** a sign-in is valid for one day, or for 30 days if you choose to stay signed in or have just registered. The record is deleted at the latest [PERIOD] after it ends.
 - **Reports, messages and files:** until the company deletes the workspace or tells us to delete them.
-- **Log of actions:** as long as the workspace exists, because removing an entry would break the proof that the log is complete. When an account is deleted, its link to the entries is removed.
+- **Log of actions:** as long as the workspace exists, because removing an entry would break the proof that the log is complete. When an account is deleted, its entries stay and point to an empty account without your name or email.
 - **Proof of accepted texts:** as long as the account exists, and after that [PERIOD] while claims are possible.
 - **Unfinished report forms:** 30 minutes, then they are removed by an hourly job.
 - **Encrypted backups:** up to 35 days. Deleted data can remain in them until then. If we restore a backup, we delete the data again.

@@ -27,7 +27,7 @@ export interface RemediationWriteInput {
 
 interface ReportForRemediation {
   id: string;
-  state: ReportState | string;
+  state: string;
   remediationAttemptNo: number;
   organization: { slug: string };
 }

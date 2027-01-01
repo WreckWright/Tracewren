@@ -94,6 +94,9 @@ if [[ "${LIVE_PG_RUNTIME_E2E:-1}" == "1" ]]; then
   step "researcher gap suite (private programs, own-report actions, researcher and guest files, retest, public credit)"
   LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
     npx vitest run -c vitest.config.e2e.ts test/live-pg/gap-researcher.e2e-spec.ts
+  step "account data suite (new terms, export, account deletion with the real audit log and offboarding rules)"
+  LIVE_PG_APP_URL="$APP_URL" LIVE_PG_SUPER_URL="$SUPER_URL" \
+    npx vitest run -c vitest.config.e2e.ts test/live-pg/account-data.e2e-spec.ts
 fi
 
 step "recovery rehearsal: encrypted backup, restore on a second server, same rows, tenants still separated"

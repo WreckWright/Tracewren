@@ -132,7 +132,7 @@ export class AppService {
     return fetchPublicPrograms(this.prisma);
   }
 
-  async getPublicProgramBySlug(slug: string): Promise<any | null> {
+  async getPublicProgramBySlug(slug: string): Promise<any> {
     return fetchPublicProgramBySlug(this.prisma, slug);
   }
 
